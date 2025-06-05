@@ -23,13 +23,13 @@ class CacheManager:
         
         if batch.reuse_score -  job_weight<= 0.0:
             return True, None #only cache if there is some cache space, since currently is not going to be reused by another job
-        eviction_candidate = self._find_eviction_candidate(batch)
+        eviction_candidate = self._find_eviction_candidate(batch, batch.reuse_score - job_weight)
         
         return True, eviction_candidate
 
-    def _find_eviction_candidate(self, incoming_batch: Batch) -> Optional[str]:
+    def _find_eviction_candidate(self, incoming_batch: Batch, incoming_batch_reuse_score) -> Optional[str]:
         for score, ts, batch_id in self.eviction_index:
-            if incoming_batch.reuse_score > score and batch_id not in self.assigned_eviction_candidates:
+            if incoming_batch_reuse_score > score and batch_id not in self.assigned_eviction_candidates:
                 self.assigned_eviction_candidates[batch_id] = incoming_batch
                 return batch_id
         return None

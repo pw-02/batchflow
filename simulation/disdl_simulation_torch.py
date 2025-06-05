@@ -311,7 +311,7 @@ def run_simulation(
 
 if __name__ == "__main__":
     dataloader_system  = 'DisDL' #'CoorDL', TensorSocket, DisDL
-    workload_name = '20_jobs' #'imagenet_128_hpo', 'imagenet_128_resnet50', imagenet_128_nas, imagenet_slowfast, '20_jobs'
+    workload_name = 'imagenet_128_nas' #'imagenet_128_hpo', 'imagenet_128_resnet50', imagenet_128_nas, imagenet_slowfast, '20_jobs'
     workload_jobs = dict(workloads[workload_name])
 
     simulation_time_sec = None #3600 # None  #3600 * 1 # Simulate 1 hour
@@ -325,7 +325,7 @@ if __name__ == "__main__":
     prefetcher_speed = 3
     cache_hit_delay = get_cache_hit_delay() #0.229358515 + 0.053807673
     cache_miss_delay = get_cache_miss_delay()
-    num_torch_workers = 4
+    num_torch_workers = 1
     num_partitions = 1
     batch_size = 1
     throughput = np.inf

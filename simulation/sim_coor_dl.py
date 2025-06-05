@@ -264,7 +264,7 @@ def run_simulation(
 if __name__ == "__main__":
 
     dataloader_system  = 'CoorDL' 
-    workload_name = 'mobile_rn18_128_nas'
+    workload_name = 'imagenet_128_nas'
     workload_jobs = dict(workloads[workload_name])
     batches_per_epoch = 391 # batches
     epochs_per_job = 3 #np.inf
@@ -279,7 +279,7 @@ if __name__ == "__main__":
     cache_miss_delay = 0.29187976675 + 0.19094351
     batch_size = 1
     simulation_time_sec = None #3600 # None  #3600 * 1 # Simulate 1 hour
-    syncronized_mode = True
+    syncronized_mode = False
     run_simulation(
         dataloader_system = dataloader_system,
         workload_name = workload_name,
