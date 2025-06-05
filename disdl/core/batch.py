@@ -46,10 +46,10 @@ class Batch:
                 del self.awaiting_to_be_seen_by[job_id]
             self.compute_weighted_reuse_score()
 
-    def mark_awaiting_to_be_seen_by(self, job_id: str, weight: float):
+    def mark_awaiting_to_be_seen_by(self, job_id: str, job_weight: float):
         # with self.lock:
             if job_id not in self.awaiting_to_be_seen_by:
-                self.awaiting_to_be_seen_by[job_id] = weight
+                self.awaiting_to_be_seen_by[job_id] = job_weight
                 #predicted access time
                 # self.job_next_use[job_id] = access_distance * weight                
             self.compute_weighted_reuse_score()

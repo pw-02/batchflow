@@ -86,7 +86,7 @@ class BatchManager:
         if batch_id is None:
             return 0.0
         epoch_idx = int(batch_id.split("_")[0])
-        partition_idx = int(batch_id.split("_")[1])
+        partition_idx=  int(batch_id.split("_")[1])
         batch = self.batch_sets.get(epoch_idx, {}).get(partition_idx, None).batches.get(batch_id)
         if batch is None:
             return 0.0
@@ -112,7 +112,6 @@ class BatchManager:
     #         self.assign_batch_set_to_job(job)
     # @timed
     def get_next_batch_for_job(self, job_id: str) -> Tuple[Batch, bool, Optional[str]]:
-
             job = self.job_registry.get(job_id)
             if not job.future_batches:
                 self.assign_batch_set_to_job(job)
@@ -136,6 +135,7 @@ class BatchManager:
         self.job_registry.reset_if_new_epoch(job, self.dataset.num_partitions)
 
         candidate = self._find_best_batch_set_for_job(job)
+        
         if candidate is None:
             self.sample_next_lookahead_batches()
             candidate = self._find_best_batch_set_for_job(job)
@@ -214,14 +214,16 @@ class BatchManager:
                 if sequential:
                     return (epoch_idx, batch_set)
             
-                reuse_score = batch_set.score_batch_set(job,
-                                                        self.job_registry.all(),
-                                                        alpha=1.0, beta=3.0)
+                reuse_score = batch_set.score_batch_set(
+                    job,
+                    self.job_registry.all(),
+                    alpha=1.0, 
+                    beta=3.0)
 
                 if reuse_score > best_score:
                     best_score = reuse_score
                     best_candidate = (partition_idx, batch_set)
-
+        
         return best_candidate
 
 

@@ -99,7 +99,7 @@ def run_simulation(
     event_queue = []  # Priority queue for next event times
     time_elapsed = 0  # Global simulation time
     batches_per_job = batches_per_epoch * epochs_per_job
-    time_between_job_starts = 0.1
+    time_between_job_starts = 0.001
     next_job_start_time = time_elapsed
   
     for job in manager.job_registry.all():
@@ -127,10 +127,11 @@ def run_simulation(
             next_batch, should_cache_on_miss, eviction_candidate = manager.get_next_batch_for_job(job.job_id)
             batch_id = next_batch.batch_id
             cache_hit = cache.get_batch(batch_id)
+
             batch_is_cached = cache_hit
             evicted_batch_id = None
 
-            logger.info(f"Job {job.job_id} is loading batch {batch_id} (cache hit: {cache_hit})")
+            logger.info(f"Job {job.job_id} asssigned batch {batch_id} (cache hit: {cache_hit}) (elapsed: {time_elapsed:.2f}s)")
 
             if cache_hit:
                 delay = cache_hit_delay
@@ -163,7 +164,7 @@ def run_simulation(
             if cache.batch_exists(batch_id):
                 batch_is_cached = True
                 evicted_batch_id = None
-                logger.debug(f"Batch {batch_id} already in cache, skipping insertion.")
+                logger.debug(f"Batch {batch_id} already in cache, skipping insertion. Elapsed: {time_elapsed:.2f}s")
             else:
                 # Try inserting into cache
                 batch_is_cached, evicted_batch_id = cache.put_batch(batch_id)
@@ -176,12 +177,12 @@ def run_simulation(
 
                 if batch_is_cached:
                     logger.info(
-                        f"Batch {batch_id} ({manager.get_batch_reuse_score(batch_id)}) inserted into cache. "
+                        f"Batch {batch_id} ({manager.get_batch_reuse_score(batch_id)}) inserted into cache. Elapsed: {time_elapsed:.2f}s. "
                         f"Evicted: {evicted_batch_id or 'None'} "
                         f"({manager.get_batch_reuse_score(evicted_batch_id) if evicted_batch_id else 'N/A'})"
                     )
                 else:
-                    logger.warning(f"Failed to insert batch {batch_id} even after eviction attempt.")
+                    logger.warning(f"Failed to cache batch {batch_id} ({manager.get_batch_reuse_score(batch_id)}) even after eviction of batch '{eviction_candidate}'. Elapsed: {time_elapsed:.2f}s")
 
             # Continue to training
             heapq.heappush(event_queue, (
@@ -306,10 +307,11 @@ def run_simulation(
     # manager.summarize_functions()
     # return overall_results
     # print(sampler.assigned_eviction_candidates)
+    return agg_throuhgput
 
 if __name__ == "__main__":
     dataloader_system  = 'DisDL' #'CoorDL', TensorSocket, DisDL
-    workload_name = 'imagenet_128_nas' #'imagenet_128_hpo', 'imagenet_128_resnet50', imagenet_128_nas, imagenet_slowfast, '20_jobs'
+    workload_name = '20_jobs' #'imagenet_128_hpo', 'imagenet_128_resnet50', imagenet_128_nas, imagenet_slowfast, '20_jobs'
     workload_jobs = dict(workloads[workload_name])
 
     simulation_time_sec = None #3600 # None  #3600 * 1 # Simulate 1 hour
@@ -326,22 +328,24 @@ if __name__ == "__main__":
     num_torch_workers = 4
     num_partitions = 1
     batch_size = 1
+    throughput = np.inf
 
-    run_simulation(
-        dataloader_system = dataloader_system,
-        workload_name = workload_name,
-        workload_jobs = workload_jobs,
-        cache_capacity = cache_capacity,
-        cache_policy = cache_policy,
-        cache_hit_delay=cache_hit_delay,
-        cache_miss_delay=cache_miss_delay,
-        hourly_cache_cost = hourly_cache_cost,
-        hourly_ec2_cost = hourly_ec2_cost,
-        simulation_time_sec=simulation_time_sec,
-        batches_per_epoch=batches_per_epoch,
-        epochs_per_job=epochs_per_job,
-        use_prefetcher=False,
-        prefetch_delay=prefetcher_speed,
-        num_partitions=num_partitions,
-        batch_size= batch_size,
-        num_torch_workers=num_torch_workers)
+    # while throughput > 11:
+    throughput = run_simulation(
+    dataloader_system = dataloader_system,
+    workload_name = workload_name,
+    workload_jobs = workload_jobs,
+    cache_capacity = cache_capacity,
+    cache_policy = cache_policy,
+    cache_hit_delay=cache_hit_delay,
+    cache_miss_delay=cache_miss_delay,
+    hourly_cache_cost = hourly_cache_cost,
+    hourly_ec2_cost = hourly_ec2_cost,
+    simulation_time_sec=simulation_time_sec,
+    batches_per_epoch=batches_per_epoch,
+    epochs_per_job=epochs_per_job,
+    use_prefetcher=False,
+    prefetch_delay=prefetcher_speed,
+    num_partitions=num_partitions,
+    batch_size= batch_size,
+    num_torch_workers=num_torch_workers)

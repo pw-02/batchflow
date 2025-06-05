@@ -39,6 +39,10 @@ workloads = {
         'RESNET50': 0.33606359,
         'VGG16': 0.587271165,
     },
+    'mobile_rn18_128_nas': {
+        'MOBILENET': 0.044663904,
+        'RESNET18': 0.104419951
+    },
     'imagenet_128_hpo': {
         'RESNET18_1': 0.104419951,
         'RESNET18_2': 0.104419951,
