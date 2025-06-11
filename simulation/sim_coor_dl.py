@@ -275,11 +275,11 @@ if __name__ == "__main__":
     hourly_cache_cost = 3.25
     # load_from_s3_time = 0.29187976675
     # preprocesssing_time = 0.19094351
-    cache_hit_delay = 0.070791547
-    cache_miss_delay = 0.29187976675 + 0.19094351
+    cache_hit_delay = 0.053807673 + 0.229358515
+    cache_miss_delay = 1.167519067 + 0.76377404
     batch_size = 1
     simulation_time_sec = None #3600 # None  #3600 * 1 # Simulate 1 hour
-    syncronized_mode = False
+    syncronized_mode = True
     run_simulation(
         dataloader_system = dataloader_system,
         workload_name = workload_name,

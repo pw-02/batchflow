@@ -235,10 +235,10 @@ if __name__ == "__main__":
     workload_jobs = dict(workloads[workload_name])
 
     simulation_time_sec = None #3600 # None  #3600 * 1 # Simulate 1 hour
-    batches_per_epoch = 79 # batches
-    epochs_per_job = 1 #np.inf
+    batches_per_epoch = 391 # batches
+    epochs_per_job = 3 #np.inf
     batches_per_job = batches_per_epoch * epochs_per_job
-    cache_capacity = 450 #0.25 * batches_per_epoch  #np.inf #5.0 * batches_per_epoch #number of batches as a % of the total number of batches
+    cache_capacity = 245 #0.25 * batches_per_epoch  #np.inf #5.0 * batches_per_epoch #number of batches as a % of the total number of batches
     cache_policy = "noevict" # "lru", "fifo", "mru", "random", "noevict", "reuse_score"
     hourly_ec2_cost = 12.24
     hourly_cache_cost = 3.25

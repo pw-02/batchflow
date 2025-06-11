@@ -49,7 +49,7 @@ class DiskDatasetBase:
 
 class ImageNetDataset(DiskDatasetBase):
     def _get_samples_from_disk(self):
-        index_file = self.dataset_location / "_paired_index.json"
+        index_file = self.dataset_location / "samples.json"
         if index_file.exists():
             return json.loads(index_file.read_text())
 

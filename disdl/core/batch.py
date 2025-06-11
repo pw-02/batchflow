@@ -31,7 +31,7 @@ class Batch:
         with self.lock:
             age_seconds = time.perf_counter() - self.created_at  # how old the batch is in seconds
             age_tiebreaker = -age_seconds * 1e-6  # small negative number proportional to age
-            reuse_score = sum(self.awaiting_to_be_seen_by.values()) + age_tiebreaker
+            reuse_score = sum(self.awaiting_to_be_seen_by.values()) #+ age_tiebreaker
             self.reuse_score = reuse_score
             return self.reuse_score
     

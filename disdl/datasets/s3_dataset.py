@@ -50,7 +50,7 @@ class S3DatasetBase:
 class ImageNetDataset(S3DatasetBase):
     def _get_samples_from_s3(self):
         s3_client = boto3.client('s3')
-        index_key = f"{self.s3_prefix}_paired_index.json"
+        index_key = f"{self.s3_prefix}samples.json"
 
         try:
             obj = s3_client.get_object(Bucket=self.s3_bucket, Key=index_key)
@@ -85,10 +85,6 @@ class ImageNetDataset(S3DatasetBase):
 
 class CIFAR10Dataset(ImageNetDataset):
     pass  # Inherits logic from ImageNetDataset, which is appropriate for this structure
-
-
-
-
 
 class MSCOCODataset(S3DatasetBase):
     def _get_samples_from_s3(self):

@@ -20,10 +20,11 @@ class CacheManager:
             return False, None
         
         batch.set_cache_status(CacheStatus.CACHING_IN_PROGRESS)
-        
-        if batch.reuse_score -  job_weight<= 0.0:
-            return True, None #only cache if there is some cache space, since currently is not going to be reused by another job
-        eviction_candidate = self._find_eviction_candidate(batch, batch.reuse_score - job_weight)
+        if batch.reuse_score <= 0.0:
+            return True, None
+        # if batch.reuse_score -  job_weight<= 0.0:
+        #     return True, None #only cache if there is some cache space, since currently is not going to be reused by another job
+        eviction_candidate = self._find_eviction_candidate(batch, batch.reuse_score)
         
         return True, eviction_candidate
 

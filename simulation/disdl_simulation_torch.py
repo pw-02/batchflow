@@ -99,7 +99,7 @@ def run_simulation(
     event_queue = []  # Priority queue for next event times
     time_elapsed = 0  # Global simulation time
     batches_per_job = batches_per_epoch * epochs_per_job
-    time_between_job_starts = 0.001
+    time_between_job_starts = 0
     next_job_start_time = time_elapsed
   
     for job in manager.job_registry.all():
@@ -182,6 +182,8 @@ def run_simulation(
                         f"({manager.get_batch_reuse_score(evicted_batch_id) if evicted_batch_id else 'N/A'})"
                     )
                 else:
+                    if manager.get_batch_reuse_score(batch_id) > 14:
+                        pass
                     logger.warning(f"Failed to cache batch {batch_id} ({manager.get_batch_reuse_score(batch_id)}) even after eviction of batch '{eviction_candidate}'. Elapsed: {time_elapsed:.2f}s")
 
             # Continue to training
@@ -245,6 +247,8 @@ def run_simulation(
                     job.is_training = False  # Pause until more data is loaded
 
                 # Schedule the next batch load regardless
+                logger.info(f"Job {job.job_id} finished batch {next_batch_id}  at {time_elapsed:.2f}s")
+
                 heapq.heappush(event_queue, (time_elapsed, "start_batch_load", job))
 
 
@@ -325,7 +329,7 @@ if __name__ == "__main__":
     prefetcher_speed = 3
     cache_hit_delay = get_cache_hit_delay() #0.229358515 + 0.053807673
     cache_miss_delay = get_cache_miss_delay()
-    num_torch_workers = 1
+    num_torch_workers = 4
     num_partitions = 1
     batch_size = 1
     throughput = np.inf

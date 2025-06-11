@@ -12,7 +12,7 @@ from dacite import from_dict
 from google.protobuf.empty_pb2 import Empty
 
 # Import DisDL logic
-from disdl.utils.logger_config import configure_logger
+from disdl.utils.utils import setup_logger
 from disdl.core.args import DisDLArgs, DatasetConfig
 from disdl.core.batch_manager import BatchManager
 from disdl.core.job import DLTJob
@@ -21,11 +21,13 @@ from disdl.datasets.s3_dataset import S3DatasetFactory
 from disdl.datasets.disk_dataset import DiskDatasetFactory
 from disdl.protos import minibatch_service_pb2, minibatch_service_pb2_grpc
 
-logger = configure_logger(__name__)
-
 
 class CacheAwareMiniBatchService(minibatch_service_pb2_grpc.MiniBatchServiceServicer):
-    def __init__(self, args: DisDLArgs):
+    def __init__(self, args: DisDLArgs, logger: logging.Logger = None):
+        if logger is None:
+            self.logger = setup_logger(name="disdl", log_file="disdl.log")
+        else:
+            self.logger = logger
         self.args = args
         self.datasets: Dict[str, BatchManager] = {}
         self.job_to_dataset: Dict[str, str] = {}
@@ -40,13 +42,13 @@ class CacheAwareMiniBatchService(minibatch_service_pb2_grpc.MiniBatchServiceServ
                 cache_address=args.cache_address,
                 shared_cache=None,
             )
-            logger.info(f"Registered dataset '{cfg.name}' with {len(dataset)} samples.")
-        logger.info("All datasets registered successfully.")
+            self.logger.info(f"Registered dataset '{dataset.dataset_location}' with {len(dataset)} samples.")
+        self.logger.info("All datasets registered successfully.")
 
     def _create_data_factory(self, config: DatasetConfig):
         if config.storage_backend == "s3":
             return S3DatasetFactory.create_dataset(
-                dataset_location=config.s3_storage_path,
+                dataset_location=config.location,
                 batch_size=config.batch_size,
                 num_partitions=config.num_partitions,
                 shuffle=config.shuffle,
@@ -54,9 +56,9 @@ class CacheAwareMiniBatchService(minibatch_service_pb2_grpc.MiniBatchServiceServ
                 min_lookahead_steps=50,
                 transforms=None,
             )
-        elif config.storage_backend == "local":
+        elif config.storage_backend == "disk":
             return DiskDatasetFactory.create_dataset(
-                dataset_location=config.local_storage_path,
+                dataset_location=config.location,
                 batch_size=config.batch_size,
                 num_partitions=config.num_partitions,
                 shuffle=config.shuffle,
@@ -106,7 +108,7 @@ class CacheAwareMiniBatchService(minibatch_service_pb2_grpc.MiniBatchServiceServ
             num_partitions=info["num_partitions"]
         )
 
-        logger.info(f"Registered job {job_id} for dataset '{dataset_name}'")
+        self.logger.info(f"Registered job {job_id} for dataset '{dataset_name}'")
 
         return minibatch_service_pb2.RegisterJobResponse(
             job_id=job_id,
@@ -144,7 +146,7 @@ class CacheAwareMiniBatchService(minibatch_service_pb2_grpc.MiniBatchServiceServ
                 eviction_candidate=eviction_candidate,
             )
         except Exception as e:
-            logger.exception(f"Error getting batch for job {job_id}: {e}")
+            self.logger.exception(f"Error getting batch for job {job_id}: {e}")
             return minibatch_service_pb2.GetNextBatchForJobResponse(
                 batch=minibatch_service_pb2.Batch(batch_id="None", samples="", is_cached=False)
             )
@@ -153,7 +155,7 @@ class CacheAwareMiniBatchService(minibatch_service_pb2_grpc.MiniBatchServiceServ
         job_id = request.job_id
         dataset_name = self.job_to_dataset.get(job_id)
         if dataset_name:
-            logger.info(f"Job {job_id} ended for dataset {dataset_name}")
+            self.logger.info(f"Job {job_id} ended for dataset {dataset_name}")
         return Empty()
     
     #need to to pass in the job speed here!!
@@ -174,8 +176,10 @@ class CacheAwareMiniBatchService(minibatch_service_pb2_grpc.MiniBatchServiceServ
 
 @hydra.main(version_base=None, config_path="../conf", config_name="config")
 def serve(cfg: DictConfig):
+    logger = setup_logger(name="disdl", log_file="disdl.log")
+
     logger.info("Starting DisDL ML Dataloader Service")
-    logger.info(f"Loaded Config:\n{OmegaConf.to_yaml(cfg, resolve=True)}")
+    # logger.info(f"Loaded Config:\n{OmegaConf.to_yaml(cfg, resolve=True)}")
 
     args_dict = OmegaConf.to_container(cfg, resolve=True)
     disdl_args = from_dict(data_class=DisDLArgs, data=args_dict)

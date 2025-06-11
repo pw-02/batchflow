@@ -120,6 +120,8 @@ class BatchManager:
             if next_batch is None:
                 return None, False, None
 
+            next_batch.mark_seen_by(job_id) # Mark the batch as seen by the job and update the reuse score
+
             # next_batch.mark_seen_by(job.job_id) # Mark the batch as seen by the job and update the reuse score
             should_cache, eviction_candidate = self.cache.maybe_cache(next_batch, job.weight)
             # if not self.shared_cache.batch_exists(eviction_candidate) and eviction_candidate is not None:
@@ -163,7 +165,7 @@ class BatchManager:
                 evicition_candidate = None
             #get batch from batch set
             batch:Batch = self.get_batch(processed_batch_id)
-            batch.mark_seen_by(job_id) # Mark the batch as seen by the job and update the reuse score
+            # batch.mark_seen_by(job_id) # Mark the batch as seen by the job and update the reuse score
             
             if batch_is_cached:
                 self.cache.mark_cached(batch)
