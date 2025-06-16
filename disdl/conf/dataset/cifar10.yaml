@@ -1,0 +1,15 @@
+name: cifar10
+path: s3://sdl-cifar10/train
+type: image_folder
+batch_size: 128
+num_partitions: 2
+shuffle: true
+drop_last: false
+pipeline:
+      resize: [32, 32]
+      normalize:
+        mean: [0.4914, 0.4822, 0.4465]
+        std: [0.2470, 0.2435, 0.2616]
+      augmentations:
+        - RandomHorizontalFlip
+        - RandomCrop

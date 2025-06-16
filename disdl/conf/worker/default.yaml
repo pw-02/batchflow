@@ -1,0 +1,5 @@
+worker:
+  worker_id: null  # auto-generate if null
+  manager_host: "localhost"
+  manager_port: 50051
+  heartbeat_interval: 30

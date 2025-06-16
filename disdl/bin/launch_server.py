@@ -31,7 +31,7 @@ class CacheAwareMiniBatchService(minibatch_service_pb2_grpc.MiniBatchServiceServ
         self.args = args
         self.datasets: Dict[str, BatchManager] = {}
         self.job_to_dataset: Dict[str, str] = {}
-
+        
         for cfg in args.available_datasets:
             dataset = self._create_data_factory(cfg)
             self.datasets[cfg.name] = BatchManager(
