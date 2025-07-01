@@ -33,6 +33,7 @@ def save_dict_list_to_csv(dict_list, output_file):
             writer.writerow(data)
 
 workloads = {
+    #model and GPU time per batch size of 128
     'imagenet_128_nas': {
         'MOBILENET': 0.044663904,
         'RESNET18': 0.104419951,
