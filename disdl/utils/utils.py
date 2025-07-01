@@ -6,32 +6,6 @@ import numpy as np
 import logging
 import sys
 
-def setup_logger(name, log_file=None, level=logging.INFO) -> logging.Logger:
-    """Set up a logger that logs to both console and file (if given)."""
-    for noisy in ["PIL", "botocore", "urllib3", "boto3", "hydra.core.utils"]:
-        logging.getLogger(noisy).setLevel(logging.WARNING)
-    logger = logging.getLogger(name)
-    logger.setLevel(level)
-    # Prevent duplicated logs if called multiple times
-    if not logger.hasHandlers():
-        formatter = logging.Formatter(
-            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-        )
-
-        # Console handler
-        ch = logging.StreamHandler(sys.stdout)
-        ch.setFormatter(formatter)
-        logger.addHandler(ch)
-
-        # File handler
-        if log_file:
-            fh = logging.FileHandler(log_file)
-            fh.setFormatter(formatter)
-            logger.addHandler(fh)
-
-    return logger
-
-
 class S3Url(object):
     def __init__(self, url):
         self._parsed = urlparse(url, allow_fragments=False)

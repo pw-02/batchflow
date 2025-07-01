@@ -5,7 +5,6 @@ from typing import Any, Optional, Tuple
 
 class SharedCache:
     def __init__(self, capacity: int, eviction_policy: str = "noevict"): #"lru", "fifo", "mru", "random", "noevict"
-        
         self.cache = collections.OrderedDict()  # batch_id -> set of seen jobs
         self._timestamps = {}
         self.capacity = capacity

@@ -105,5 +105,5 @@ def gen_workload_level_report(exp_folder_path):
 
 
 if __name__ == "__main__":
-    example_folder = r"C:\Users\pw\Desktop\logs\cifar10\nas\coordl\2025-05-22_23-33-14"
+    example_folder = r"C:\Users\pw\OneDrive - University of Nevada, Reno\Projects\ZeroKnowledge\Experiments\r6a32xlarge-results\mnist_gan_split_size_1"
     gen_workload_level_report(example_folder)

@@ -1,47 +1,68 @@
 import logging
-from typing import Dict
+import sys
 import hydra
 from omegaconf import DictConfig
-from disdl.utils.utils import setup_logger
-import threading
 from concurrent import futures
-import queue
 import grpc
 from omegaconf import DictConfig, OmegaConf
 from disdl.protos import batchservice_pb2 as pb, batchservice_pb2_grpc as pb_grpc
 import os
-from disdl.manager.dataset import ImageFolderDataset
-from disdl.manager.coordinator import BatchManager
-from disdl.manager.state import Job
+from threading import Lock
+from args import DatasetConfig
+from disdl.batch_manager import BatchManager
+
+
+def setup_logger(name, log_file=None, level=logging.INFO):
+    """Set up a logger that logs to both console and file (if given)."""
+    logger = logging.getLogger(name)
+    logger.setLevel(level)
+    logger.propagate = False
+    # logger.propagate = False  
+    # Prevent duplicated logs if called multiple times
+    if not logger.hasHandlers():
+        formatter = logging.Formatter(
+            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+        )
+
+        # Console handler
+        ch = logging.StreamHandler(sys.stdout)
+        ch.setFormatter(formatter)
+        ch.stream.reconfigure(encoding='utf-8')  # Python 3.7+
+
+        logger.addHandler(ch)
+
+        # File handler
+        if log_file:
+            fh = logging.FileHandler(log_file)
+            fh.setFormatter(formatter)
+            logger.addHandler(fh)
+
+    return logger
+
+
 
 # ------------- Batch Manager Service -------------
 class BatchManagerServicer(pb_grpc.BatchServiceServicer):
-    def __init__(self, cfg: DictConfig, logger: logging.Logger):
-        self.cfg = cfg
+    def __init__(self, 
+                 dataset_cfg: DatasetConfig,
+                 cache_host: str,
+                 cache_port: int,
+                 cache_policy: str,
+                 logger: logging.Logger):
+        
         self.logger = logger
-        self.batch_manager = self._load_dataset(cfg.dataset)
-        from threading import Lock
+        self.cache_host = cache_host
+        self.cache_port = cache_port
+        self.cache_policy = cache_policy
+        self.batch_manager = BatchManager(
+            logger=logger,
+            cache_host=cache_host,
+            cache_port=cache_port,
+            cache_policy=cache_policy,
+            dataset_cfg=dataset_cfg
+        )
         self.lock = Lock()
 
-    def _load_dataset(self, ds_cfg):
-        """Create (if needed) and return the BatchManager for a dataset config."""
-        ds_name = ds_cfg.get("name")
-        ds_type = ds_cfg.get("type")
-
-        if ds_type == "image_folder":
-            batch_manager = BatchManager(
-                dataset=ImageFolderDataset(
-                    path=ds_cfg.get("path"),
-                    batch_size=ds_cfg.get("batch_size"),
-                    num_partitions=ds_cfg.get("num_partitions"),
-                    shuffle=ds_cfg.get("shuffle", False),
-                    drop_last=ds_cfg.get("drop_last", False),
-                    pipeline=ds_cfg.get("pipeline")
-                ),
-            )
-            self.logger.info(f"Initialized dataset: {ds_name}")
-            return batch_manager
-        raise ValueError(f"Unknown dataset type '{ds_type}' for {ds_name}")
 
     # ----- gRPC: Register a training job -----
     def RegisterJob(self, request, context):
@@ -112,21 +133,52 @@ def load_all_datasets():
             datasets.append(ds_cfg)
     return datasets
 
-@hydra.main(config_path="../conf", config_name="config")
-def main(cfg: DictConfig):
-    logger = setup_logger(name="disdl", log_file="disdl.log")
-    logger.info(f"Starting Batch Manager with dataset: {cfg.dataset.name}")
-    logger.info(f"Starting Batch Manager..")
 
-    # dataset_cfs = load_all_datasets()
-    # logger.info(f"Supported datasets: {dataset_cfs}")
-    # logger.info(f"Manager config: {cfg.manager}")
-    batch_service = BatchManagerServicer(cfg, logger)
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=1))
-    pb_grpc.add_BatchServiceServicer_to_server(batch_service, server)
-    server.add_insecure_port('[::]:50051')
+@hydra.main(config_path="./conf", config_name="config", version_base="1.1")
+def serve(cfg: DictConfig):
+    logger = setup_logger(name="disdl", log_file="disdl.log")
+    logger.info("Starting Batch Manager Service")
+
+    grpc_port = cfg.get("grpc_port", 50051)
+    grpc_host = cfg.get("grpc_host", "localhost")
+    cache_host = cfg.get("cache_host", "localhost")
+    cache_port = cfg.get("cache_port", 6379)
+    cache_policy = cfg.get("cache_policy", "reuse_score")
+    # logger.info(f"Loaded Config:\n{OmegaConf.to_yaml(cfg, resolve=True)}")
+    dataset_info = cfg.get("dataset", {})
+    #create dataset config  
+    dataset_cfg = DatasetConfig(
+        name=dataset_info.get("name"),
+        path=dataset_info.get("path"),
+        type=dataset_info.get("type"),
+        batch_size=dataset_info.get("batch_size"),
+        num_partitions=dataset_info.get("num_partitions"),
+        shuffle=dataset_info.get("shuffle"),
+        drop_last=dataset_info.get("drop_last"),
+        pipeline=dataset_info.get("pipeline",{})
+    )
+
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
+    pb_grpc.add_BatchServiceServicer_to_server(
+        BatchManagerServicer(
+            dataset_cfg=dataset_cfg,
+            cache_host=cache_host,
+            cache_port=cache_port,
+            cache_policy=cache_policy,
+            logger=logger
+        ),
+        server
+    )
+    server.add_insecure_port(f"[::]:{grpc_port}")
     server.start()
-    logger.info("Server listening on port 50051")
-    server.wait_for_termination()
+    logger.info(f"Server listening on {grpc_host}:{grpc_port}")
+
+    try:
+        server.wait_for_termination()
+    except KeyboardInterrupt:
+        logger.warning("⛔ Shutting down dispatcher...")
+        server.stop(0)
+    # Optionally, perform resource cleanup here
+
 if __name__ == "__main__":
-    main()
+    serve()

@@ -119,9 +119,6 @@ class CoorDLBatchScheduler:
 
         return False
 
-
-    
-
 def run_simulation(
         dataloader_system,
         workload_name,
@@ -137,6 +134,7 @@ def run_simulation(
         epochs_per_job,
         batch_size,
         syncronized_mode):
+    
     logger.info(f"Starting simulation for {workload_name} with {len(workload_jobs)} jobs")
     cache = SharedCache(capacity=cache_capacity, eviction_policy=eviction_policy)
     batches_per_job = batches_per_epoch * epochs_per_job
@@ -233,9 +231,9 @@ def run_simulation(
     cache_cost = (hourly_cache_cost / 3600) * elapsed_time_sec
     total_cost = agg_compute_cost + cache_cost  # No additional costs in this simulation
     job_speeds = {job['job_id']: job['job_speed'] for job in job_performances}
-    throuhgputs_for_jobs = {job['job_id']: job['throughput(batches/s)'] for job in job_performances}
-    optimal_throughputs = {job['job_id']: job['optimal_throughput(batches/s)'] for job in job_performances}
-    job_cache_hit_percent = {job['job_id']: job['cache_hit_%'] for job in job_performances}
+    throuhgputs_for_jobs = {job['job_id']: f"{job['throughput(batches/s)']:.2f}" for job in job_performances}
+    optimal_throughputs = {job['job_id']: f"{job['optimal_throughput(batches/s)']:.2f}" for job in job_performances}
+    job_cache_hit_percent = {job['job_id']: f"{job['cache_hit_%']:.2f}" for job in job_performances}
 
     print(f"{dataloader_system}")
     print(f"  Jobs: {job_speeds}"),
@@ -245,13 +243,13 @@ def run_simulation(
     print(f"  Eviction Policy: {eviction_policy}")
     print(f"  Cache Capacity: {cache_capacity:.0f} batches")
     print(f"  Cache Used: {max_cache_capacity_used:} batches")
-    print(f"  Cache Hit %: {agg_cache_hit_percent:.2f}%, Hits: {agg_cache_hits}, Misses: {agg_cache_misses}")
-    print(f"  Cache Hit % per Job: {job_cache_hit_percent}")
     print(f"  Cache Cost: ${cache_cost:.2f}")
     print(f"  Compute Cost: ${agg_compute_cost:.2f}")
     print(f"  Total Cost : ${total_cost:.2f}")
     print(f"  Total Batches: {agg_batches_processed}")
     print(f"  Total Time: {elapsed_time_sec:.2f}s")
+    print(f"  Cache Hit %: {agg_cache_hit_percent:.2f}%, Hits: {agg_cache_hits}, Misses: {agg_cache_misses}")
+    print(f"  Cache Hit % per Job: {job_cache_hit_percent}")
     print(f"  Optimal Job Throughputs: {optimal_throughputs}")
     print(f"  Actual Job Throughputs: {throuhgputs_for_jobs}")
     print(f"  Total Throughput: {agg_throuhgput:.2f} batches/s")
@@ -266,20 +264,21 @@ if __name__ == "__main__":
     dataloader_system  = 'CoorDL' 
     workload_name = 'imagenet_128_nas'
     workload_jobs = dict(workloads[workload_name])
-    batches_per_epoch = 391 # batches
-    epochs_per_job = 3 #np.inf
+    batches_per_epoch = 8500 # batches
+    epochs_per_job = 1 #np.inf
     batches_per_job = batches_per_epoch * epochs_per_job
-    cache_capacity = 245 #0.5 * batches_per_job
+    cache_capacity = 10 #0.5 * batches_per_job
     eviction_policy = "noevict" # "lru", "fifo", "mru", "random", "noevict"
     hourly_ec2_cost = 12.24 
     hourly_cache_cost = 3.25
     # load_from_s3_time = 0.29187976675
     # preprocesssing_time = 0.19094351
-    cache_hit_delay = 0.053807673 + 0.229358515
-    cache_miss_delay = 1.167519067 + 0.76377404
+    cache_hit_delay = 0 # 0.053807673 + 0.229358515
+    cache_miss_delay = 0 #1.167519067 + 0.76377404
     batch_size = 1
     simulation_time_sec = None #3600 # None  #3600 * 1 # Simulate 1 hour
     syncronized_mode = True
+
     run_simulation(
         dataloader_system = dataloader_system,
         workload_name = workload_name,

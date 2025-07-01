@@ -6,11 +6,11 @@ sys.path.append(".")
 sys.path.append("disdl\server")
 from sim_workloads import workloads
 from sim_cache import SharedCache
-from typing import List, Optional, Dict, Tuple
-from collections import OrderedDict
-# from disdl.server.batch import Batch, CacheStatus, BatchSet
-from disdl.core.batch_manager import BatchManager, Batch, CacheStatus, DLTJob
+from disdl.manager.coordinator import BatchManager
+from disdl.manager.state import Job, Batch
 from disdl.utils.utils import AverageMeter
+from sim_dataset import DummyImageFolderDataset as Dataset
+
 import threading
 import numpy as np
 import time
@@ -50,17 +50,34 @@ def get_cache_hit_delay() -> float:
     # In a real scenario, this would query a database or configuration file
     
 
-class Dataset:
-    def __init__(self, num_samples: str, batch_size:int , num_partitions: int = 1):
-        self.num_samples = num_samples
-        self.num_partitions = num_partitions
-        self.batch_size = batch_size
-        self.drop_last = False
-        self.shuffle = False
-        self.min_lookahead_steps = 50
+# class Dataset:
+#     def __init__(self, num_samples: str, batch_size:int , num_partitions: int = 1):
+#         self.num_samples = num_samples
+#         self.num_partitions = num_partitions
+#         self.batch_size = batch_size
+#         self.drop_last = False
+#         self.shuffle = False
+#         self.min_lookahead_steps = 50
 
-    def __len__(self) -> int:
-        return self.num_samples
+    # def __len__(self) -> int:
+    #     return self.num_samples
+    # def create_partitions(self, num_partitions, batch_size):
+    #     partitions = [[] for _ in range(num_partitions)]
+    #     current_partition = 0
+    #     total_items = len(self._classed_items)
+    #         # Calculate the base partition size such that it is divisible by batch_size
+    #     base_partition_size = (total_items // num_partitions) // batch_size * batch_size
+
+    #     for idx, sample in enumerate(self._classed_items):
+    #         #add to partions list in round robin fashion
+    #         if len(partitions[current_partition]) >= base_partition_size:
+    #             partitions[num_partitions - 1].append(idx)  # Add to the last partition if the current one is full
+    #         else:
+    #             partitions[current_partition].append(idx)
+    #         current_partition = (current_partition + 1) % num_partitions
+
+    #     return partitions
+
 
 # @timed   
 def run_simulation(
@@ -82,19 +99,19 @@ def run_simulation(
     batch_size: int = 1,
     num_torch_workers: int = 4,
 ):
-
+    
     cache = SharedCache(capacity=cache_capacity, eviction_policy=cache_policy)
     manager = BatchManager(
-        dataset=Dataset(num_samples=batches_per_epoch, batch_size=batch_size, num_partitions=num_partitions),
-        use_prefetching=False,
-        prefetch_lambda_name=None,
-        prefetch_simulation_time=None,
-        cache_address=None,
-        shared_cache=cache)
+        dataset=Dataset(samples_per_class=batches_per_epoch,
+                        num_classes=1,
+                        batch_size=batch_size, 
+                        num_partitions=num_partitions),
+        seed=42  # Set a fixed seed for reproducibility
+    )
 
     for job_id in workload_jobs:
         job_speed = workload_jobs[job_id]
-        manager.add_job(job_id, job_speed)
+        manager.register_job(job_id, job_speed)
     
     event_queue = []  # Priority queue for next event times
     time_elapsed = 0  # Global simulation time
@@ -102,7 +119,7 @@ def run_simulation(
     time_between_job_starts = 0
     next_job_start_time = time_elapsed
   
-    for job in manager.job_registry.all():
+    for job in manager.jobs.values():
         for i in range(num_torch_workers):
             heapq.heappush(event_queue, (next_job_start_time, "start_batch_load", job))
         next_job_start_time += time_between_job_starts
@@ -115,22 +132,20 @@ def run_simulation(
             break
         
         #check if all jobs have completed their batches
-        if batches_per_job is not None and all(job.num_batches_processed >= batches_per_job for job in manager.job_registry.all()):
+        if batches_per_job is not None and all(len(job.consumed_batches) >= batches_per_job for job in manager.jobs.values()):
             break
         
         time_elapsed, event_type, payload = heapq.heappop(event_queue)
 
         if event_type == "start_batch_load":
-            job: DLTJob = payload
+            job: Job = payload
             job.elapased_time_sec = time_elapsed
 
-            next_batch, should_cache_on_miss, eviction_candidate = manager.get_next_batch_for_job(job.job_id)
+            next_batch:Batch = manager.next_batch_for_job(job.job_id)
             batch_id = next_batch.batch_id
             cache_hit = cache.get_batch(batch_id)
-
             batch_is_cached = cache_hit
-            evicted_batch_id = None
-
+            
             logger.info(f"Job {job.job_id} asssigned batch {batch_id} (cache hit: {cache_hit}) (elapsed: {time_elapsed:.2f}s)")
 
             if cache_hit:
@@ -329,7 +344,7 @@ if __name__ == "__main__":
     prefetcher_speed = 3
     cache_hit_delay = get_cache_hit_delay() #0.229358515 + 0.053807673
     cache_miss_delay = get_cache_miss_delay()
-    num_torch_workers = 4
+    num_torch_workers = 1
     num_partitions = 1
     batch_size = 1
     throughput = np.inf

@@ -3,23 +3,24 @@ import json
 from typing import Dict, List, Tuple, Set, Optional
 
 from omegaconf import OmegaConf
-from disdl.manager.state import Job, Batch
+from disdl.manager.state import JobState, BatchMetadata
 import random
 from disdl.manager.dataset import ImageFolderDataset
 import hashlib
 import queue
+import redis
 
 class BatchManager:
     """
     A class to manage batch operations for a dataset.
     """
-    def __init__(self, dataset:ImageFolderDataset, seed: int = 42):
+    def __init__(self, dataset:ImageFolderDataset, seed: int = 42, redis_host='localhost', redis_port=6379):
         self.dataset:ImageFolderDataset = dataset
         self.num_samples = len(dataset)
         self.pending_batches_to_build = queue.Queue()  # For worker pool
-        self.jobs: Dict[str, Job] = {}
-        self.partition_batches: Dict[int, Dict[str, List[Batch]]] = {}  # partition -> epoch -> list of Batch objects
-        self.batches: Dict[str, Batch] = {}            # batch_id -> Batch
+        self.jobs: Dict[str, JobState] = {}
+        self.partition_batches: Dict[int, Dict[str, List[BatchMetadata]]] = {}  # partition -> epoch -> list of Batch objects
+        self.batches: Dict[str, BatchMetadata] = {}            # batch_id -> Batch
         self.cache: Set[str] = set()                           # batch_ids that are cached
         self.batch_consumers: Dict[str, Set[str]] = {}  # batch_id -> set(job_ids assigned this batch)
         self.job_speeds: Dict[str, float] = {}         # job_id -> speed (batches/sec)
@@ -27,18 +28,18 @@ class BatchManager:
         #set random seed for reproducibility
         self._rng = random.Random(seed)  # Use local RNG for reproducibility
         self.sample_partition_batches()  # Initialize partition batches for the first epoch
-
+        self.redis = redis.Redis(host=redis_host, port=redis_port)
     
-    def enqueue_batch_for_creation(self, batch:Batch):
+    def enqueue_batch_for_creation(self, batch:BatchMetadata):
         """Enqueue all batches needing to be built by workers."""
         self.pending_batches_to_build.put(batch)
     
-    def get_batch_to_build(self) -> Optional[Batch]:
+    def get_batch_to_build(self) -> Optional[BatchMetadata]:
         """Get a batch that needs to be built by a worker, or None if none available."""
         try:
             #get next batch from queue, no blocking
             # This will raise queue.Empty if no items are available
-            next_batch:Batch = self.pending_batches_to_build.get_nowait()
+            next_batch:BatchMetadata = self.pending_batches_to_build.get_nowait()
             batch_id = next_batch.batch_id
             json_samples = json.dumps(self.dataset.get_samples(next_batch.indices))
             transforms_dict = OmegaConf.to_container(self.dataset.pipeline, resolve=True)
@@ -74,7 +75,7 @@ class BatchManager:
                 id_string = ''.join(str(x) for x in batch_indices)
                 unique_id = hashlib.md5(id_string.encode()).hexdigest()[:8]
                 batch_id = f"p{idx}_e{self.global_epoch_idx}_b{epoch_batch_idx}_{unique_id}"
-                batch = Batch(batch_id, batch_indices)
+                batch = BatchMetadata(batch_id, batch_indices)
                 batch_list.append(batch)
                 self.batches[batch_id] = batch
                 epoch_batch_idx += 1
@@ -87,12 +88,12 @@ class BatchManager:
     def register_job(self, job_id: str, speed: float = 1.0):
         if job_id in self.jobs:
             raise ValueError(f"Job {job_id} already registered in this dataset.")
-        job = Job(job_id)
+        job = JobState(job_id, speed=speed)
         self.jobs[job_id] = job
         self.job_speeds[job_id] = speed
     
-    def next_batch_for_job(self, job_id):
-        job: Job = self.jobs[job_id]
+    def select_batch_for_job(self, job_id):
+        job: JobState = self.jobs[job_id]
         while not job.pending_batches:
             # Mark previous batch list as consumed
             if job.current_batch_list_key is not None:
@@ -141,8 +142,8 @@ class BatchManager:
         batch = job.pending_batches.popleft()
         return batch
     
-    def prefetch_lookahead_for_job(self, job: Job):
-        lookahead_batches: List[Batch] = list(job.pending_batches)[:job.look_ahead_window]
+    def prefetch_lookahead_for_job(self, job: JobState):
+        lookahead_batches: List[BatchMetadata] = list(job.pending_batches)[:job.look_ahead_window]
         for batch in lookahead_batches:
             if not batch.is_cached and not batch.in_progress:
                 self.enqueue_batch_for_creation(batch)
@@ -157,7 +158,7 @@ class BatchManager:
             # batch.update_reuse_score(self.job_speeds)
 
     def mark_batch_ready(self, batch_id: str, location: str):
-        batch: Batch = self.batches.get(batch_id)
+        batch: BatchMetadata = self.batches.get(batch_id)
         if not batch:
             raise ValueError(f"Batch {batch_id} not found.")
         batch.is_ready = True
@@ -178,7 +179,7 @@ class BatchManager:
         for batch in self.batches.values():
             batch.update_reuse_score(self.job_speeds)
     
-    def evict_batch_with_lowest_reuse_score(self) -> Optional[Batch]:
+    def evict_batch_with_lowest_reuse_score(self) -> Optional[BatchMetadata]:
         self.update_all_reuse_scores()
         candidates = [batch for batch in self.batches.values() if batch.cache_status]
         if not candidates:

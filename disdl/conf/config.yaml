@@ -1,10 +1,17 @@
 # conf/config.yaml
 
 defaults:
+  - _self_
   - dataset: cifar10       # Default dataset
-  - worker: default
-  - manager: default
+  - override hydra/hydra_logging: disabled
+  - override hydra/job_logging: disabled
+grpc_port: 50051
+grpc_host: "localhost"
+cache_port: 6379
+cache_host: "localhost"
+cache_policy: "reuse_score"
 
+# Hydra output control
 hydra:
   run:
     dir: .  # Current directory or a specific directory where Ray Tune expects to find it

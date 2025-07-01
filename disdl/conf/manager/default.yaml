@@ -1,4 +1,0 @@
-manager:
-  redis_cache_uri: "redis://localhost:6379/0"
-  s3_cache_bucket: "batch-bucket"
-  eviction_policy: "reuse_score"
