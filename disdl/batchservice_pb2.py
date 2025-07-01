@@ -24,19 +24,19 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x12\x62\x61tchservice.proto\x12\x0c\x62\x61tchservice\"\x1e\n\x0c\x42\x61tchRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\"=\n\x05\x42\x61tch\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12\x0f\n\x07samples\x18\x02 \x01(\t\x12\x11\n\tis_cached\x18\x03 \x01(\x08\"a\n\rBatchResponse\x12\"\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x13.batchservice.Batch\x12\x15\n\rcache_on_miss\x18\x02 \x01(\x08\x12\x15\n\rerror_message\x18\x03 \x01(\t2W\n\x0c\x42\x61tchService\x12G\n\x0cGetNextBatch\x12\x1a.batchservice.BatchRequest\x1a\x1b.batchservice.BatchResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x12\x62\x61tchservice.proto\x12\x0c\x62\x61tchservice\"\"\n\x10NextBatchRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\"=\n\x05\x42\x61tch\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12\x0f\n\x07samples\x18\x02 \x01(\t\x12\x11\n\tis_cached\x18\x03 \x01(\x08\"e\n\x11NextBatchResponse\x12\"\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x13.batchservice.Batch\x12\x15\n\rcache_on_miss\x18\x02 \x01(\x08\x12\x15\n\rerror_message\x18\x03 \x01(\t2_\n\x0c\x42\x61tchService\x12O\n\x0cGetNextBatch\x12\x1e.batchservice.NextBatchRequest\x1a\x1f.batchservice.NextBatchResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'batchservice_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_BATCHREQUEST']._serialized_start=36
-  _globals['_BATCHREQUEST']._serialized_end=66
-  _globals['_BATCH']._serialized_start=68
-  _globals['_BATCH']._serialized_end=129
-  _globals['_BATCHRESPONSE']._serialized_start=131
-  _globals['_BATCHRESPONSE']._serialized_end=228
-  _globals['_BATCHSERVICE']._serialized_start=230
-  _globals['_BATCHSERVICE']._serialized_end=317
+  _globals['_NEXTBATCHREQUEST']._serialized_start=36
+  _globals['_NEXTBATCHREQUEST']._serialized_end=70
+  _globals['_BATCH']._serialized_start=72
+  _globals['_BATCH']._serialized_end=133
+  _globals['_NEXTBATCHRESPONSE']._serialized_start=135
+  _globals['_NEXTBATCHRESPONSE']._serialized_end=236
+  _globals['_BATCHSERVICE']._serialized_start=238
+  _globals['_BATCHSERVICE']._serialized_end=333
 # @@protoc_insertion_point(module_scope)

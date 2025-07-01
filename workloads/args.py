@@ -25,6 +25,13 @@ class CoorDLConfig:
     num_workers:int
 
 @dataclass
+class TorchConfig:
+    name: str
+    shuffle:bool
+    drop_last:bool
+    num_workers:int
+
+@dataclass
 class JobConfig:
     job_id: int
     gpu_id: int

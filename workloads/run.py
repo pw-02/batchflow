@@ -20,14 +20,16 @@ from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
-from disdl.client.disdl_iterable_dataset import DISDLDataset
-from disdl.client.minibatch_client import MiniBatchClient
-from disdl.client.s3_loader_factory import S3LoaderFactory
-from disdl.client.disk_loader_factory import DiskLoaderFactory
+# from disdl.client.disdl_iterable_dataset import DISDLDataset
+# from disdl.client.minibatch_client import MiniBatchClient
+
 from baselines.coordl.coordl_dataset import CoorDLDataset
 from baselines.coordl.coordl_sampler import CoorDLBatchSampler
-from workloads.args import FullConfig, JobConfig, DisDLConfig, CoorDLConfig
-
+from workloads.args import FullConfig, JobConfig, DisDLConfig, CoorDLConfig, TorchConfig
+from workloads.baselines.s3_loader_factory import S3LoaderFactory
+from workloads.baselines.disk_loader_factory import DiskLoaderFactory
+from workloads.baselines.torch_dataloader.torch_s3_dataset import TorchS3Dataset
+from workloads.baselines.torch_dataloader.torch_s3_sampler import TorchS3BatchSampler
 
 def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CSVLogger):
     # Set up Fabric
@@ -51,6 +53,8 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
         train_dataloader = setup_disdl_dataloader(config, fabric)  # optional: extract this logic into a helper
     elif config.dataloader.name == 'coordl':
         train_dataloader = setup_coordl_dataloader(config, fabric)
+    elif config.dataloader.name == 'torch':
+        train_dataloader = setup_torch_dataloader(config, fabric)
     else:
         raise ValueError("Invalid dataloader name")
     
@@ -274,7 +278,32 @@ def get_dataset_loader(config: FullConfig):
             dataset_location=config.job.dataset_dir,
             transform=get_transform(config.job.dataset_name),
         )
+    
 
+def setup_torch_dataloader(config: FullConfig, fabric: Fabric):
+    train_dataset = TorchS3Dataset(
+         s3_loader=get_dataset_loader(config),
+    )
+    train_sampler = TorchS3BatchSampler(
+        data_source=train_dataset,
+        batch_size=config.job.batch_size,
+        drop_last=config.dataloader.drop_last,
+        shuffle=config.dataloader.shuffle,
+        seed=config.job.seed
+    )
+
+    train_dataloader = DataLoader(
+        dataset=train_dataset,
+        sampler=train_sampler,
+        batch_size=None,  # TorchS3Dataset yields full batches
+        num_workers=config.dataloader.num_workers,
+        pin_memory=config.accelerator != "cpu",
+    )
+    # Fabric handles device placement if needed
+    train_dataloader = fabric.setup_dataloaders(
+        train_dataloader, move_to_device=config.accelerator != "cpu"
+    )
+    return train_dataloader
 
 def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
    
@@ -397,6 +426,15 @@ def main(cfg: DictConfig):
             use_compression=cfg.dataloader.use_compression,
             num_workers=cfg.dataloader.num_torch_workers
         )
+    elif cfg.dataloader.name == 'torch':
+        dataloader_config = TorchConfig(
+            name=cfg.dataloader.name,
+            shuffle=cfg.dataloader.shuffle,
+            drop_last=cfg.dataloader.drop_last,
+            num_workers=cfg.dataloader.num_torch_workers
+        )
+
+
     # Create job config
     job_config = JobConfig(
         job_id=cfg.workload.job_id,

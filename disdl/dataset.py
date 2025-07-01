@@ -7,8 +7,8 @@ import boto3
 from disdl.utils import S3Url
 
 class Dataset:
-    def __init__(self, name: str, path: str, batch_size: int, num_partitions: int, 
-                 shuffle: bool, drop_last: bool, logger: Optional[logging.Logger] = None):
+    def __init__(self, name: str, path: str, batch_size: int, num_partitions: int = 1, 
+                 shuffle: bool = False, drop_last: bool = False, logger: Optional[logging.Logger] = None):
         self.name = name
         self.path = path.rstrip('/') + '/' if path.startswith("s3://") else path
         self.using_s3 = self.path.startswith("s3://")

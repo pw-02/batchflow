@@ -6,27 +6,43 @@ import redis
 from disdl.dataset import Dataset
 from disdl.batch import Batch, BatchCacheStatus
 from disdl.job import DLTrainingJob, JobStatus
+from disdl.args import DatasetConfig
 
 
 
 # -------- BATCH MANAGER ----------
 
 class BatchManager:
-    def __init__(self, logger, dataset: Dataset, redis_host, redis_port):
+    def __init__(self, logger, dataset_cfg:DatasetConfig, cache_host, cache_port, use_cache: bool = True):
         self.logger: logging.Logger = logger
         self.jobs: Dict[str, DLTrainingJob] = {}
-        self.dataset = dataset
+        self.dataset = Dataset(
+            name=dataset_cfg.name,
+            path=dataset_cfg.path,
+            batch_size=dataset_cfg.batch_size,
+            num_partitions=dataset_cfg.num_partitions,
+            shuffle=dataset_cfg.shuffle,
+            drop_last=dataset_cfg.drop_last,
+            logger=self.logger
+        )
         self.latest_epoch_id = 0
         self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {} # (epoch, partition) -> list of Batch
         self.cached_batches: Set[str] = set()  # Set of batch_ids known to be in cache (mirrors Redis)
         self.batch_id_to_batch: Dict[str, Batch] = {}  # For fast lookup
         # self.redis_host = redis_host
         # self.redis_port = redis_port
-        self.redis_client = redis.StrictRedis(host=redis_host, port=redis_port)
+        self.use_cache = use_cache
+        if not use_cache:
+            self.logger.warning("BatchManager initialized without cache support. Caching operations will be no-ops.")
+            self.redis_client = None
+        else:
+            self.redis_client = redis.StrictRedis(host=cache_host, port=cache_port)
         self.global_lock = threading.Lock()
 
+        self.logger.info(f"BatchManager initialized with dataset {self.dataset.name} at {self.dataset.path}")
+
     def create_batches_for_epoch(self):
-        with self.global_lock:
+   
             self.logger.debug(
                 f"Creating batches for epoch {self.latest_epoch_id} (shuffle={self.dataset.shuffle}, drop_last={self.dataset.drop_last})"
             )
@@ -52,7 +68,8 @@ class BatchManager:
                         continue
 
                     batch_id = f"p{partition_id}_e{self.latest_epoch_id}_b{epoch_batch_idx}"
-                    batch = Batch(batch_id, batch_indices)
+                    samples = self.dataset.get_samples(batch_indices)
+                    batch = Batch(batch_id, batch_indices, samples)
                     batches.append(batch)
                     self.batch_id_to_batch[batch_id] = batch
                     epoch_batch_idx += 1
@@ -99,7 +116,7 @@ class BatchManager:
     def get_active_jobs_bottleneck_scores(self) -> Dict[str, float]:
         return {j.job_id: j.data_bottleneck_score for j in self.jobs.values() if j.status == JobStatus.ACTIVE}
 
-    def find_best_next_batch_for_job(self, job_id: str):
+    def find_best_next_batch_for_job(self, job_id: str) -> Optional[Batch]:
         # with self.global_lock:
         if job_id not in self.jobs:
             self.jobs[job_id] = DLTrainingJob(job_id)
@@ -110,13 +127,13 @@ class BatchManager:
         if not job.pending_batches:
             # Mark previous partition batches as consumed
             if job.current_partition_epoch is not None:
-                self.logger.debug(f"Job {job_id}: Marking partition epoch {job.current_partition_epoch} as consumed.")
+                self.logger.info(f"Job {job_id}: Marking partition epoch {job.current_partition_epoch} as consumed.")
                 job.partition_epochs_consumed.add(job.current_partition_epoch)
                 job.current_partition_epoch = None
 
             best_partition_epoch_pair = self.find_best_partition_epoch_for_job(job)
             if best_partition_epoch_pair is None:
-                self.logger.debug(f"Job {job_id}: No more partitions available. Sampling more batches.")
+                self.logger.info(f"Job {job_id}: No more partitions available. Sampling more batches.")
                 self.create_batches_for_epoch()
                 best_partition_epoch_pair = self.find_best_partition_epoch_for_job(job)
 

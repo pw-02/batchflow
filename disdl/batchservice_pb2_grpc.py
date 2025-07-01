@@ -26,7 +26,10 @@ if _version_not_supported:
 
 
 class BatchServiceStub(object):
-    """The BatchService handles minibatch requests for ML training jobs.
+    """
+    python -m grpc_tools.protoc -Idisdl --python_out=disdl --grpc_python_out=disdl disdl/batchservice.proto
+
+    The BatchService handles minibatch requests for ML training jobs.
     """
 
     def __init__(self, channel):
@@ -37,13 +40,16 @@ class BatchServiceStub(object):
         """
         self.GetNextBatch = channel.unary_unary(
                 '/batchservice.BatchService/GetNextBatch',
-                request_serializer=batchservice__pb2.BatchRequest.SerializeToString,
-                response_deserializer=batchservice__pb2.BatchResponse.FromString,
+                request_serializer=batchservice__pb2.NextBatchRequest.SerializeToString,
+                response_deserializer=batchservice__pb2.NextBatchResponse.FromString,
                 _registered_method=True)
 
 
 class BatchServiceServicer(object):
-    """The BatchService handles minibatch requests for ML training jobs.
+    """
+    python -m grpc_tools.protoc -Idisdl --python_out=disdl --grpc_python_out=disdl disdl/batchservice.proto
+
+    The BatchService handles minibatch requests for ML training jobs.
     """
 
     def GetNextBatch(self, request, context):
@@ -57,8 +63,8 @@ def add_BatchServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'GetNextBatch': grpc.unary_unary_rpc_method_handler(
                     servicer.GetNextBatch,
-                    request_deserializer=batchservice__pb2.BatchRequest.FromString,
-                    response_serializer=batchservice__pb2.BatchResponse.SerializeToString,
+                    request_deserializer=batchservice__pb2.NextBatchRequest.FromString,
+                    response_serializer=batchservice__pb2.NextBatchResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -69,7 +75,10 @@ def add_BatchServiceServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class BatchService(object):
-    """The BatchService handles minibatch requests for ML training jobs.
+    """
+    python -m grpc_tools.protoc -Idisdl --python_out=disdl --grpc_python_out=disdl disdl/batchservice.proto
+
+    The BatchService handles minibatch requests for ML training jobs.
     """
 
     @staticmethod
@@ -87,8 +96,8 @@ class BatchService(object):
             request,
             target,
             '/batchservice.BatchService/GetNextBatch',
-            batchservice__pb2.BatchRequest.SerializeToString,
-            batchservice__pb2.BatchResponse.FromString,
+            batchservice__pb2.NextBatchRequest.SerializeToString,
+            batchservice__pb2.NextBatchResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -11,8 +11,8 @@ import os
 from threading import Lock
 from args import DatasetConfig
 from disdl.batch_manager import BatchManager
-from disdl.batch import Batch
-
+from disdl.batch import Batch, BatchCacheStatus
+import json
 
 def setup_logger(name, log_file=None, level=logging.INFO):
     """Set up a logger that logs to both console and file (if given)."""
@@ -56,12 +56,13 @@ class BatchManagerServicer(pb_grpc.BatchServiceServicer):
         self.cache_host = cache_host
         self.cache_port = cache_port
         self.cache_policy = cache_policy
+
         self.batch_manager = BatchManager(
             logger=logger,
+            dataset_cfg=dataset_cfg,
             cache_host=cache_host,
-            cache_port=cache_port,
-            cache_policy=cache_policy,
-            dataset_cfg=dataset_cfg
+            cache_port=cache_port
+            # cache_policy=cache_policy,
         )
         self.lock = Lock()
 
@@ -86,35 +87,30 @@ class BatchManagerServicer(pb_grpc.BatchServiceServicer):
     def GetNextBatch(self, request, context):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
-
-            next_batch:Batch = self.batch_manager.assign_batch_to_job(request.job_id)
-
+            next_batch, cache_on_miss = self.batch_manager.assign_batch_to_job(request.job_id)
             if next_batch:
                 # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
-                return pb.BatchResponse(
+                return pb.NextBatchResponse(
                     batch=pb.Batch(
                         batch_id=next_batch.batch_id,
-                        samples=next_batch['samples'],  # If using JSON string; else use proper type
-                        is_cached=next_batch['is_cached'],
-                        # timestamp=next_batch.get('timestamp', 0)  # If you add timestamp to proto
-                    ),
-                    cache_on_miss=next_batch.get('cache_on_miss', False),
+                        samples=json.dumps(next_batch.samples),  # If using JSON string; else use proper type
+                        is_cached=next_batch.cache_status == BatchCacheStatus.CACHED),
+                    cache_on_miss=cache_on_miss,
                     error_message=""
                 )
             else:
                 # No batch could be assigned
                 self.logger.warning(f"No batch available for job {request.job_id}")
-                return pb.BatchResponse(
+                return pb.NextBatchResponse(
                     batch=None,
                     cache_on_miss=False,
-                    error_message="No batch available for the requested job."
-                )
+                    error_message="No batch available for the requested job.")
 
         except Exception as e:
-            self.logger.error(f"Error in GetNextBatch for job {request.job_id}: {e}")
+            self.logger.error(f"Error in GetNextBatch for job {request.job_id}: {e}", exc_info=True)
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
-            return pb.BatchResponse(
+            return pb.NextBatchResponse(
                 batch=None,
                 cache_on_miss=False,
                 error_message=str(e)

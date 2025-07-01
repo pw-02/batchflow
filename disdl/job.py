@@ -2,7 +2,7 @@ from enum import Enum
 from typing import Dict, List, Optional, Tuple, Any, Deque, Set
 from collections import deque
 from datetime import datetime
-
+from disdl.batch import Batch
 
 class JobStatus(str, Enum):
     ACTIVE = "ACTIVE"

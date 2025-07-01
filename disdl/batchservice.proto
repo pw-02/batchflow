@@ -8,11 +8,11 @@ python -m grpc_tools.protoc -Idisdl --python_out=disdl --grpc_python_out=disdl d
 
 // The BatchService handles minibatch requests for ML training jobs.
 service BatchService {
-  rpc GetNextBatch(BatchRequest) returns (BatchResponse);
+  rpc GetNextBatch(NextBatchRequest) returns (NextBatchResponse);
 }
 
 // Message sent by the training job to request a batch.
-message BatchRequest {
+message NextBatchRequest {
   string job_id = 1;
 }
 
@@ -24,7 +24,7 @@ message Batch {
 }
 
 // Message returned by the server with the batch data.
-message BatchResponse {
+message NextBatchResponse {
   Batch batch = 1;
   bool cache_on_miss = 2; // Indicates if the batch should be cached
   string error_message = 3; // If set, indicates an error occurred

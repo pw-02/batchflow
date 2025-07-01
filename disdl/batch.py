@@ -7,13 +7,14 @@ class BatchCacheStatus(Enum):
     NOT_CACHED = "NOT_CACHED"
 
 class Batch:
-    def __init__(self, batch_id: str, sample_indices: List[int]):
+    def __init__(self, batch_id: str, sample_indices: List[int], samples: Optional[List[Any]] = None):
         self.batch_id = batch_id
         self.sample_indices = sample_indices
         self.cache_status: BatchCacheStatus = BatchCacheStatus.NOT_CACHED
         self.assigned_jobs: Set[str] = set()
         self.consumed_jobs: Set[str] = set()
         self.reuse_score: float = 0.0
+        self.samples: Optional[List[Any]] = samples
         # self.lock = threading.Lock()  # Lock for thread-safe mutation
 
 
