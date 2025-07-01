@@ -5,11 +5,13 @@ from omegaconf import DictConfig
 from concurrent import futures
 import grpc
 from omegaconf import DictConfig, OmegaConf
-from disdl.protos import batchservice_pb2 as pb, batchservice_pb2_grpc as pb_grpc
+import batchservice_pb2 as pb
+import batchservice_pb2_grpc as pb_grpc
 import os
 from threading import Lock
 from args import DatasetConfig
 from disdl.batch_manager import BatchManager
+from disdl.batch import Batch
 
 
 def setup_logger(name, log_file=None, level=logging.INFO):
@@ -65,33 +67,58 @@ class BatchManagerServicer(pb_grpc.BatchServiceServicer):
 
 
     # ----- gRPC: Register a training job -----
-    def RegisterJob(self, request, context):
-        with self.lock:
-            if request.job_id in self.batch_manager.jobs:
-                msg = f"Job {request.job_id} already registered in dataset {request.dataset}."
-                self.logger.warning(msg)
-                return pb.RegisterJobReply(success=False, message=msg)
-            try:
-               self.batch_manager.register_job(request.job_id)
-            except Exception as e:
-                msg = f"Failed to initialize dataset '{request.dataset}': {e}"
-                self.logger.error(msg, exc_info=True)
-                return pb.RegisterJobReply(success=False, message=msg)
-            msg = f"Registered job {request.job_id} for dataset {request.dataset}"
-            self.logger.info(msg)
-            return pb.RegisterJobReply(success=True, message=msg)
+    # def RegisterJob(self, request, context):
+    #     with self.lock:
+    #         if request.job_id in self.batch_manager.jobs:
+    #             msg = f"Job {request.job_id} already registered in dataset {request.dataset}."
+    #             self.logger.warning(msg)
+    #             return pb.RegisterJobReply(success=False, message=msg)
+    #         try:
+    #            self.batch_manager.register_job(request.job_id)
+    #         except Exception as e:
+    #             msg = f"Failed to initialize dataset '{request.dataset}': {e}"
+    #             self.logger.error(msg, exc_info=True)
+    #             return pb.RegisterJobReply(success=False, message=msg)
+    #         msg = f"Registered job {request.job_id} for dataset {request.dataset}"
+    #         self.logger.info(msg)
+    #         return pb.RegisterJobReply(success=True, message=msg)
     
     def GetNextBatch(self, request, context):
-        job_id = request.job_id
-        if job_id not in self.batch_manager.jobs:
-            msg = f"Job {job_id} not found."
-            self.logger.warning(msg)
-            return pb.BatchAssignmentReply(success=False, message=msg)
-        next_batch = self.batch_manager.next_batch_for_job(job_id)
-        if not next_batch:
-            return pb.BatchAssignmentReply(done=True)
+        try:
+            self.logger.debug(f"Received request for next batch for job {request.job_id}")
 
-        return pb.BatchAssignmentReply(batch_id=next_batch.id, data=next_batch.data, metadata_json="", done=False)
+            next_batch:Batch = self.batch_manager.assign_batch_to_job(request.job_id)
+
+            if next_batch:
+                # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
+                return pb.BatchResponse(
+                    batch=pb.Batch(
+                        batch_id=next_batch.batch_id,
+                        samples=next_batch['samples'],  # If using JSON string; else use proper type
+                        is_cached=next_batch['is_cached'],
+                        # timestamp=next_batch.get('timestamp', 0)  # If you add timestamp to proto
+                    ),
+                    cache_on_miss=next_batch.get('cache_on_miss', False),
+                    error_message=""
+                )
+            else:
+                # No batch could be assigned
+                self.logger.warning(f"No batch available for job {request.job_id}")
+                return pb.BatchResponse(
+                    batch=None,
+                    cache_on_miss=False,
+                    error_message="No batch available for the requested job."
+                )
+
+        except Exception as e:
+            self.logger.error(f"Error in GetNextBatch for job {request.job_id}: {e}")
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return pb.BatchResponse(
+                batch=None,
+                cache_on_miss=False,
+                error_message=str(e)
+            )
     
     def AssignBatchWork(self, request, context):
         worker_id = request.worker_id
