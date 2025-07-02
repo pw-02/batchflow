@@ -126,7 +126,7 @@ def run_pytorch_training_simulation(
                     job.last_train_blocked_time = time_elapsed
                 job.is_training = False
                 logger.info(f"{job.id}: No batches ready to train at {time_elapsed:.2f}s (waiting for data)")
-
+            # heapq.heappush(event_queue, (time_elapsed, "worker_load_batch", job))
     # --- Summary ---
     print("\n=== Simulation Summary ===")
     system_total_time = max((job.total_runtime for job in jobs), default=0)
