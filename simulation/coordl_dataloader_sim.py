@@ -244,15 +244,6 @@ def run_coordl_simulation(
                 if batch_id is None:
                     continue
 
-                if job.id == "VGG16" and batch_id == 0:
-                    # Skip VGG16 for now
-                    pass
-                if batch_id == 19 and job_is_owner:
-                    pass
-
-                if batch_id == 19 and job_is_owner == False:
-                    pass
-
                 cache_hit = cache.get_batch(batch_id)
 
                 if cache_hit:
@@ -284,6 +275,7 @@ def run_coordl_simulation(
             job, batch_id, should_cache = payload
             job.prepared_batches.append(batch_id)
             if should_cache:
+                logger.info(f"{job.id}: Batch {batch_id} cached by {job.id} at {time_elapsed:.2f}s")
                 cache.put_batch(batch_id)  # Add to cache
             if job.last_train_blocked_time is not None:
                 wait = time_elapsed - job.last_train_blocked_time
@@ -313,7 +305,7 @@ def run_coordl_simulation(
                 job.total_runtime = time_elapsed + train_time
                 heapq.heappush(event_queue, (time_elapsed + train_time, "train_batch", event_id, (job)))
                 event_id += 1
-                logger.info(f"{job.id}: Processed batch {batch_id} at {time_elapsed + train_time:.2f}s")
+                logger.info(f"{job.id}: Finished processing batch {batch_id} at {time_elapsed + train_time:.2f}s")
                 scheduler.mark_processed(job.id, batch_id)
 
             else:
@@ -340,7 +332,7 @@ if __name__ == "__main__":
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 20
     num_partitions = 1
-    num_torch_workers = 2
+    num_torch_workers = 4
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
     cache_capacity = batches_per_epoch * epochs_per_job * 1.0  # Default cache capacity
