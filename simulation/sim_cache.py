@@ -3,8 +3,10 @@ import random
 import time
 from typing import Any, Optional, Tuple
 
+import numpy as np
+
 class SharedCache:
-    def __init__(self, capacity: int, eviction_policy: str = "noevict"): #"lru", "fifo", "mru", "random", "noevict"
+    def __init__(self, capacity: int = np.inf, eviction_policy: str = "noevict"): #"lru", "fifo", "mru", "random", "noevict"
         self.cache = collections.OrderedDict()  # batch_id -> set of seen jobs
         self._timestamps = {}
         self.capacity = capacity
