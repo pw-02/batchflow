@@ -66,12 +66,6 @@ class CoorDLBatchScheduler:
             self.job_owns[job_id] = self.batches_to_process[cursor:cursor + count]
             cursor += count
 
-    # def _assign_batches(self):
-    #     for i, job_id in enumerate(self.job_ids):
-    #         start = i * self.batches_per_job
-    #         end = start + self.batches_per_job
-    #         self.job_owns[job_id] = self.batches_to_process[start:end]
-
     def get_batch_for_job(self, job_id: str) -> tuple:
         ptrs = self.job_producer_ptrs[job_id]
         producer_idx = self.job_to_next_producer[job_id]
