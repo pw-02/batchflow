@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 def get_data_fetch_time(cache_hit: bool) -> float:
     if cache_hit:
         return 0.1
-    return 0.2
+    return 0.5
 
 def get_preprocessing_time(cache_hit: bool) -> float:
     if cache_hit:
@@ -44,7 +44,6 @@ class Job:
         self.prepared_batches = deque()
         self.num_workers = num_workers
         self.max_queue = max_queue  # PyTorch default is 2
-        self.is_training = False
         self.total_runtime = 0.0
         # For reporting:
         self.data_wait_time = 0.0
@@ -223,6 +222,9 @@ def run_coordl_simulation(
         for worker_idx in range(job.num_workers):
             heapq.heappush(event_queue, (0, "worker_load_batch", event_id, (job, None, None, worker_idx)))
             event_id += 1
+        #schedule training for the first batch
+        heapq.heappush(event_queue, (1, "train_batch", event_id, (job)))
+        event_id += 1
 
     time_elapsed = 0.0
 
@@ -280,52 +282,27 @@ def run_coordl_simulation(
                 heapq.heappush(event_queue, (time_elapsed + 0.1, "worker_load_batch", event_id, (job, batch_id, job_is_owner, worker_idx)))
                 event_id += 1
 
-        # elif event_type == "batch_ready":
-        #     job, batch_id, should_cache, worker_idx = payload
-        #     job.prepared_batches.append(batch_id)
-        #     if should_cache:
-        #         logger.debug(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
-        #         cache.put_batch(batch_id)  # Add to cache
-        #     if job.last_train_blocked_time is not None:
-        #         wait = time_elapsed - job.last_train_blocked_time
-        #         job.data_wait_time += wait
-        #         job.last_train_blocked_time = None
-        #         logger.debug(f"{job.id}: Waited {wait:.4f}s for data at {time_elapsed:.2f}s")
-            
-        #     # If main job is idle, schedule train
-        #     if not job.is_training:
-        #         heapq.heappush(event_queue, (time_elapsed, "train_batch", event_id, (job)))   
-        #         event_id += 1
-        #     # Worker loads next batch if total batches won't exceed
-        #     if job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
-        #         heapq.heappush(event_queue, (time_elapsed, "worker_load_batch", event_id, (job, None, None, worker_idx)))
-        #         event_id += 1
-
         elif event_type == "batch_ready":
             job, batch_id, should_cache, worker_idx = payload
             job.prepared_batches.append(batch_id)
             if should_cache:
                 logger.debug(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
                 cache.put_batch(batch_id)  # Add to cache
+            
             if job.last_train_blocked_time is not None:
                 wait = time_elapsed - job.last_train_blocked_time
                 job.data_wait_time += wait
                 job.last_train_blocked_time = None
                 logger.debug(f"{job.id}: Waited {wait:.4f}s for data at {time_elapsed:.2f}s")
-        # --- Only schedule the first train_batch event for this job here ---
-            if not job.is_training and len(job.prepared_batches) == 1:
-                heapq.heappush(event_queue, (time_elapsed, "train_batch", event_id, (job)))
-                event_id += 1
-            
+
+            # Worker loads next batch if total batches won't exceed
             if job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
                 heapq.heappush(event_queue, (time_elapsed, "worker_load_batch", event_id, (job, None, None, worker_idx)))
                 event_id += 1
 
-
         elif event_type == "train_batch":
             job:Job = payload
             if len(job.prepared_batches) > 0 and job.num_batches_processed < job.batches_per_job:
-                job.is_training = True
                 batch_id = job.prepared_batches.popleft()
                 job.num_batches_processed += 1
                 train_time = job.gpu_time_per_batch
@@ -337,15 +314,12 @@ def run_coordl_simulation(
                 job.total_runtime = time_elapsed + train_time
             else:
                 # No batch ready; training is idle (waiting for data)
-                # job.total_runtime = time_elapsed
-                if job.id == "VVG16":
-                    logger.debug(f"{job.id}: No batches ready to train at {time_elapsed:.2f}s (waiting for data)")
                 if job.last_train_blocked_time is None:
                     job.last_train_blocked_time = time_elapsed
-                job.is_training = False
-                logger.debug(f"{job.id}: No batches ready to train at {time_elapsed:.2f}s (waiting for data)")
-
-
+                #schedule next training event
+                heapq.heappush(event_queue, (time_elapsed + 0.01, "train_batch", event_id, (job)))
+                event_id += 1
+                # logger.info(f"{job.id}: No batches ready to train at {time_elapsed:.2f}s (waiting for data)")
 
     print("\n=== Simulation Summary ===")
     aggregate_throughput = 0.0
@@ -375,7 +349,7 @@ if __name__ == "__main__":
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 200
     num_partitions = 1
-    num_torch_workers = 4
+    num_torch_workers = 1
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
     cache_capacity = 5000 #np.inf  # Default cache capacity
