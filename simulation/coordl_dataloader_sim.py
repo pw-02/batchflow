@@ -34,7 +34,7 @@ def get_preprocessing_time(cache_hit: bool) -> float:
 
 # --- Job Class ---
 class Job:
-    def __init__(self, id: str, gpu_time_per_batch: float, batches_per_job: int, num_workers: int):
+    def __init__(self, id: str, gpu_time_per_batch: float, batches_per_job: int, num_workers: int, max_queue: int):
         self.id = id
         self.gpu_time_per_batch = gpu_time_per_batch
         self.batches_per_job = batches_per_job
@@ -42,7 +42,7 @@ class Job:
         #self.prepared_batches = 0
         self.prepared_batches = deque()
         self.num_workers = num_workers
-        self.max_queue = 2  # PyTorch default is 2
+        self.max_queue = max_queue  # PyTorch default is 2
         self.is_training = False
         self.total_runtime = 0.0
         # For reporting:
@@ -195,7 +195,9 @@ def run_coordl_simulation(
     hourly_compute_cost: float,
     cache_capacity: int,
     simulation_time_sec: int = None,
-    syncronized_speeds: bool = True):
+    syncronized_speeds: bool = True,
+    queue_size: int = 1
+):
 
     batches_per_job = batches_per_epoch * epochs_per_job
     
@@ -206,7 +208,8 @@ def run_coordl_simulation(
             id=model_name,
             gpu_time_per_batch=gpu_time_per_batch,
             batches_per_job=batches_per_job,
-            num_workers=num_torch_workers
+            num_workers=num_torch_workers,
+            max_queue=queue_size
         )
         jobs.append(new_job)
     cache = SharedCache(cache_capacity)
@@ -258,16 +261,16 @@ def run_coordl_simulation(
                     heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, False, worker_idx)))
                     event_id += 1
                 else:
-                    if job_is_owner:
+                    if job_is_owner or not syncronized_speeds:
                         job.cache_miss_count += 1
                         dataload_time = get_data_fetch_time(cache_hit=False) + get_preprocessing_time(cache_hit=False)
                         heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, True, worker_idx)))
                         event_id += 1
-                    elif not syncronized_speeds:
-                        job.cache_miss_count += 1
-                        dataload_time = get_data_fetch_time(cache_hit=False) + get_preprocessing_time(cache_hit=False)
-                        heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, False, worker_idx)))
-                        event_id += 1
+                    # elif not syncronized_speeds:
+                    #     job.cache_miss_count += 1
+                    #     dataload_time = get_data_fetch_time(cache_hit=False) + get_preprocessing_time(cache_hit=False)
+                    #     heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, True, worker_idx)))
+                    #     event_id += 1
                     else:
                         logger.debug(
                             f"{job.id}: Worker {worker_idx} waiting for owner to cache batch {batch_id} at {time_elapsed:.2f}s"
@@ -343,14 +346,14 @@ def run_coordl_simulation(
 if __name__ == "__main__":
     workload = 'imagenet_128_nas'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
-    batches_per_epoch = 20
+    batches_per_epoch = 100
     num_partitions = 1
-    num_torch_workers = 4
+    num_torch_workers = 1
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
     cache_capacity = batches_per_epoch * epochs_per_job * 1.0  # Default cache capacity
     syncronized_speeds = True  # If True, all jobs run at the same speed like default CoorDL
-
+    queue_size = 1  # Default PyTorch DataLoader queue size
     run_coordl_simulation(
         workload=workload,
         batches_per_epoch=batches_per_epoch,
@@ -360,5 +363,6 @@ if __name__ == "__main__":
         hourly_compute_cost=hourly_ec2_cost,
         cache_capacity=cache_capacity,
         simulation_time_sec=simulation_time_sec,
-        syncronized_speeds=syncronized_speeds
+        syncronized_speeds=syncronized_speeds,
+        queue_size=queue_size
     )
