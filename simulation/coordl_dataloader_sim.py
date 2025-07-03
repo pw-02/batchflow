@@ -42,7 +42,7 @@ class Job:
         #self.prepared_batches = 0
         self.prepared_batches = deque()
         self.num_workers = num_workers
-        self.max_queue = 1  # PyTorch default is 2
+        self.max_queue = 2  # PyTorch default is 2
         self.is_training = False
         self.total_runtime = 0.0
         # For reporting:
@@ -148,7 +148,7 @@ class CoorDLBatchScheduler:
             #evict if all jobs have seen this batch
             if len(self.batch_processed_by[batch_id]) == self.num_jobs:
                 if self.shared_cache:
-                    logger.info(f"Batch {batch_id} seen by all jobs, evicting from cache.")
+                    logger.info(f"BATCH EVICT: Batch {batch_id} seen by all jobs, evicting from cache at job {job_id}.")
                     self.shared_cache.remove_batch(batch_id)
 
         
@@ -211,13 +211,13 @@ def run_coordl_simulation(
         jobs.append(new_job)
     cache = SharedCache(cache_capacity)
     scheduler = CoorDLBatchScheduler(num_batches=batches_per_job, job_ids=[job.id for job in jobs], shared_cache=cache)
-    scheduler.self_test(num_batches=batches_per_job, job_ids=[job.id for job in jobs])  # Optional: run self-test to verify batch assignment logic
+    # scheduler.self_test(num_batches=batches_per_job, job_ids=[job.id for job in jobs])  # Optional: run self-test to verify batch assignment logic
     event_queue = []
     event_id = 0
     # Kick off initial batch loads per worker
     for job in jobs:
-        for _ in range(job.num_workers):
-            heapq.heappush(event_queue, (0, "worker_load_batch", event_id, (job, None, None)))
+        for worker_idx in range(job.num_workers):
+            heapq.heappush(event_queue, (0, "worker_load_batch", event_id, (job, None, None, worker_idx)))
             event_id += 1
 
     time_elapsed = 0.0
@@ -233,7 +233,7 @@ def run_coordl_simulation(
             break
 
         if event_type == "worker_load_batch":
-            job, batch_id, job_is_owner = payload
+            job, batch_id, job_is_owner, worker_idx = payload
 
 
             if len(job.prepared_batches) < job.max_queue:
@@ -242,40 +242,52 @@ def run_coordl_simulation(
                     batch_id, job_is_owner = scheduler.get_batch_for_job(job.id)
                 
                 if batch_id is None:
+                    logger.debug(f"{job.id}: Worker {worker_idx} - No more unseen batches to assign.")
                     continue
 
                 cache_hit = cache.get_batch(batch_id)
+                logger.debug(
+                    f"{job.id}: Worker {worker_idx} requests batch {batch_id} at {time_elapsed:.2f}s "
+                    f"({'HIT' if cache_hit else 'MISS'}; {'OWNER' if job_is_owner else 'NON-OWNER'})"
+                    f" (queue={len(job.prepared_batches)}/{job.max_queue})"
+                )
 
                 if cache_hit:
                     job.cache_hit_count += 1
                     dataload_time = get_data_fetch_time(cache_hit=True) + get_preprocessing_time(cache_hit=True)
-                    heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, False)))
+                    heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, False, worker_idx)))
                     event_id += 1
                 else:
                     if job_is_owner:
                         job.cache_miss_count += 1
                         dataload_time = get_data_fetch_time(cache_hit=False) + get_preprocessing_time(cache_hit=False)
-                        heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, True)))
+                        heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, True, worker_idx)))
                         event_id += 1
                     elif not syncronized_speeds:
                         job.cache_miss_count += 1
                         dataload_time = get_data_fetch_time(cache_hit=False) + get_preprocessing_time(cache_hit=False)
-                        heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, False)))
+                        heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, False, worker_idx)))
                         event_id += 1
                     else:
+                        logger.debug(
+                            f"{job.id}: Worker {worker_idx} waiting for owner to cache batch {batch_id} at {time_elapsed:.2f}s"
+                        )
                         #job must wait for the other job to load the batch into the cache
-                        heapq.heappush(event_queue, (time_elapsed + 0.01, "worker_load_batch", event_id, (job, batch_id, job_is_owner)))
+                        heapq.heappush(event_queue, (time_elapsed + 0.01, "worker_load_batch", event_id, (job, batch_id, job_is_owner, worker_idx)))
                         event_id += 1
             else:
                 # Try again soon if queue was full
-                heapq.heappush(event_queue, (time_elapsed + 0.1, "worker_load_batch", event_id, (job, batch_id, job_is_owner)))
+                logger.debug(
+                    f"{job.id}: Worker {worker_idx} queue full (len={len(job.prepared_batches)}/{job.max_queue}) at {time_elapsed:.2f}s, retrying soon"
+                )
+                heapq.heappush(event_queue, (time_elapsed + 0.1, "worker_load_batch", event_id, (job, batch_id, job_is_owner, worker_idx)))
                 event_id += 1
 
         elif event_type == "batch_ready":
-            job, batch_id, should_cache = payload
+            job, batch_id, should_cache, worker_idx = payload
             job.prepared_batches.append(batch_id)
             if should_cache:
-                logger.info(f"{job.id}: Batch {batch_id} cached by {job.id} at {time_elapsed:.2f}s")
+                logger.info(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
                 cache.put_batch(batch_id)  # Add to cache
             if job.last_train_blocked_time is not None:
                 wait = time_elapsed - job.last_train_blocked_time
@@ -289,7 +301,7 @@ def run_coordl_simulation(
                 event_id += 1
             # Worker loads next batch if total batches won't exceed
             if job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
-                heapq.heappush(event_queue, (time_elapsed, "worker_load_batch", event_id, (job, None, None)))
+                heapq.heappush(event_queue, (time_elapsed, "worker_load_batch", event_id, (job, None, None, worker_idx)))
                 event_id += 1
             # else:
             #     logger.info(f"{job.id}: No more batches to load at {time_elapsed:.2f}s (reached queue limit)")
@@ -305,7 +317,7 @@ def run_coordl_simulation(
                 job.total_runtime = time_elapsed + train_time
                 heapq.heappush(event_queue, (time_elapsed + train_time, "train_batch", event_id, (job)))
                 event_id += 1
-                logger.info(f"{job.id}: Finished processing batch {batch_id} at {time_elapsed + train_time:.2f}s")
+                logger.info(f"{job.id}: Finished processing batch {batch_id} at {time_elapsed + train_time:.2f}s (processed {job.num_batches_processed}/{job.batches_per_job})")
                 scheduler.mark_processed(job.id, batch_id)
 
             else:
@@ -314,6 +326,7 @@ def run_coordl_simulation(
                     job.last_train_blocked_time = time_elapsed
                 job.is_training = False
                 logger.debug(f"{job.id}: No batches ready to train at {time_elapsed:.2f}s (waiting for data)")
+
 
 
     print("\n=== Simulation Summary ===")
