@@ -155,7 +155,7 @@ if __name__ == "__main__":
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 391
     num_partitions = 1
-    num_torch_workers = 4
+    num_torch_workers = 2
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
 

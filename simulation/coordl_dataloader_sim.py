@@ -352,9 +352,10 @@ if __name__ == "__main__":
     num_torch_workers = 1
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
-    cache_capacity = 5000 #np.inf  # Default cache capacity
+    cache_capacity = 10 #np.inf  # Default cache capacity
     syncronized_speeds = False  # If True, all jobs run at the same speed like default CoorDL
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
+    
     run_coordl_simulation(
         workload=workload,
         batches_per_epoch=batches_per_epoch,
