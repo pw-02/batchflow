@@ -212,7 +212,10 @@ def run_coordl_simulation(
             max_queue=queue_size
         )
         jobs.append(new_job)
-    cache = SharedCache(cache_capacity)
+    if cache_capacity is None or cache_capacity <= 0:
+        cache = None
+    else:
+        cache = SharedCache(cache_capacity)
     scheduler = CoorDLBatchScheduler(num_batches=batches_per_job, job_ids=[job.id for job in jobs], shared_cache=cache)
     # scheduler.self_test(num_batches=batches_per_job, job_ids=[job.id for job in jobs])  # Optional: run self-test to verify batch assignment logic
     event_queue = []
@@ -240,8 +243,6 @@ def run_coordl_simulation(
 
         if event_type == "worker_load_batch":
             job, batch_id, job_is_owner, worker_idx = payload
-           
-
             if len(job.prepared_batches) < job.max_queue:
                 # Only get batch if not provided
                 if batch_id is None:
@@ -251,7 +252,7 @@ def run_coordl_simulation(
                     logger.debug(f"{job.id}: Worker {worker_idx} - No more unseen batches to assign.")
                     continue
 
-                cache_hit = cache.get_batch(batch_id)
+                cache_hit = cache.get_batch(batch_id) if cache else False
                 logger.debug(
                     f"{job.id}: Worker {worker_idx} requests batch {batch_id} at {time_elapsed:.2f}s "
                     f"({'HIT' if cache_hit else 'MISS'}; {'OWNER' if job_is_owner else 'NON-OWNER'})"
@@ -284,7 +285,12 @@ def run_coordl_simulation(
 
         elif event_type == "batch_ready":
             job, batch_id, should_cache, worker_idx = payload
+
+            logger.debug(
+                f"{job.id}: Worker {worker_idx}  batch {batch_id} ready at {time_elapsed:.2f}s ")
+
             job.prepared_batches.append(batch_id)
+
             if should_cache:
                 logger.debug(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
                 cache.put_batch(batch_id)  # Add to cache
@@ -353,7 +359,7 @@ if __name__ == "__main__":
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
     cache_capacity = 10 #np.inf  # Default cache capacity
-    syncronized_speeds = False  # If True, all jobs run at the same speed like default CoorDL
+    syncronized_speeds = True  # If True, all jobs run at the same speed like default CoorDL
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
     
     run_coordl_simulation(
