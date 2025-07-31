@@ -8,23 +8,31 @@ from disdl.batch import Batch, BatchCacheStatus
 from disdl.job import DLTrainingJob, JobStatus
 from disdl.args import DatasetConfig
 
-
-
 # -------- BATCH MANAGER ----------
-
 class BatchManager:
-    def __init__(self, logger, dataset_cfg:DatasetConfig, cache_host, cache_port, use_cache: bool = True):
+    def __init__(self, 
+                 logger, 
+                 dataset_cfg:DatasetConfig, 
+                 cache_host, 
+                 cache_port, 
+                 use_cache: bool = True,
+                 sim_dataset: Dataset = None):
+        
         self.logger: logging.Logger = logger
         self.jobs: Dict[str, DLTrainingJob] = {}
-        self.dataset = Dataset(
-            name=dataset_cfg.name,
-            path=dataset_cfg.path,
-            batch_size=dataset_cfg.batch_size,
-            num_partitions=dataset_cfg.num_partitions,
-            shuffle=dataset_cfg.shuffle,
-            drop_last=dataset_cfg.drop_last,
-            logger=self.logger
-        )
+        if dataset_cfg is None and sim_dataset is not None:
+            self.dataset = sim_dataset
+            self.logger.info("Using provided simulation dataset.")
+        else:
+            self.dataset = Dataset(
+                name=dataset_cfg.name,
+                path=dataset_cfg.path,
+                batch_size=dataset_cfg.batch_size,
+                num_partitions=dataset_cfg.num_partitions,
+                shuffle=dataset_cfg.shuffle,
+                drop_last=dataset_cfg.drop_last,
+                logger=self.logger
+            )
         self.latest_epoch_id = 0
         self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {} # (epoch, partition) -> list of Batch
         self.cached_batches: Set[str] = set()  # Set of batch_ids known to be in cache (mirrors Redis)
@@ -105,6 +113,8 @@ class BatchManager:
         return best_pair
     
     def cache_is_near_full(self, threshold=0.95):
+        if not self.use_cache or not self.redis_client:
+            return False
         info: Dict = self.redis_client.info()
         used = info['used_memory']
         max_ = info.get('maxmemory', 0)

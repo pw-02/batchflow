@@ -199,9 +199,8 @@ def run_coordl_simulation(
     queue_size: int = 1
 ):
 
-    batches_per_job = batches_per_epoch * epochs_per_job
-    
-    event_queue: List[Tuple[float, str, Job]] = []
+    batches_per_job = batches_per_epoch * epochs_per_job    
+    # event_queue: List[Tuple[float, str, Job]] = []
     jobs: List[Job] = []
     for model_name, gpu_time_per_batch in workloads[workload].items():
         new_job = Job(

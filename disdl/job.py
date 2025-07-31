@@ -26,7 +26,11 @@ class DLTrainingJob:
         self.request_rate: float = 1.0  # Batches/sec
         self.data_bottleneck_score = data_bottleneck_score  # How much this job is bottlenecked by data
         # self.lock = threading.Lock()  # Per-job lock
-    
+        self.gpu_time_per_batch = 1.0  # Default GPU time per batch
+        self.num_batches_processed = 0
+
+        
+
     def update_data_bottleneck_score(self, new_score: float):
         """Update the data bottleneck score for this job."""
         # with self.lock:
@@ -34,4 +38,8 @@ class DLTrainingJob:
         # Optionally: recalculate reuse scores for batches if needed
         for batch in self.pending_batches:
             batch.update_reuse_score({self.job_id: self.data_bottleneck_score})
-        
+    
+    def update_gpu_time_per_batch(self, new_time: float):
+        """Update the GPU time per batch for this job."""
+        # with self.lock:
+        self.gpu_time_per_batch = new_time
