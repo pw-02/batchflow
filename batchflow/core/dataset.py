@@ -4,7 +4,7 @@ import random
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any, Deque, Set
 import boto3
-from disdl.utils import S3Url
+from batchflow.core.utils import S3Url
 
 class Dataset:
     def __init__(self, name: str, path: str, batch_size: int, num_partitions: int = 1, 

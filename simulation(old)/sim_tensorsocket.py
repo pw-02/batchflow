@@ -7,8 +7,8 @@ sys.path.append(".")
 sys.path.append("disdl\server")
 from simulation.sim_workloads import workloads, save_dict_list_to_csv
 from simulation.sim_job import DLTJob
-from disdl.server.core.sampler import PartitionedBatchSampler
-from disdl.server.batch import Batch, CacheStatus, BatchSet
+from batchflow.server.core.sampler import PartitionedBatchSampler
+from batchflow.server.batch import Batch, CacheStatus, BatchSet
 import copy
 import os
 import csv

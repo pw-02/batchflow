@@ -3,10 +3,10 @@ import random
 import threading
 from typing import Dict, List, Optional, Tuple, Any, Deque, Set
 import redis
-from disdl.dataset import Dataset
-from disdl.batch import Batch, BatchCacheStatus
-from disdl.job import DLTrainingJob, JobStatus
-from disdl.args import DatasetConfig
+from batchflow.core.dataset import Dataset
+from batchflow.core.batch import Batch, BatchCacheStatus
+from batchflow.core.job import DLTrainingJob, JobStatus
+from batchflow.core.args import DatasetConfig
 
 # -------- BATCH MANAGER ----------
 class BatchManager:
@@ -270,21 +270,24 @@ class BatchManager:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     logger = logging.getLogger("batch-manager")
-
-    dataset = Dataset(
+    cache_host = "localhost"  # Change as needed
+    cache_port = 6379  # Default Redis port
+    dataset_cfg = DatasetConfig(
         name="cifar10",
+        type='image_folder',
         path="s3://sdl-cifar10/train",  # change as needed
         batch_size=128,
         num_partitions=2,
         shuffle=True,
         drop_last=False,
-        logger=logger
-    )
+        pipeline={'resize': [32, 32], 
+                  'normalize': {'mean': [0.4914, 0.4822, 0.4465], 'std': [0.247, 0.2435, 0.2616]}, 
+                  'augmentations': ['RandomHorizontalFlip', 'RandomCrop']})
     seen_in_epoch = set()
-    manager = BatchManager(logger, dataset)
+    manager = BatchManager(logger,dataset_cfg, cache_host, cache_port, use_cache=False, sim_dataset=False) 
     sample_count =0
     for step in range(391):
-        batchA:Batch = manager.select_next_batch_for_job("jobA")
+        batchA, should_cache = manager.assign_batch_to_job("jobA")
         sample_count += len(batchA.sample_indices) if batchA else 0
         seen_in_epoch.update(batchA.sample_indices)
         print(f"Step {step}: jobA batch: {batchA.batch_id if batchA else 'None'}. Batch size: {len(batchA.sample_indices) if batchA else 0}. Total samples: {sample_count}")

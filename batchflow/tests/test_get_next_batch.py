@@ -1,7 +1,8 @@
 import json
 import grpc
-import batchservice_pb2 as pb
-import batchservice_pb2_grpc as pb_grpc
+
+from batchflow.protos import batchservice_pb2 as pb
+from batchflow.protos import batchservice_pb2_grpc as pb_grpc
 
 def test_get_next_batch(server_addr="localhost:50051", job_id="jobA"):
     # 1. Open gRPC channel to the server

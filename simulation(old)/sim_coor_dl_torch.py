@@ -4,15 +4,15 @@ from typing import List, Sized, Tuple, Dict, Set, Any
 import sys
 sys.path.append(".")
 sys.path.append("disdl\server")
-from disdl.core.sampler import PartitionedBatchSampler
+from batchflow.core.sampler import PartitionedBatchSampler
 
 from sim_workloads import workloads
 from sim_cache import SharedCache
 from typing import List, Optional, Dict, Tuple
 from collections import OrderedDict
 # from disdl.server.batch import Batch, CacheStatus, BatchSet
-from disdl.core.batch_manager import BatchManager, Batch, CacheStatus, DLTJob
-from disdl.utils.utils import AverageMeter
+from batchflow.core.batch_manager import BatchManager, Batch, CacheStatus, DLTJob
+from batchflow.utils.utils import AverageMeter
 import threading
 import numpy as np
 import time

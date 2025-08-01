@@ -20,8 +20,8 @@ from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
-# from disdl.client.disdl_iterable_dataset import DISDLDataset
-# from disdl.client.minibatch_client import MiniBatchClient
+from batchflow.client.batchflow_client import BatchFlowClient
+from baselines.batchflow.batchflow_iter_dataset import BatchFlowDataset
 
 from baselines.coordl.coordl_dataset import CoorDLDataset
 from baselines.coordl.coordl_sampler import CoorDLBatchSampler
@@ -345,14 +345,14 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
 
 
 def setup_disdl_dataloader(config: FullConfig, fabric: Fabric):
-    client = MiniBatchClient(address=config.dataloader.grpc_server)
+    client = BatchFlowClient(address=config.dataloader.grpc_server)
     grpc_job_id, dataset_info = client.register_job(dataset_name=config.dataset_name,
                                                     processing_speed= config.job.sim_gpu_time)
     # config.job_id = grpc_job_id
     client.close()
    
      # Create iterable dataset
-    train_dataset = DISDLDataset(
+    train_dataset = BatchFlowDataset(
         job_id=grpc_job_id,
         dataset_name=config.dataset_name,
         grpc_address=config.dataloader.grpc_server,

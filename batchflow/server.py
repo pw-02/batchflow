@@ -5,43 +5,15 @@ from omegaconf import DictConfig
 from concurrent import futures
 import grpc
 from omegaconf import DictConfig, OmegaConf
-import batchservice_pb2 as pb
-import batchservice_pb2_grpc as pb_grpc
+from batchflow.protos import batchservice_pb2 as pb
+from batchflow.protos import batchservice_pb2_grpc as pb_grpc
 import os
 from threading import Lock
-from args import DatasetConfig
-from disdl.batch_manager import BatchManager
-from disdl.batch import Batch, BatchCacheStatus
+from batchflow.core.args import DatasetConfig
+from batchflow.core.batch_manager import BatchManager
+from batchflow.core.batch import Batch, BatchCacheStatus
 import json
-
-def setup_logger(name, log_file=None, level=logging.INFO):
-    """Set up a logger that logs to both console and file (if given)."""
-    logger = logging.getLogger(name)
-    logger.setLevel(level)
-    logger.propagate = False
-    # logger.propagate = False  
-    # Prevent duplicated logs if called multiple times
-    if not logger.hasHandlers():
-        formatter = logging.Formatter(
-            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-        )
-
-        # Console handler
-        ch = logging.StreamHandler(sys.stdout)
-        ch.setFormatter(formatter)
-        ch.stream.reconfigure(encoding='utf-8')  # Python 3.7+
-
-        logger.addHandler(ch)
-
-        # File handler
-        if log_file:
-            fh = logging.FileHandler(log_file)
-            fh.setFormatter(formatter)
-            logger.addHandler(fh)
-
-    return logger
-
-
+from batchflow.core.utils import setup_logger
 
 # ------------- Batch Manager Service -------------
 class BatchManagerServicer(pb_grpc.BatchServiceServicer):
@@ -50,8 +22,7 @@ class BatchManagerServicer(pb_grpc.BatchServiceServicer):
                  cache_host: str,
                  cache_port: int,
                  cache_policy: str,
-                 logger: logging.Logger):
-        
+                 logger: logging.Logger): 
         self.logger = logger
         self.cache_host = cache_host
         self.cache_port = cache_port
@@ -68,21 +39,21 @@ class BatchManagerServicer(pb_grpc.BatchServiceServicer):
 
 
     # ----- gRPC: Register a training job -----
-    # def RegisterJob(self, request, context):
-    #     with self.lock:
-    #         if request.job_id in self.batch_manager.jobs:
-    #             msg = f"Job {request.job_id} already registered in dataset {request.dataset}."
-    #             self.logger.warning(msg)
-    #             return pb.RegisterJobReply(success=False, message=msg)
-    #         try:
-    #            self.batch_manager.register_job(request.job_id)
-    #         except Exception as e:
-    #             msg = f"Failed to initialize dataset '{request.dataset}': {e}"
-    #             self.logger.error(msg, exc_info=True)
-    #             return pb.RegisterJobReply(success=False, message=msg)
-    #         msg = f"Registered job {request.job_id} for dataset {request.dataset}"
-    #         self.logger.info(msg)
-    #         return pb.RegisterJobReply(success=True, message=msg)
+    def RegisterJob(self, request, context):
+        with self.lock:
+            if request.job_id in self.batch_manager.jobs:
+                msg = f"Job {request.job_id} already registered in dataset {request.dataset}."
+                self.logger.warning(msg)
+                return pb.RegisterJobReply(success=False, message=msg)
+            try:
+               self.batch_manager.register_job(request.job_id)
+            except Exception as e:
+                msg = f"Failed to initialize dataset '{request.dataset}': {e}"
+                self.logger.error(msg, exc_info=True)
+                return pb.RegisterJobReply(success=False, message=msg)
+            msg = f"Registered job {request.job_id} for dataset {request.dataset}"
+            self.logger.info(msg)
+            return pb.RegisterJobReply(success=True, message=msg)
     
     def GetNextBatch(self, request, context):
         try:
