@@ -42,7 +42,6 @@ class BatchFetcherBase:
 
         self.s3_loader = ImageFolderS3Loader(
             dataset_location=dataset_path,
-            transform=None,
             use_local_folder=False)
 
     def close_grpc_channel(self):

@@ -149,7 +149,8 @@ def train_loop(fabric:Fabric,
             optimizer.zero_grad()
             fabric.backward(loss)
             optimizer.step()
-            torch.cuda.synchronize()
+            if fabric.device.type == "cuda":
+                torch.cuda.synchronize()
             gpu_time = time.perf_counter() - gpu_start
             acc = compute_topk_accuracy(outputs, labels, topk=(1, 5))
         total_samples += inputs.size(0)
@@ -244,15 +245,15 @@ def get_transform(dataset_name: str, is_training: bool = True):
     
     elif 'cifar10' in dataset_name.lower():
         return transforms.Compose([
-            transforms.Resize(256), 
-            transforms.RandomResizedCrop(224),
-
-            # transforms.RandomCrop(32, padding=4),
-            transforms.RandomHorizontalFlip(),
-            transforms.ToTensor(),
-            transforms.Normalize(mean=[0.4914, 0.4822, 0.4465],
-                                 std=[0.2470, 0.2435, 0.2616]),
-        ])
+                T.Resize((32, 32)),                   # Resize all images to 32x32
+                T.RandomHorizontalFlip(),            # Apply horizontal flip randomly
+                T.RandomCrop(32, padding=4),         # Random crop with padding
+                T.ToTensor(),                        # Convert PIL Image to torch.Tensor
+                T.Normalize(
+                    mean=[0.4914, 0.4822, 0.4465],
+                    std=[0.2470, 0.2435, 0.2616]
+                )
+            ])
     
     elif 'openimages' in dataset_name.lower():  # consistent naming
         return transforms.Compose([
