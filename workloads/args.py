@@ -3,11 +3,12 @@ from typing import Optional, Union
 
 
 @dataclass
-class DisDLConfig:
+class BatchFlowConfig:
     name: str
     cache_host:str
     cache_port:int
-    grpc_server:str
+    grpc_host:str
+    grpc_port:int
     ssl_enabled:bool
     use_compression:bool
     num_workers:int
@@ -59,7 +60,7 @@ class FullConfig:
     simulation_mode: bool
     job: JobConfig
     devices: int
-    dataloader: Optional[Union[DisDLConfig, CoorDLConfig]]
+    dataloader: Optional[Union[BatchFlowConfig, CoorDLConfig]]
     num_jobs: int = 1
     checkpoint_frequency: Optional[int] = None
     

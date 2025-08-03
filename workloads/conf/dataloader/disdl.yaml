@@ -1,7 +1,0 @@
-name: disdl
-cache_host: redis.rdior4.ng.0001.usw2.cache.amazonaws.com #localhost
-cache_port: 6379
-grpc_server: localhost:50051   #10.0.17.5:50051 #10.0.17.5:50051 # 10.0.17.31:50051  10.0.17.5:50051
-ssl_enabled: False
-use_compression: True
-num_torch_workers: 4

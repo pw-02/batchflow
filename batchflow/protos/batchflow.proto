@@ -1,0 +1,69 @@
+/*
+python -m grpc_tools.protoc -Ibatchflow/protos --python_out=batchflow/protos --grpc_python_out=batchflow/protos batchflow/protos/batchflow.proto
+*/
+
+syntax = "proto3";
+import "google/protobuf/empty.proto";
+
+package batchflowservice;
+
+// The BatchFlowService handles minibatch requests for ML training jobs.
+service BatchFlowService {
+  // Health check
+  rpc Ping (PingRequest) returns (PingResponse);
+  // List all available datasets on this server
+  rpc ListDatasets (google.protobuf.Empty) returns (ListDatasetsResponse);
+  // Assign the next batch to a job
+  rpc GetBatch(BatchRequest) returns (BatchResponse);
+    // Register a new training job
+  rpc RegisterJob(google.protobuf.Empty) returns (RegisterJobResponse);
+
+  rpc GetDatasetInfo(google.protobuf.Empty) returns (DatasetInfo);
+}
+
+/* ----------------------------- Dataset Listing ----------------------------- */
+message ListDatasetsResponse {
+  repeated DatasetInfo datasets = 1;
+}
+
+message DatasetInfo {
+  string name = 1;
+  string location = 2;
+  int32 num_samples = 3;
+  int32 num_batches = 4;
+  string cache_host = 5; // Host where the dataset cache is stored
+  int32 cache_port = 6; // Port to the dataset cache
+  string pipeline_json = 7; // JSON-encoded preprocessing pipeline
+}
+
+/* ----------------------------- Health Check ----------------------------- */
+message PingRequest {}
+message PingResponse {
+  string message = 1;
+}
+/* ----------------------------- Batch Requests ----------------------------- */
+
+// Message sent by the training job to request a batch.
+message BatchRequest {
+  string job_id = 1;
+}
+
+message Batch {
+  string batch_id = 1;
+  string samples = 2;    // JSON-encoded sample list; consider using `repeated Sample` in the future
+  bool is_cached = 3;
+  // int64 timestamp = 4; // Optional: creation time
+}
+
+// Message returned by the server with the batch data.
+message BatchResponse {
+  Batch batch = 1;
+  bool cache_on_miss = 2; // Indicates if the batch should be cached
+  string error_message = 3; // If set, indicates an error occurred
+}
+
+
+message RegisterJobResponse {
+  string job_id = 1;
+  string error_message = 2;
+}

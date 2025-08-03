@@ -5,8 +5,8 @@ from omegaconf import DictConfig
 from concurrent import futures
 import grpc
 from omegaconf import DictConfig, OmegaConf
-from batchflow.protos import batchservice_pb2 as pb
-from batchflow.protos import batchservice_pb2_grpc as pb_grpc
+from batchflow.protos import batchflow_pb2 as pb
+from batchflow.protos import batchflow_pb2_grpc as pb_grpc
 import os
 from threading import Lock
 from batchflow.core.args import DatasetConfig
@@ -16,7 +16,7 @@ import json
 from batchflow.core.utils import setup_logger
 
 # ------------- Batch Manager Service -------------
-class BatchManagerServicer(pb_grpc.BatchServiceServicer):
+class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def __init__(self, 
                  dataset_cfg: DatasetConfig,
                  cache_host: str,
@@ -36,32 +36,48 @@ class BatchManagerServicer(pb_grpc.BatchServiceServicer):
             # cache_policy=cache_policy,
         )
         self.lock = Lock()
-
-
-    # ----- gRPC: Register a training job -----
+    
     def RegisterJob(self, request, context):
         with self.lock:
-            if request.job_id in self.batch_manager.jobs:
-                msg = f"Job {request.job_id} already registered in dataset {request.dataset}."
-                self.logger.warning(msg)
-                return pb.RegisterJobReply(success=False, message=msg)
             try:
-               self.batch_manager.register_job(request.job_id)
+               job_id = self.batch_manager.register_job()
             except Exception as e:
-                msg = f"Failed to initialize dataset '{request.dataset}': {e}"
+                msg = f"Failed to register job: {e}"
                 self.logger.error(msg, exc_info=True)
-                return pb.RegisterJobReply(success=False, message=msg)
-            msg = f"Registered job {request.job_id} for dataset {request.dataset}"
-            self.logger.info(msg)
-            return pb.RegisterJobReply(success=True, message=msg)
-    
-    def GetNextBatch(self, request, context):
+                return pb.RegisterJobResponse(job_id=None, error_message=msg)
+            self.logger.info(f"Registered job {job_id}")
+            return pb.RegisterJobResponse(job_id=job_id, error_message="")
+        
+    def GetDatasetInfo(self, request, context):
+        try:
+            dataset_info = self.batch_manager.get_dataset_info()
+            if not dataset_info:
+                msg = "Dataset information is not available."
+                self.logger.warning(msg)
+                return pb.DatasetInfo(name="", location="", num_samples=0, num_batches=0, cache_host="", cache_port=0, preprocesing_pipeline="")
+            return pb.DatasetInfo(
+                name=dataset_info["name"],
+                location=dataset_info["path"],
+                num_samples=dataset_info["num_samples"],
+                num_batches=dataset_info["num_batches"],
+                cache_host=dataset_info["cache_host"],
+                cache_port=dataset_info["cache_port"],
+                pipeline_json = json.dumps(OmegaConf.to_container(dataset_info["preprocessing_pipeline"], resolve=True))
+            )
+        except Exception as e:
+            self.logger.error(f"Error retrieving dataset info: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return pb.DatasetInfo(name="", location="", num_samples=0, num_batches=0, cache_host="", cache_port=0, preprocesing_pipeline="")
+
+
+    def GetBatch(self, request, context):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
             next_batch, cache_on_miss = self.batch_manager.assign_batch_to_job(request.job_id)
             if next_batch:
                 # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
-                return pb.NextBatchResponse(
+                return pb.BatchResponse(
                     batch=pb.Batch(
                         batch_id=next_batch.batch_id,
                         samples=json.dumps(next_batch.samples),  # If using JSON string; else use proper type
@@ -72,7 +88,7 @@ class BatchManagerServicer(pb_grpc.BatchServiceServicer):
             else:
                 # No batch could be assigned
                 self.logger.warning(f"No batch available for job {request.job_id}")
-                return pb.NextBatchResponse(
+                return pb.BatchResponse(
                     batch=None,
                     cache_on_miss=False,
                     error_message="No batch available for the requested job.")
@@ -131,7 +147,7 @@ def load_all_datasets():
 @hydra.main(config_path="./conf", config_name="config", version_base="1.1")
 def serve(cfg: DictConfig):
     logger = setup_logger(name="disdl", log_file="disdl.log")
-    logger.info("Starting Batch Manager Service")
+    logger.info("Starting Batch Flow Service")
 
     grpc_port = cfg.get("grpc_port", 50051)
     grpc_host = cfg.get("grpc_host", "localhost")
@@ -153,8 +169,8 @@ def serve(cfg: DictConfig):
     )
 
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
-    pb_grpc.add_BatchServiceServicer_to_server(
-        BatchManagerServicer(
+    pb_grpc.add_BatchFlowServiceServicer_to_server(
+        BatchFlowServicer(
             dataset_cfg=dataset_cfg,
             cache_host=cache_host,
             cache_port=cache_port,

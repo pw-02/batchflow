@@ -20,14 +20,13 @@ from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
-from batchflow.client.batchflow_client import BatchFlowClient
-from baselines.batchflow.batchflow_iter_dataset import BatchFlowDataset
-
-from baselines.coordl.coordl_dataset import CoorDLDataset
-from baselines.coordl.coordl_sampler import CoorDLBatchSampler
-from workloads.args import FullConfig, JobConfig, DisDLConfig, CoorDLConfig, TorchConfig
+from batchflow.client.dataset_torch import BatchFlowTorchDataset
 from workloads.baselines.s3_loader_factory import S3LoaderFactory
 from workloads.baselines.disk_loader_factory import DiskLoaderFactory
+from batchflow.client.batchflow_client import BatchFlowJob
+from baselines.coordl.coordl_dataset import CoorDLDataset
+from baselines.coordl.coordl_sampler import CoorDLBatchSampler
+from workloads.args import BatchFlowConfig, FullConfig, JobConfig, CoorDLConfig, TorchConfig
 from workloads.baselines.torch_dataloader.torch_s3_dataset import TorchS3Dataset
 from workloads.baselines.torch_dataloader.torch_s3_sampler import TorchS3BatchSampler
 
@@ -49,8 +48,14 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
     optimizer = optim.Adam(model.parameters(), lr=config.job.learning_rate)
     model, optimizer = fabric.setup(model, optimizer)
 
-    if config.dataloader.name == 'disdl':
-        train_dataloader = setup_disdl_dataloader(config, fabric)  # optional: extract this logic into a helper
+    if config.dataloader.name == 'batchflow':
+        
+        bf_job = BatchFlowJob(
+            grpc_host=config.dataloader.grpc_host,
+            grpc_port=config.dataloader.grpc_port,
+        )
+        train_dataloader = setup_batchflow_dataloader(config, fabric, bf_job)  # optional: extract this logic into a helper
+
     elif config.dataloader.name == 'coordl':
         train_dataloader = setup_coordl_dataloader(config, fabric)
     elif config.dataloader.name == 'torch':
@@ -156,41 +161,41 @@ def train_loop(fabric:Fabric,
         
 
         metrics = OrderedDict({
-            "Epoch": current_epoch,
-            "Batch Id": meta.batch_id,
-            "Num Torch Workers": train_dataloader.num_workers,
-            "Device": fabric.global_rank,
-            "Batch Index": batch_idx,
-            "Batch Size": inputs.size(0),
-            "Iteration Time (s)": time.perf_counter() - last_step_time,
-            "Wait for Data Time (s)": wait_for_data_time,
-            "GPU Processing Time (s)": gpu_time,
-            "Train Loss (Avg)": avg_loss,
-            "Top-1 Accuracy": acc["top1"],
-            "Top-5 Accuracy": acc["top5"],
-            "Data Fetch Time (s)": meta.data_fetch_time,
-            "Transform Time (s)": meta.preprocess_time,
-            "GRPC Get (s)": meta.grpc_get_overhead,
-            "GRPC Report (s)": meta.grpc_report_overhead,
-            "Other Time (s)": meta.other,
-            "Cache Hit (Batch)": int(meta.cache_hit),
-            "Timestamp (UTC)": datetime.now(timezone.utc),
-            "Elapsed Time (s)": elapsed,
+            "epoch": current_epoch,
+            "batch_id": meta.batch_id,
+            "num_torch_workers": train_dataloader.num_workers,
+            "device": fabric.global_rank,
+            "batch_index": batch_idx,
+            "batch_size": inputs.size(0),
+            "iteration_time (s)": time.perf_counter() - last_step_time,
+            "wait_for_data_time (s)": wait_for_data_time,
+            "gpu_time (s)": gpu_time,
+            "train_loss": avg_loss,
+            "top1_acc": acc["top1"],
+            "top5_acc": acc["top5"],
+            "fetch_time (s)": meta.fetch_time,
+            "transform_time (s)": meta.transform_time,
+            "grpc_overhead (s)": meta.grpc_overhead,
+            # "grpc_report_overhead (s)": meta.grpc_report_overhead,
+            "total_dataload_time (s)": meta.total_time,
+            "cache_hit": int(meta.cache_hit),
+            "timestamp(utc)": datetime.now(timezone.utc),
+            "elapsed_time(s)": elapsed,
         })
         train_logger.log_metrics(metrics, step=global_step_count)
         fabric.print(
-                    f" Job {job_id} | Epoch:{metrics['Epoch']}({metrics['Batch Index']}/{len(train_dataloader)}) |"
-                    f" Batch:{metrics['Batch Id']} |"
-                    f" iter:{metrics['Iteration Time (s)']:.2f}s |"
-                    f" gpu:{metrics['GPU Processing Time (s)']:.2f}s |"
-                    f" delay:{metrics['Wait for Data Time (s)']:.2f}s |"
-                    f" fetch:{metrics['Data Fetch Time (s)']:.2f}s |"
-                    f" transform:{metrics['Transform Time (s)']:.2f}s |"
-                    f" elapsed:{metrics['Elapsed Time (s)']:.2f}s |"
+                    f" Job {job_id} | Epoch:{metrics['epoch']}({metrics['batch_index']}/{len(train_dataloader)}) |"
+                    f" Batch:{metrics['batch_id']} |"
+                    f" iter:{metrics['iteration_time (s)']:.2f}s |"
+                    f" gpu:{metrics['gpu_time (s)']:.2f}s |"
+                    f" delay:{metrics['wait_for_data_time (s)']:.2f}s |"
+                    f" fetch:{metrics['fetch_time (s)']:.2f}s |"
+                    f" transform:{metrics['transform_time (s)']:.2f}s |"
+                    f" elapsed:{metrics['elapsed_time(s)']:.2f}s |"
                     f" tput:{global_step_count/elapsed:.2f}s |"
-                    # f" loss: {metrics['Train Loss (Avg)']:.3f} |"
-                    # f" acc: {metrics['Train Accuracy (Avg)']:.3f} |"
-                    f" hit: {metrics['Cache Hit (Batch)']} |"
+                    # f" loss: {metrics['train_loss']:.3f} |"
+                    # f" acc: {metrics['train_accuracy']:.3f} |"
+                    f" hit: {metrics['cache_hit']} |"
                     f" worker: {meta.worker_id} |"
                     )
 
@@ -342,30 +347,25 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
     return train_dataloader
 
 
+def setup_batchflow_dataloader(config: FullConfig, fabric: Fabric, bf_job:BatchFlowJob):
 
+    # job_id = bf_client.new_job(config.dataset_name)
+    train_dataset:BatchFlowTorchDataset = bf_job.get_torch_dataset(
+        config.dataset_name
+    )
 
-def setup_disdl_dataloader(config: FullConfig, fabric: Fabric):
-    client = BatchFlowClient(address=config.dataloader.grpc_server)
-    grpc_job_id, dataset_info = client.register_job(dataset_name=config.dataset_name,
-                                                    processing_speed= config.job.sim_gpu_time)
-    # config.job_id = grpc_job_id
-    client.close()
+    # client = BatchFlowClient(address=config.dataloader.grpc_server)
+    # grpc_job_id, dataset_info = client.register_job(dataset_name=config.dataset_name,
+    #                                                 processing_speed= config.job.sim_gpu_time)
+    # # config.job_id = grpc_job_id
+    # client.close()
    
      # Create iterable dataset
-    train_dataset = BatchFlowDataset(
-        job_id=grpc_job_id,
-        dataset_name=config.dataset_name,
-        grpc_address=config.dataloader.grpc_server,
-        s3_loader=get_dataset_loader(config),
-        redis_host=config.dataloader.cache_host,
-        redis_port=config.dataloader.cache_port,
-        num_batches_per_epoch=dataset_info['num_batches'],
-        use_compression=config.dataloader.use_compression,
-    )
+  
      # Wrap in PyTorch DataLoader
     train_dataloader = DataLoader(
         train_dataset,
-        batch_size=None,  # DISDLDataset yields full batches
+        batch_size=None,  # batchflowDataset yields full batches
         num_workers=config.dataloader.num_workers,
         pin_memory=config.accelerator != "cpu",
         persistent_workers=True if config.dataloader.num_workers > 0 else False,
@@ -404,12 +404,13 @@ def main(cfg: DictConfig):
     # cfg = OmegaConf.to_object(config)  # or manually create FullConfig if you want strict typing
     dataloader_config = None
 
-    if cfg.dataloader.name == 'disdl':
-        dataloader_config = DisDLConfig(
+    if cfg.dataloader.name == 'batchflow':
+        dataloader_config = BatchFlowConfig(
             name=cfg.dataloader.name,
             cache_host=cfg.dataloader.cache_host,
             cache_port=cfg.dataloader.cache_port,
-            grpc_server=cfg.dataloader.grpc_server,
+            grpc_host=cfg.dataloader.grpc_host,
+            grpc_port=cfg.dataloader.grpc_port,
             ssl_enabled=cfg.dataloader.ssl_enabled,
             use_compression=cfg.dataloader.use_compression,
             num_workers=cfg.dataloader.num_torch_workers

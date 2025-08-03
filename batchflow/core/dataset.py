@@ -8,7 +8,8 @@ from batchflow.core.utils import S3Url
 
 class Dataset:
     def __init__(self, name: str, path: str, batch_size: int, num_partitions: int = 1, 
-                 shuffle: bool = False, drop_last: bool = False, logger: Optional[logging.Logger] = None):
+                 shuffle: bool = False, drop_last: bool = False, logger: Optional[logging.Logger] = None,
+                 preprocessing_pipeline: Optional[List[Dict[str, Any]]] = None):
         self.name = name
         self.path = path.rstrip('/') + '/' if path.startswith("s3://") else path
         self.using_s3 = self.path.startswith("s3://")
@@ -18,8 +19,10 @@ class Dataset:
         self.drop_last = drop_last
         self.logger = logger or logging.getLogger(__name__)
         self.samples = self._load_samples()
+        self.num_samples = sum(len(v) for v in self.samples.values())
         self._classed_items = self._build_classed_items()
         self.partitions = self._create_partitions()
+        self.preprocessing_pipeline = preprocessing_pipeline or []
     
     def _load_samples(self) -> Dict[str, List[str]]:
         if self.using_s3:
@@ -101,3 +104,9 @@ class Dataset:
             current_partition = (current_partition + 1) % self.num_partitions
         return partitions
 
+    def calc_num_batches_per_epoch(self):
+        # Calculate the number of batches
+        if self.drop_last:
+            return self.num_samples // self.batch_size
+        else:
+            return (self.num_samples + self.batch_size - 1) // self.batch_size

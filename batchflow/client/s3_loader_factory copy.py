@@ -32,7 +32,7 @@ class S3Url(object):
         return self._parsed.geturl()
 
 
-class BaseS3Loader(ABC):
+class S3Loader(ABC):
     @abstractmethod
     def load_batch(self, samples: List[Tuple]) -> Tuple[Any, Any, float, float]:
         """
@@ -47,7 +47,7 @@ class BaseS3Loader(ABC):
         """
         pass
 
-class ImageNetS3Loader(BaseS3Loader):
+class ImageNetS3Loader(S3Loader):
     def __init__(self, dataset_location: str, transform=None, use_local_folder=False):
         self.dataset_location = dataset_location.rstrip('/') + '/'
         self.transform = transform or T.ToTensor()

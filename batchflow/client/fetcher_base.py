@@ -1,0 +1,140 @@
+import json
+import logging
+import redis
+import grpc
+import time
+import lz4.frame
+import boto3
+from io import BytesIO
+from typing import Any, List, Optional, Tuple
+from google.protobuf.empty_pb2 import Empty
+from batchflow.protos import batchflow_pb2 as mbaas_pb2
+from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
+from batchflow.client.s3_loader_factory import S3Loader
+
+
+class BatchFetcherBase:
+    def __init__(self, 
+                 job_id, 
+                 dataset_path,
+                 grpc_host, 
+                 grpc_port,
+                 cache_host, 
+                 cache_port):
+        
+        self.job_id = job_id
+        self.grpc_host = grpc_host
+        self.grpc_port = grpc_port
+        self.cache_host = cache_host
+        self.cache_port = cache_port
+        self.use_compression = True
+        self.use_cache = bool(cache_host and cache_port)
+        self.s3_client = None
+
+
+        self.channel = grpc.insecure_channel(f"{grpc_host}:{grpc_port}")
+        self.stub = mbaas_pb2_grpc.BatchFlowServiceStub(self.channel)
+
+        if self.use_cache:
+            self.cache = redis.StrictRedis(host=cache_host, port=cache_port)
+        else:
+            self.cache = None
+
+        self.s3_loader = S3Loader(
+            s3_prefix=dataset_path,
+            use_local_folder=False)
+
+    def close_grpc_channel(self):
+        self.channel.close()
+
+    def test_grpc_connection(self):
+        try:
+            response = self.stub.Ping(Empty())
+            return response.message == "pong"
+        except grpc.RpcError as e:
+            print(f"gRPC connection failed: {e}")
+            return False
+
+    def request_batch_metadata(self) -> dict:
+        request = mbaas_pb2.BatchRequest(job_id=self.job_id)
+        response = self.stub.GetBatch(request)
+        return {
+            "batch_id": response.batch.batch_id,
+            "samples":  json.loads(response.batch.samples),
+            "is_cached": response.batch.is_cached,
+            "cache_on_miss": response.cache_on_miss,
+            "use_compression": True,
+            "eviction_candidate": None
+        }
+
+    def get_cached_batch(self, batch_key: str, max_retries=1, retry_interval=0.5) -> Optional[bytes]:
+        if not self.use_cache:
+            return None
+
+        attempt = 0
+        while attempt <= max_retries:
+            try:
+                cached = self.cache.get(batch_key)
+                if cached:
+                    return cached
+            except Exception as e:
+                logging.debug(f"[RETRY {attempt}] Failed to get batch '{batch_key}' from cache: {e}")
+                time.sleep(retry_interval)
+            attempt += 1
+        return None
+
+    def set_cached_batch(self, batch_key: str, data: bytes, max_retries=1, eviction_candidate_key: str = None) -> Tuple[bool, Optional[str]]:
+        if not self.use_cache:
+            return False, None
+
+        attempt = 0
+        eviction_attempted = False
+        evicted_key = None
+
+        while attempt <= max_retries:
+            try:
+                self.cache.set(batch_key, data)
+                return True, evicted_key
+            except Exception as e:
+                logging.debug(f"[RETRY {attempt}] Failed to cache batch '{batch_key}': {e}")
+
+                if eviction_candidate_key and not eviction_attempted:
+                    try:
+                        deleted = self.cache.delete(eviction_candidate_key)
+                        if deleted == 1:
+                            evicted_key = eviction_candidate_key
+                            logging.debug(f"Evicted candidate batch '{evicted_key}' from cache.")
+                        else:
+                            logging.warning(f"Eviction candidate '{eviction_candidate_key}' did not exist.")
+                    except Exception as evict_err:
+                        logging.warning(f"Failed to evict candidate '{eviction_candidate_key}': {evict_err}")
+                    eviction_attempted = True
+
+                attempt += 1
+                if attempt <= max_retries:
+                    time.sleep(min(2 ** attempt * 0.1, 1.0))  # Exponential backoff
+
+        logging.warning(f"Failed to cache batch '{batch_key}' after {max_retries} retries. Eviction candidate: '{eviction_candidate_key}'. Evicted: '{evicted_key}'")
+        return False, evicted_key
+
+    def decompress(self, data: bytes) -> bytes:
+        return lz4.frame.decompress(data) if self.use_compression else data
+
+    def compress(self, data: bytes) -> bytes:
+        return lz4.frame.compress(data) if self.use_compression else data
+
+    def fetch_batch(self) -> dict:
+        raise NotImplementedError("Subclasses must implement fetch_batch()")
+    
+    def get_dataset_info(self) -> dict:
+        """Fetch dataset information from the server."""
+        request = mbaas_pb2.DatasetInfoRequest(job_id=self.job_id)
+        response = self.stub.GetDatasetInfo(request)
+        return {
+            "dataset_name": response.dataset_name,
+            "dataset_path": response.path,
+            "num_samples": response.num_samples,
+            "num_classes": response.num_classes,
+            "batch_size": response.batch_size,
+            "num_partitions": response.num_partitions
+        }

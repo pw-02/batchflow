@@ -3,6 +3,7 @@ import random
 import threading
 from typing import Dict, List, Optional, Tuple, Any, Deque, Set
 import redis
+import json
 from batchflow.core.dataset import Dataset
 from batchflow.core.batch import Batch, BatchCacheStatus
 from batchflow.core.job import DLTrainingJob, JobStatus
@@ -31,23 +32,44 @@ class BatchManager:
                 num_partitions=dataset_cfg.num_partitions,
                 shuffle=dataset_cfg.shuffle,
                 drop_last=dataset_cfg.drop_last,
+                preprocessing_pipeline=dataset_cfg.pipeline,
                 logger=self.logger
             )
         self.latest_epoch_id = 0
         self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {} # (epoch, partition) -> list of Batch
         self.cached_batches: Set[str] = set()  # Set of batch_ids known to be in cache (mirrors Redis)
         self.batch_id_to_batch: Dict[str, Batch] = {}  # For fast lookup
-        # self.redis_host = redis_host
-        # self.redis_port = redis_port
+        self.cache_host = cache_host
+        self.cache_port = cache_port
         self.use_cache = use_cache
         if not use_cache:
-            self.logger.warning("BatchManager initialized without cache support. Caching operations will be no-ops.")
+            self.logger.warning("Batch Manager initialized without cache support. Caching operations will be no-ops.")
             self.redis_client = None
         else:
             self.redis_client = redis.StrictRedis(host=cache_host, port=cache_port)
         self.global_lock = threading.Lock()
+        
 
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name} at {self.dataset.path}")
+
+    
+    def get_dataset_info(self) -> Dict[str, Any]:
+        """Return dataset information as a dictionary."""
+        return {
+            'name': self.dataset.name,
+            'path': self.dataset.path,
+            'batch_size': self.dataset.batch_size,
+            'num_partitions': self.dataset.num_partitions,
+            'shuffle': self.dataset.shuffle,
+            'drop_last': self.dataset.drop_last,
+            'num_samples': self.dataset.num_samples,
+            'num_batches': self.dataset.calc_num_batches_per_epoch(),
+            'cache_host': self.cache_host,
+            'cache_port': self.cache_port,
+            'preprocessing_pipeline': self.dataset.preprocessing_pipeline
+        }
+
+
 
     def create_batches_for_epoch(self):
    
@@ -122,6 +144,11 @@ class BatchManager:
             return False
         return used / max_ > threshold
     
+    def register_job(self):
+        new_job_id = f"job_{len(self.jobs) + 1}"
+        self.jobs[new_job_id] = DLTrainingJob(new_job_id)
+        return new_job_id
+
 
     def get_active_jobs_bottleneck_scores(self) -> Dict[str, float]:
         return {j.job_id: j.data_bottleneck_score for j in self.jobs.values() if j.status == JobStatus.ACTIVE}
@@ -130,7 +157,6 @@ class BatchManager:
         # with self.global_lock:
         if job_id not in self.jobs:
             self.jobs[job_id] = DLTrainingJob(job_id)
-            self.logger.info(f"Registered job {job_id}")
         
         job = self.jobs[job_id]
         

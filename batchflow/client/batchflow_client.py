@@ -1,101 +1,92 @@
-from google.protobuf.empty_pb2 import Empty
 import json
-from queue import Empty
 import grpc
-from batchflow.protos import batchservice_pb2 as pb
-from batchflow.protos import batchservice_pb2_grpc as pb_grpc
+from google.protobuf.empty_pb2 import Empty
+from batchflow.client.dataset_torch import BatchFlowTorchDataset
+from batchflow.protos import batchflow_pb2 as mbaas_pb2
+from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 
 
-class BatchFlowClient:
-    def __init__(self, address="localhost:50051"):
-        self.channel = grpc.insecure_channel(address)
-        self.stub = pb_grpc.MiniBatchServiceStub(self.channel)
-        self.ping()
+class BatchFlowJob:
+    def __init__(self, 
+                 grpc_host: str = "localhost", 
+                 grpc_port: int = 50051):
+    
+        """
+        Initialize the gRPC channel and stub.
+        """
+        self.grpc_host = grpc_host
+        self.grpc_port = grpc_port
+        self.channel = grpc.insecure_channel(f"{grpc_host}:{grpc_port}")
+        self.stub = mbaas_pb2_grpc.BatchFlowServiceStub(self.channel)
+        self.job_id = None
+        self.register_job()
+
+    def register_job(self) -> str:
+        """
+        Registers a job with the service. Stores job_id internally.
+        """
+        response = self.stub.RegisterJob(Empty())
+        self.job_id = response.job_id
+
+    def report_batch(self,
+                     batch_key: str,
+                     gpu_time: float,
+                     was_cached: bool = True,
+                     evicted_batch_key: str = ""):
+        """
+        Reports batch completion with timing info.
+        Requires that job_id was registered.
+        """
+        if self.job_id is None:
+            raise RuntimeError("Job ID not set. Call register_job first.")
+
+        request = mbaas_pb2.ReportJobUpdateRequest(
+            job_id=self.job_id,
+            batch_key=batch_key,
+            gpu_time=gpu_time,
+            was_cached=was_cached,
+            evicted_batch_key=evicted_batch_key
+        )
+        self.stub.ReportJobUpdate(request)
+
+    def end_job(self):
+        """
+        Signals the end of the job to the service.
+        """
+        if self.job_id is None:
+            raise RuntimeError("Job ID not set. Call register_job first.")
+
+        request = mbaas_pb2.EndJobRequest(job_id=self.job_id)
+        self.stub.EndJob(request)
 
     def close(self):
+        """
+        Close the gRPC channel.
+        """
         self.channel.close()
+    
+    def get_dataset_info(self):
+        response = self.stub.GetDatasetInfo(Empty())
+        return response
 
-    def ping(self):
-        return self.stub.Ping(pb.PingRequest()).message
+    def get_torch_dataset(self, use_cache):
 
-    def list_datasets(self):
-        response = self.stub.ListDatasets(Empty())
-        return [d.name for d in response.datasets]
+        dataset_info = self.get_dataset_info()
+        cache_host = dataset_info.cache_host if use_cache else None
+        cache_port = dataset_info.cache_port if use_cache else None
+        batches_per_epoch = dataset_info.num_batches
+        transform_dict = json.loads(dataset_info.pipeline_json)
+        dataset_path = dataset_info.location
 
-    def register_job(self, dataset_name, processing_speed=1.0):
-        request = pb.RegisterJobRequest(dataset_name=dataset_name,
-                                        processing_speed=processing_speed)
-        response = self.stub.RegisterJob(request)
-
-        if response.errorMessage:
-            raise RuntimeError(response.errorMessage)
-
-        dataset_info = {
-            "name": response.dataset_info.name,
-            "location": response.dataset_info.location,
-            "num_samples": response.dataset_info.num_samples,
-            "num_batches": response.dataset_info.num_batches,
-            "num_partitions": response.dataset_info.num_partitions,
-        }
-
-        return response.job_id, dataset_info
-
-
-    def get_next_batch_metadata(self, job_id):
-        request = pb.GetNextBatchForJobRequest(job_id=job_id)
-        response = self.stub.GetNextBatchForJob(request)
-        batch = response.batch
-        should_cache = response.should_cache
-        eviction_candidate = response.eviction_candidate if response.eviction_candidate else None
-        batch_id = batch.batch_id
-        samples = json.loads(batch.samples)
-        if batch.batch_id == "None":
-            return None
-        # print(f"Batch ID: {batch_id} for job {job_id}")
-        return batch_id, samples, should_cache, eviction_candidate
-
-    def end_job(self, job_id):
-        request = pb.JobEndedRequest(job_id=job_id)
-        self.stub.JobEnded(request)
-
-
-    def report_job_update(self,
-                            job_id: str,
-                            processed_batch_id: str,
-                            batch_is_cached: str,
-                            eviction_candidate_batch_id: str = None,
-                            evicted_batch_id: str = None):
-       
-        request = pb.JobUpdateRequest(
-            job_id=job_id,
-            processed_batch_id=processed_batch_id,
-            batch_is_cached=batch_is_cached,
-            eviction_candidate_batch_id=eviction_candidate_batch_id,
-            evicted_batch_id=evicted_batch_id
+        torch_dataset = BatchFlowTorchDataset(
+            job_id=self.job_id,
+            dataset_path=dataset_path,
+            grpc_host=self.grpc_host,
+            grpc_port=self.grpc_port,
+            cache_host=cache_host,
+            cache_port=cache_port,
+            transform_dict=transform_dict,
+            batches_per_epoch=batches_per_epoch
         )
-        self.stub.JobUpdate(request)
 
-
-def test_client():
-    client = MiniBatchClient()
-    response = client.ping()
-    print(f"✅ Ping successful: {response}")
-    datasets = client.list_datasets()
-    print("Datasets:", datasets)
-    
-    if datasets:
-        job_id = client.register_job(datasets[0])
-        print("Registered job ID:", job_id)
-        
-        while True:
-            batch_id, samples, should_cache, eviction_candidate = client.get_next_batch_metadata(job_id)
-          
-            print("Batch:", batch_id)
-            client.report_job_update(job_id, False, eviction_candidate)
-        
-        client.end_job(job_id)
-    
-    client.close()
-if __name__ == "__main__":
-    test_client()
-
+        return torch_dataset
