@@ -13,6 +13,13 @@ from urllib.parse import urlparse
 import json
 import logging as logger
 
+from botocore.config import Config
+
+config = Config(
+    max_pool_connections=10  # adjust based on concurrency
+)
+
+
 class S3Url(object):
     def __init__(self, url):
         self._parsed = urlparse(url, allow_fragments=False)
@@ -49,17 +56,20 @@ class BaseS3Loader(ABC):
         pass
 
 class ImageFolderS3Loader(BaseS3Loader):
-    def __init__(self, dataset_location: str, use_local_folder=False):
+    def __init__(self, dataset_location: str, use_local_folder=False, num_workers=4):
         self.dataset_location = dataset_location.rstrip('/') + '/'
         self.use_local_folder = use_local_folder
         self.s3_client = None  # Delay init
         self.s3_bucket = S3Url(self.dataset_location).bucket
         self.s3_prefix = S3Url(self.dataset_location).key
+        self.num_workers = num_workers
     
 
     def _ensure_s3_client(self):
         if self.s3_client is None and not self.use_local_folder:
-            self.s3_client = boto3.client("s3")
+            # self.s3_client = boto3.client("s3")
+            self.s3_client = boto3.client("s3", config=config)
+
     
     def load_sample_list(self) -> List[Tuple[str, int]]:
         self._ensure_s3_client()
@@ -85,9 +95,8 @@ class ImageFolderS3Loader(BaseS3Loader):
 
     def load_samples(self, samples: List[Tuple]) -> dict:
 
-        if self.s3_client is None:
-            self.s3_client = boto3.client('s3')
-        
+        self._ensure_s3_client()
+
         def load_object(path, label):
             try:
                     obj = self.s3_client.get_object(Bucket=self.s3_bucket, Key=path)
@@ -96,74 +105,7 @@ class ImageFolderS3Loader(BaseS3Loader):
                 logging.warning(f"[FETCH FAIL] {path}: {e}")
                 # return Image.new("RGB", (224, 224)), label
         
-        def apply_transform(pair):
-            img, label = pair
-            return self.transform(img), label
-        fetch_start = time.perf_counter()
-        with ThreadPoolExecutor() as executor:
+        with ThreadPoolExecutor(max_workers=self.num_workers) as executor:
             batch_samples = list(executor.map(lambda s: load_object(s[0], s[1]), samples))
-        fetch_time = time.perf_counter() - fetch_start
-
-        # transform_start = time.perf_counter()
-        # if include_transforms:
-        #     with ThreadPoolExecutor() as executor:
-        #         batch_samples = list(executor.map(apply_transform, batch_samples))
-        # transform_time = time.perf_counter() - transform_start
 
         return batch_samples
-
-    # def load_batch(self, samples: List[Tuple[str, int]]) -> Tuple[List[torch.Tensor], List[int], float, float]:
-    #     """
-    #     Load a batch of ImageNet-style (image_path, label) pairs.
-    #     Returns: images, labels, retrieval_time, transform_time
-    #     """
-    #     self._ensure_s3_client()
-    #     retrieval_start = time.perf_counter()
-
-    #     def load_image(path):
-    #         try:
-    #             if self.use_local_folder:
-    #                 with open(path, 'rb') as f:
-    #                     return Image.open(f).convert("RGB")
-    #             else:
-    #                 bucket = S3Url(self.dataset_location).bucket
-    #                 obj = self.s3_client.get_object(Bucket=bucket, Key=path)
-    #                 return Image.open(BytesIO(obj["Body"].read())).convert("RGB")
-    #         except Exception as e:
-    #             logging.warning(f"[FETCH FAIL] {path}: {e}")
-    #             return Image.new("RGB", (224, 224))
-
-    #     with ThreadPoolExecutor(max_workers=4) as executor:
-    #         images = list(executor.map(lambda s: load_image(s[0]), samples))
-
-    #     retrieval_time = time.perf_counter() - retrieval_start
-
-    #     transform_start = time.perf_counter()
-    #     batch_data, batch_labels = [], []
-
-    #     for img, (_, label) in zip(images, samples):
-    #         try:
-    #             batch_data.append(self.transform(img))
-    #         except Exception as e:
-    #             logging.warning(f"[TRANSFORM FAIL] {e}")
-    #             batch_data.append(torch.zeros(3, 224, 224))
-    #         batch_labels.append(label)
-
-    #     transform_time = time.perf_counter() - transform_start
-    #     return batch_data, batch_labels, retrieval_time, transform_time
-    
-class S3LoaderFactory:
-    @staticmethod
-    def create(dataset_name: str, dataset_location: str, transform=None, use_local_folder=False) -> BaseS3Loader:
-        if "imagenet" in dataset_name.lower():
-            return ImageFolderS3Loader(dataset_location, transform, use_local_folder)
-        elif "cifar" in dataset_name.lower():
-            return ImageFolderS3Loader(dataset_location, transform, use_local_folder)
-
-        # Later:
-        # elif "coco" in dataset_name.lower():
-        #     return CocoS3Loader(...)
-        # elif "librispeech" in dataset_name.lower():
-        #     return LibriSpeechS3Loader(...)
-        else:
-            raise ValueError(f"Unsupported dataset: {dataset_name}")

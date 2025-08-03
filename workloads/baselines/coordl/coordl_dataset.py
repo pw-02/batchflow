@@ -10,6 +10,7 @@ from io import BytesIO
 from typing import List, Optional, Tuple
 from dataclasses import dataclass
 import torchvision.transforms as T
+from batchflow.client.s3_loader_factory import ImageFolderS3Loader
 
 # from disdl.s3_loader_factory import BaseS3Loader  # your factory class
 
@@ -30,8 +31,9 @@ class DataloadMetrics:
 class CoorDLDataset(torch.utils.data.Dataset):
     def __init__(self, 
                  job_id, 
+                 dataset_name,
+                 dataset_dir,
                  total_jobs,
-                 s3_loader, 
                  transform=None,
                  cache_host="localhost", 
                  cache_port=6379,
@@ -42,7 +44,6 @@ class CoorDLDataset(torch.utils.data.Dataset):
         self.job_id = job_id
         self.use_compression = use_compression
         self.syncronized_mode = syncronized_mode
-        self.s3_loader = s3_loader
         self.total_jobs = total_jobs
         self.use_cache = bool(cache_host and cache_port)
         self.cache_host = cache_host
@@ -50,8 +51,11 @@ class CoorDLDataset(torch.utils.data.Dataset):
         self.ssl = ssl
         self.redis_client = None
         self.transform = transform or T.ToTensor()
-        self.samples = self.s3_loader.load_sample_list()
-        pass
+        self.dataset_name = dataset_name
+        self.dataset_dir = dataset_dir
+        s3_loader = self._init_s3_loader()
+        self.samples = s3_loader.load_sample_list()
+        self.s3_loader = None
         
     def __getstate__(self):
         state = self.__dict__.copy()
@@ -62,6 +66,12 @@ class CoorDLDataset(torch.utils.data.Dataset):
         self.__dict__.update(state)
         self.redis_client = redis.StrictRedis(host=self.cache_host, port=self.cache_port, ssl=self.ssl)
     
+    def _init_s3_loader(self):
+        if 'imagenet' in self.dataset_name.lower() or 'cifar' in self.dataset_name.lower():
+            return ImageFolderS3Loader(dataset_location=self.dataset_dir)
+        else:
+            raise ValueError(f"Unknown dataset type: {self.dataset_name}")
+        
     def _initialize_cache_client(self):
         """Initialize Redis cache client if not already connected."""
         if self.redis_client is None:
@@ -131,10 +141,12 @@ class CoorDLDataset(torch.utils.data.Dataset):
             for blob in self.samples[blob_class]]
     
     def __getitem__(self, batch_metadata):
+        if self.s3_loader is None:
+            self.s3_loader = self._init_s3_loader()
+            
         iter_start = time.perf_counter()
 
         batch_inputs = batch_labels = None
-        is_cache_hit = False
         fetch_time = transform_time = 0.0
 
         batch_id, batch_indices, is_batch_owner = batch_metadata

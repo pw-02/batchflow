@@ -1,4 +1,4 @@
 name: torch
 shuffle: false
 drop_last: false
-num_torch_workers: 0
+num_torch_workers: 2

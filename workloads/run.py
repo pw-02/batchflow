@@ -22,7 +22,6 @@ from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
 from batchflow.client.dataset_torch import BatchFlowTorchDataset
-# from batchflow.client.s3_loader_factory import S3
 from batchflow.client.s3_loader_factory import ImageFolderS3Loader
 from batchflow.client.batchflow_client import BatchFlowJob
 from baselines.coordl.coordl_dataset import CoorDLDataset
@@ -269,12 +268,7 @@ def get_transform(dataset_name: str, is_training: bool = True):
         raise ValueError(f"No transform defined for dataset at: {dataset_name}")
 
 
-def get_dataset_loader(config: FullConfig):
 
-    if 'imagent' or 'cifar' in config.job.dataset_name.lower():
-        return ImageFolderS3Loader(
-            dataset_location=config.job.dataset_dir,
-            )
         
 
 
@@ -299,7 +293,9 @@ def get_dataset_loader(config: FullConfig):
 
 def setup_torch_dataloader(config: FullConfig, fabric: Fabric):
     train_dataset = TorchS3Dataset(
-         s3_loader=get_dataset_loader(config),
+        dataset_name=config.job.dataset_name,
+        dataset_dir=config.job.dataset_dir,
+        transform=get_transform(config.job.dataset_name),
     )
     train_sampler = TorchS3BatchSampler(
         data_source=train_dataset,
@@ -327,8 +323,9 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
      # Create iterable dataset
     train_dataset = CoorDLDataset(
         job_id=config.job.job_id,
+        dataset_name=config.job.dataset_name,
+        dataset_dir=config.job.dataset_dir,
         total_jobs=config.num_jobs,
-        s3_loader=get_dataset_loader(config),
         transform=get_transform(config.job.dataset_name),
         cache_host=config.dataloader.cache_host,
         cache_port=config.dataloader.cache_port,
