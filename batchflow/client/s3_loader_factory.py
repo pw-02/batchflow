@@ -33,11 +33,11 @@ class S3Url(object):
         return self._parsed.geturl()
 
 
-class S3LoaderBase(ABC):
+class BaseS3Loader(ABC):
     @abstractmethod
     def load_samples(self, samples: List[Tuple]) -> Tuple[Any, Any]:
         """
-        Load and return data, labels.
+        Load and return data
         """
         pass
 
@@ -46,22 +46,23 @@ class S3LoaderBase(ABC):
         """
         Load and return data, labels, and timing info.
         """
-        pass    
+        pass
 
-class S3Loader(S3LoaderBase):       
-    def __init__(self, s3_prefix: str, use_local_folder=False):
-        self.s3_prefix = s3_prefix.rstrip('/') + '/'
+class ImageFolderS3Loader(BaseS3Loader):
+    def __init__(self, dataset_location: str, use_local_folder=False):
+        self.dataset_location = dataset_location.rstrip('/') + '/'
         self.use_local_folder = use_local_folder
         self.s3_client = None  # Delay init
-        self.s3_bucket = S3Url(self.s3_prefix).bucket
-        self.s3_prefix = S3Url(self.s3_prefix).key
+        self.s3_bucket = S3Url(self.dataset_location).bucket
+        self.s3_prefix = S3Url(self.dataset_location).key
+    
 
-    def _initialize_s3_client(self):
+    def _ensure_s3_client(self):
         if self.s3_client is None and not self.use_local_folder:
             self.s3_client = boto3.client("s3")
     
     def load_sample_list(self) -> List[Tuple[str, int]]:
-        self._initialize_s3_client()
+        self._ensure_s3_client()
         index_key = f"{self.s3_prefix}_paired_index.json"
         try:
             obj = self.s3_client.get_object(Bucket=self.s3_bucket, Key=index_key)
@@ -94,9 +95,20 @@ class S3Loader(S3LoaderBase):
             except Exception as e:
                 logging.warning(f"[FETCH FAIL] {path}: {e}")
                 # return Image.new("RGB", (224, 224)), label
-
+        
+        def apply_transform(pair):
+            img, label = pair
+            return self.transform(img), label
+        fetch_start = time.perf_counter()
         with ThreadPoolExecutor() as executor:
             batch_samples = list(executor.map(lambda s: load_object(s[0], s[1]), samples))
+        fetch_time = time.perf_counter() - fetch_start
+
+        # transform_start = time.perf_counter()
+        # if include_transforms:
+        #     with ThreadPoolExecutor() as executor:
+        #         batch_samples = list(executor.map(apply_transform, batch_samples))
+        # transform_time = time.perf_counter() - transform_start
 
         return batch_samples
 
@@ -142,12 +154,12 @@ class S3Loader(S3LoaderBase):
     
 class S3LoaderFactory:
     @staticmethod
-    def create(dataset_name: str, dataset_location: str, transform=None, use_local_folder=False) -> S3Loader:
+    def create(dataset_name: str, dataset_location: str, transform=None, use_local_folder=False) -> BaseS3Loader:
         if "imagenet" in dataset_name.lower():
-            return S3Loader(dataset_location, transform, use_local_folder)
+            return ImageFolderS3Loader(dataset_location, transform, use_local_folder)
         elif "cifar" in dataset_name.lower():
-            return S3Loader(dataset_location, transform, use_local_folder)
-        
+            return ImageFolderS3Loader(dataset_location, transform, use_local_folder)
+
         # Later:
         # elif "coco" in dataset_name.lower():
         #     return CocoS3Loader(...)

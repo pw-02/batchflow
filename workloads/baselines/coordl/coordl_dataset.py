@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import torch
 import time
 import redis
@@ -6,22 +7,23 @@ import numpy as np
 import functools
 import logging
 from io import BytesIO
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 from dataclasses import dataclass
+import torchvision.transforms as T
+
 # from disdl.s3_loader_factory import BaseS3Loader  # your factory class
 
 logger = logging.getLogger(__name__)
 
 @dataclass
-class BatchMetadata:
+class DataloadMetrics:
     batch_id: str
-    data_fetch_time: float
-    preprocess_time: float
+    fetch_time: float
+    transform_time: float
     cache_hit: bool
-    grpc_get_overhead: float
-    grpc_report_overhead: float
-    other: float
-    worker_id: str = None
+    grpc_overhead: float
+    total_time: float
+    worker_id: Optional[int] = None
     
 
     
@@ -30,8 +32,9 @@ class CoorDLDataset(torch.utils.data.Dataset):
                  job_id, 
                  total_jobs,
                  s3_loader, 
-                 redis_host="localhost", 
-                 redis_port=6379,
+                 transform=None,
+                 cache_host="localhost", 
+                 cache_port=6379,
                  ssl=False, 
                  use_compression=True,
                  syncronized_mode=True):
@@ -41,11 +44,12 @@ class CoorDLDataset(torch.utils.data.Dataset):
         self.syncronized_mode = syncronized_mode
         self.s3_loader = s3_loader
         self.total_jobs = total_jobs
-
-        self.redis_host = redis_host
-        self.redis_port = redis_port
+        self.use_cache = bool(cache_host and cache_port)
+        self.cache_host = cache_host
+        self.cache_port = cache_port
         self.ssl = ssl
         self.redis_client = None
+        self.transform = transform or T.ToTensor()
         self.samples = self.s3_loader.load_sample_list()
         pass
         
@@ -56,43 +60,49 @@ class CoorDLDataset(torch.utils.data.Dataset):
     
     def __setstate__(self, state):
         self.__dict__.update(state)
-        self.redis_client = redis.StrictRedis(host=self.redis_host, port=self.redis_port, ssl=self.ssl)
+        self.redis_client = redis.StrictRedis(host=self.cache_host, port=self.cache_port, ssl=self.ssl)
     
     def _initialize_cache_client(self):
         """Initialize Redis cache client if not already connected."""
         if self.redis_client is None:
-            self.redis_client = redis.StrictRedis(host=self.redis_host, port=self.redis_port, ssl=self.ssl)
+            self.redis_client = redis.StrictRedis(host=self.cache_host, port=self.cache_port, ssl=self.ssl)
 
-    def get_cached_minibatch(self, batch_id, max_retries=0, retry_interval=0.1):
-        self._initialize_cache_client()
+    def get_cached_batch(self, batch_key: str, max_retries=1, retry_interval=0.5) -> Optional[bytes]:
+        if not self.use_cache:
+            return None
+
         attempt = 0
         while attempt <= max_retries:
             try:
-                minibatch = self.redis_client.get(batch_id)
-                if minibatch:
-                    return minibatch
+                cached = self.cache.get(batch_key)
+                if cached:
+                    return cached
             except Exception as e:
-                logger.debug(f"[REDIS ERROR] Attempt {attempt + 1} failed for batch {batch_id}: {e}")
+                logging.debug(f"[RETRY {attempt}] Failed to get batch '{batch_key}' from cache: {e}")
+                time.sleep(retry_interval)
             attempt += 1
-            if attempt <= max_retries:
-                time.sleep(retry_interval * (2 ** attempt))  # Exponential backoff
-        logger.debug(f"[CACHE MISS] Batch {batch_id} not found after {max_retries} retries.")
         return None
+    
+    
+    def decompress(self, data: bytes) -> bytes:
+        return lz4.frame.decompress(data) if self.use_compression else data
 
-    
-    def deserialize_batch_tensor(self, batch_bytes: bytes) -> Tuple[torch.Tensor, torch.Tensor]:
-        if self.use_compression:
-            batch_bytes = lz4.frame.decompress(batch_bytes)
-        with BytesIO(batch_bytes) as buffer:
+    def compress(self, data: bytes) -> bytes:
+        return lz4.frame.compress(data) if self.use_compression else data
+
+
+    def deserialize(self, data: bytes) -> tuple[torch.Tensor, torch.Tensor]:
+        data = self.decompress(data)
+        with BytesIO(data) as buffer:
             return torch.load(buffer)
+
             
-    def serialize_batch_tensor(self, batch_data: torch.Tensor, batch_labels: torch.Tensor) -> bytes:
+    def serialize(self, inputs: torch.Tensor, labels: torch.Tensor) -> bytes:
         with BytesIO() as buffer:
-            torch.save((batch_data, batch_labels), buffer)
-            raw_bytes = buffer.getvalue()
-        return lz4.frame.compress(raw_bytes) if self.use_compression else raw_bytes
+            torch.save((inputs, labels), buffer)
+            return self.compress(buffer.getvalue())
     
-    def cache_minibatch(self, batch_id: str, minibatch: bytes, max_retries: int = 0, retry_interval: float = 0.1) -> bool:
+    def set_cached_batch(self, batch_id: str, minibatch: bytes, max_retries: int = 0, retry_interval: float = 0.1) -> bool:
         self._initialize_cache_client()
         retries = 0
         while retries <= max_retries:
@@ -107,6 +117,10 @@ class CoorDLDataset(torch.utils.data.Dataset):
         logger.warning(f"Failed to cache batch '{batch_id}' after {max_retries} retries.")
         return False
     
+    def apply_transform(self, pair):
+        img, label = pair
+        return self.transform(img), label
+
     def __len__(self) -> int:
         return sum(len(class_items) for class_items in self.samples.values())
     
@@ -119,7 +133,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
     def __getitem__(self, batch_metadata):
         iter_start = time.perf_counter()
 
-        batch_data = batch_labels = None
+        batch_inputs = batch_labels = None
         is_cache_hit = False
         fetch_time = transform_time = 0.0
 
@@ -127,44 +141,48 @@ class CoorDLDataset(torch.utils.data.Dataset):
 
         # Try fetching batch from cache
         fetch_start = time.perf_counter()
-        cached_bytes = self.get_cached_minibatch(batch_id)
+        cached_batch = self.get_cached_batch(batch_id)
         fetch_time = time.perf_counter() - fetch_start
 
-        if cached_bytes:
-            # Cache hit — decode and done
-            decode_start = time.perf_counter()
-            batch_data, batch_labels = self.deserialize_batch_tensor(cached_bytes)
-            transform_time = time.perf_counter() - decode_start
-            is_cache_hit = True
+        if cached_batch:
+            cache_hit = True
+            transform_start = time.perf_counter()
+            batch_inputs, batch_labels = self.deserialize(cached_batch)
+            transform_time = time.perf_counter() - transform_start
 
         elif is_batch_owner or not self.syncronized_mode:
             # Load raw samples
-            samples = [self._classed_items[idx] for idx in batch_indices]
-            batch_data, batch_labels, s3_fetch_time, transform_time = self.s3_loader.load_batch(samples)
-            fetch_time = s3_fetch_time
+            cache_hit = False
+            sample_list = [self._classed_items[idx] for idx in batch_indices]
+            fetch_start = time.perf_counter()
+            batch_samples = self.s3_loader.load_samples(sample_list)
+            fetch_time = time.perf_counter() - fetch_start
 
-            convert_start = time.perf_counter()
-            batch_data = torch.stack(batch_data)
+            batch_inputs = []
+            batch_labels = []
+            transform_start = time.perf_counter()
+            with ThreadPoolExecutor() as executor:
+                results = list(executor.map(self.apply_transform, batch_samples))
+            batch_inputs, batch_labels = zip(*results)
+            batch_inputs = torch.stack(batch_inputs)
             batch_labels = torch.tensor(batch_labels, dtype=torch.long)
-            transform_time += time.perf_counter() - convert_start
-    
+            transform_time = time.perf_counter() - transform_start
 
             # If owner, encode + cache it
             if is_batch_owner:
-                encode_start = time.perf_counter()
-                serialized = self.serialize_batch_tensor(batch_data, batch_labels)
-                self.cache_minibatch(batch_id, serialized, max_retries=2)
-                transform_time += time.perf_counter() - encode_start
-                # redis_write_time = 0.0  # only count Redis insert if you want to isolate it
+                cache_start = time.perf_counter()
+                serialized_batch = self.serialize(batch_inputs, batch_labels)
+                self.set_cached_batch(batch_id, serialized_batch, max_retries=2)
+                transform_time += time.perf_counter() - cache_start
         else:
             # Wait until peer caches it
             wait_start = time.perf_counter()
-            cached_bytes = self.get_cached_minibatch(batch_id, max_retries=np.inf, retry_interval=0.25)
+            cached_batch = self.get_cached_batch(batch_id, max_retries=np.inf, retry_interval=0.25)
             fetch_time = time.perf_counter() - wait_start
-            is_cache_hit = True #need to decided whether this is a cache hit or not, keep it as true for now
-            decode_start = time.perf_counter()
-            batch_data, batch_labels = self.deserialize_batch_tensor(cached_bytes)
-            transform_time = time.perf_counter() - decode_start
+            cache_hit = True
+            transform_start = time.perf_counter()
+            batch_inputs, batch_labels = self.deserialize(cached_batch)
+            transform_time = time.perf_counter() - transform_start
 
         # Redis access tracking
         access_key = f"access_tracker:{batch_id}"
@@ -180,13 +198,12 @@ class CoorDLDataset(torch.utils.data.Dataset):
         
         total_time = time.perf_counter() - iter_start
 
-        return (batch_data, batch_labels), BatchMetadata(
+        return (batch_inputs, batch_labels), DataloadMetrics(
             batch_id=batch_id,
-            data_fetch_time=fetch_time,
-            preprocess_time=transform_time,
-            cache_hit=is_cache_hit,
-            grpc_get_overhead=0.0,
-            grpc_report_overhead=0.0,
-            other=total_time - (fetch_time + transform_time),
+            fetch_time=fetch_time,
+            transform_time=transform_time,
+            cache_hit=cache_hit,
+            grpc_overhead=0.0,
+            total_time=total_time,
             worker_id=None
         )

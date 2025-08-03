@@ -10,7 +10,7 @@ from typing import Any, List, Optional, Tuple
 from google.protobuf.empty_pb2 import Empty
 from batchflow.protos import batchflow_pb2 as mbaas_pb2
 from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
-from batchflow.client.s3_loader_factory import S3Loader
+from batchflow.client.s3_loader_factory import ImageFolderS3Loader
 
 
 class BatchFetcherBase:
@@ -40,8 +40,9 @@ class BatchFetcherBase:
         else:
             self.cache = None
 
-        self.s3_loader = S3Loader(
-            s3_prefix=dataset_path,
+        self.s3_loader = ImageFolderS3Loader(
+            dataset_location=dataset_path,
+            transform=None,
             use_local_folder=False)
 
     def close_grpc_channel(self):

@@ -10,6 +10,7 @@ import numpy as np
 import timm
 import torch
 import torch.nn as nn
+import torchvision.transforms as T
 import torch.optim as optim
 from omegaconf import DictConfig
 from torch.utils.data import DataLoader
@@ -21,8 +22,8 @@ from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
 from batchflow.client.dataset_torch import BatchFlowTorchDataset
-from workloads.baselines.s3_loader_factory import S3LoaderFactory
-from workloads.baselines.disk_loader_factory import DiskLoaderFactory
+# from batchflow.client.s3_loader_factory import S3
+from batchflow.client.s3_loader_factory import ImageFolderS3Loader
 from batchflow.client.batchflow_client import BatchFlowJob
 from baselines.coordl.coordl_dataset import CoorDLDataset
 from baselines.coordl.coordl_sampler import CoorDLBatchSampler
@@ -49,7 +50,6 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
     model, optimizer = fabric.setup(model, optimizer)
 
     if config.dataloader.name == 'batchflow':
-        
         bf_job = BatchFlowJob(
             grpc_host=config.dataloader.grpc_host,
             grpc_port=config.dataloader.grpc_port,
@@ -186,17 +186,16 @@ def train_loop(fabric:Fabric,
         fabric.print(
                     f" Job {job_id} | Epoch:{metrics['epoch']}({metrics['batch_index']}/{len(train_dataloader)}) |"
                     f" Batch:{metrics['batch_id']} |"
-                    f" iter:{metrics['iteration_time (s)']:.2f}s |"
-                    f" gpu:{metrics['gpu_time (s)']:.2f}s |"
-                    f" delay:{metrics['wait_for_data_time (s)']:.2f}s |"
                     f" fetch:{metrics['fetch_time (s)']:.2f}s |"
-                    f" transform:{metrics['transform_time (s)']:.2f}s |"
+                    f" transform:{metrics['transform_time (s)']:.2f}s |"    
+                    f" gpu:{metrics['gpu_time (s)']:.2f}s |"
+                    f" iter:{metrics['iteration_time (s)']:.2f}s |"
+                    f" delay:{metrics['wait_for_data_time (s)']:.2f}s |"
                     f" elapsed:{metrics['elapsed_time(s)']:.2f}s |"
-                    f" tput:{global_step_count/elapsed:.2f}s |"
                     # f" loss: {metrics['train_loss']:.3f} |"
                     # f" acc: {metrics['train_accuracy']:.3f} |"
                     f" hit: {metrics['cache_hit']} |"
-                    f" worker: {meta.worker_id} |"
+                    # f" worker: {meta.worker_id} |"
                     )
 
         if (max_training_time and elapsed >= max_training_time) or (max_steps and global_step_count >= max_steps):
@@ -271,18 +270,31 @@ def get_transform(dataset_name: str, is_training: bool = True):
 
 
 def get_dataset_loader(config: FullConfig):
-    if 's3:' in config.job.dataset_dir:
-        return S3LoaderFactory.create(
-            dataset_name=config.job.dataset_name,
+
+    if 'imagent' or 'cifar' in config.job.dataset_name.lower():
+        return ImageFolderS3Loader(
             dataset_location=config.job.dataset_dir,
-            transform=get_transform(config.job.dataset_name),
-        )
-    else:
-        return DiskLoaderFactory.create(
-            dataset_name=config.job.dataset_name,
-            dataset_location=config.job.dataset_dir,
-            transform=get_transform(config.job.dataset_name),
-        )
+            )
+        
+
+
+    # if 's3:' in config.job.dataset_dir:
+    #     return S3LoaderFactory.create(
+    #         dataset_name=config.job.dataset_name,
+    #         dataset_location=config.job.dataset_dir,
+    #         transform=get_transform(config.job.dataset_name),
+    #     )
+    # else:
+    #     return DiskLoaderFactory.create(
+    #         dataset_name=config.job.dataset_name,
+    #         dataset_location=config.job.dataset_dir,
+    #         transform=get_transform(config.job.dataset_name),
+    #     )
+
+    #  return S3LoaderFactory.create(
+    #         dataset_location=config.job.dataset_dir,
+    #         transform=get_transform(config.job.dataset_name),
+    #     )
     
 
 def setup_torch_dataloader(config: FullConfig, fabric: Fabric):
@@ -317,8 +329,9 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
         job_id=config.job.job_id,
         total_jobs=config.num_jobs,
         s3_loader=get_dataset_loader(config),
-        redis_host=config.dataloader.cache_host,
-        redis_port=config.dataloader.cache_port,
+        transform=get_transform(config.job.dataset_name),
+        cache_host=config.dataloader.cache_host,
+        cache_port=config.dataloader.cache_port,
         ssl=config.dataloader.ssl_enabled,
         use_compression=config.dataloader.use_compression,
         syncronized_mode=config.dataloader.syncronized_mode
