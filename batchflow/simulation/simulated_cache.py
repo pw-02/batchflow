@@ -5,7 +5,8 @@ from typing import Any, Optional, Tuple
 
 import numpy as np
 
-class SharedCache:
+class SimulatedCache:
+    
     def __init__(self, capacity: int = np.inf, eviction_policy: str = "noevict"): #"lru", "fifo", "mru", "random", "noevict"
         self.cache = collections.OrderedDict()  # batch_id -> set of seen jobs
         self._timestamps = {}

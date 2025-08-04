@@ -7,6 +7,23 @@ import csv
 from typing import Dict, List
 import numpy as np
 import time
+import logging
+
+# --- Logging Setup (to both file and console) ---
+def setup_logging():
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s',
+        filename='simulation.log',
+        filemode='w'
+    )
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.INFO)
+    formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
+    console_handler.setFormatter(formatter)
+    logging.getLogger().addHandler(console_handler)
+    return logging.getLogger()
+
 
 def calculate_elasticache_serverless_cost(
     average_gb_usage: float,
@@ -31,6 +48,20 @@ def save_dict_list_to_csv(dict_list, output_file):
             writer.writeheader()
         for data in dict_list:
             writer.writerow(data)
+
+def get_data_fetch_time(cache_hit: bool) -> float:
+    if cache_hit:
+        return 0.1
+    return 0.5
+
+def get_preprocessing_time(cache_hit: bool) -> float:
+    if cache_hit:
+        return 0.1
+    return 0.2
+
+
+
+
 
 workloads = {
      'imagenet_128_mobilenet': {

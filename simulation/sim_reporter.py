@@ -3,7 +3,6 @@ from collections import defaultdict
 
 class SimReporter:
     def __init__(self, 
-                 log_level,
                  system_name,
                  workload,
                  cache_capcity,
@@ -11,7 +10,6 @@ class SimReporter:
                  batches_per_epoch,
                  num_torch_workers):
 
-        self.log_level = log_level
         self.system_name = system_name
         self.workload = workload
         self.cache_capcity = cache_capcity

@@ -1,73 +1,26 @@
 import collections
 import heapq
-import logging
+
 from typing import Dict, List, Optional, Set, Tuple
 from collections import deque
 
 import numpy as np
-
-from sim_workloads import workloads  # your workloads dictionary
-from sim_cache import SharedCache    # your cache class
+import logging
+from sim_workloads import workloads, get_data_fetch_time, get_preprocessing_time, setup_logging  # your workloads dictionary
+from batchflow.simulation.simulated_cache import SimulatedCache
 from sim_reporter import SimReporter # your reporting class
-
-# --- Logging Setup (to both file and console) ---
-def setup_logging():
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(levelname)s - %(message)s',
-        filename='simulation.log',
-        filemode='w'
-    )
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.INFO)
-    formatter = logging.Formatter('%(asctime)s - %(levelname)s - %(message)s')
-    console_handler.setFormatter(formatter)
-    logging.getLogger().addHandler(console_handler)
+from sim_job import Job  # your Job class
 
 setup_logging()
 logger = logging.getLogger(__name__)
 
-def get_data_fetch_time(cache_hit: bool) -> float:
-    return 0.1 if cache_hit else 0.5
-
-def get_preprocessing_time(cache_hit: bool) -> float:
-    return 0.1 if cache_hit else 0.2
-
-class Job:
-    def __init__(
-        self,
-        id: str,
-        gpu_time_per_batch: float,
-        batches_per_job: int,
-        num_workers: int,
-        max_queue: int
-    ):
-        self.id = id
-        self.gpu_time_per_batch = gpu_time_per_batch
-        self.batches_per_job = batches_per_job
-        self.num_batches_processed = 0
-        self.prepared_batches = deque()
-        self.num_workers = num_workers
-        self.max_queue = max_queue
-        self.total_runtime = 0.0
-        self.data_wait_time = 0.0
-        self.cache_hit_count = 0
-        self.cache_miss_count = 0
-        self.last_gpu_end_time = 0.0
-
-    def __lt__(self, other):
-        return self.gpu_time_per_batch < other.gpu_time_per_batch
-
-    @property
-    def is_complete(self) -> bool:
-        return self.num_batches_processed >= self.batches_per_job
 
 class CoorDLBatchScheduler:
     def __init__(
         self,
         num_batches: int,
         job_ids: List[str],
-        shared_cache: Optional[SharedCache] = None
+        shared_cache: Optional[SimulatedCache] = None
     ):
         self.num_batches = num_batches
         self.job_ids = list(job_ids)
@@ -183,7 +136,7 @@ def run_coordl_simulation(
         )
         for model_name, gpu_time_per_batch in workloads[workload].items()
     ]
-    cache = SharedCache(cache_capacity) if cache_capacity and cache_capacity > 0 else None
+    cache = SimulatedCache(cache_capacity) if cache_capacity and cache_capacity > 0 else None
     scheduler = CoorDLBatchScheduler(
         num_batches=batches_per_job,
         job_ids=[job.id for job in jobs],
@@ -207,6 +160,7 @@ def run_coordl_simulation(
 
         if event_type == "worker_load_batch":
             job, batch_id, job_is_owner, worker_idx = payload
+            job: Job = job
             if len(job.prepared_batches) < job.max_queue:
                 if batch_id is None:
                     batch_id, job_is_owner = scheduler.get_batch_for_job(job.id)

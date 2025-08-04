@@ -8,21 +8,22 @@ from batchflow.core.dataset import Dataset
 from batchflow.core.batch import Batch, BatchCacheStatus
 from batchflow.core.job import DLTrainingJob, JobStatus
 from batchflow.core.args import DatasetConfig
-
+from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
+from batchflow.simulation.simulated_cache import SimulatedCache
 # -------- BATCH MANAGER ----------
 class BatchManager:
     def __init__(self, 
                  logger, 
                  dataset_cfg:DatasetConfig, 
-                 cache_host, 
-                 cache_port, 
-                 use_cache: bool = True,
-                 sim_dataset: Dataset = None):
+                 cache_host = None, 
+                 cache_port = None, 
+                 simulated_cache: SimulatedCache = None,
+                 simulate_dataset: BatchFlowSimulatedDataset = None):
         
         self.logger: logging.Logger = logger
         self.jobs: Dict[str, DLTrainingJob] = {}
-        if dataset_cfg is None and sim_dataset is not None:
-            self.dataset = sim_dataset
+        if dataset_cfg is None and simulate_dataset is not None:
+            self.dataset = simulate_dataset
             self.logger.info("Using provided simulation dataset.")
         else:
             self.dataset = Dataset(
@@ -41,15 +42,13 @@ class BatchManager:
         self.batch_id_to_batch: Dict[str, Batch] = {}  # For fast lookup
         self.cache_host = cache_host
         self.cache_port = cache_port
-        self.use_cache = use_cache
-        if not use_cache:
-            self.logger.warning("Batch Manager initialized without cache support. Caching operations will be no-ops.")
-            self.redis_client = None
-        else:
-            self.redis_client = redis.StrictRedis(host=cache_host, port=cache_port)
-        self.global_lock = threading.Lock()
-        
 
+        if (self.cache_host is None or self.cache_port is None) and simulated_cache is not None:
+            self.cache = simulated_cache
+        else:
+            self.cache = redis.StrictRedis(host=cache_host, port=cache_port)
+
+        self.global_lock = threading.Lock()
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name} at {self.dataset.path}")
 
     
@@ -68,8 +67,6 @@ class BatchManager:
             'cache_port': self.cache_port,
             'preprocessing_pipeline': self.dataset.preprocessing_pipeline
         }
-
-
 
     def create_batches_for_epoch(self):
    
@@ -135,9 +132,9 @@ class BatchManager:
         return best_pair
     
     def cache_is_near_full(self, threshold=0.95):
-        if not self.use_cache or not self.redis_client:
+        if not self.cache:
             return False
-        info: Dict = self.redis_client.info()
+        info: Dict = self.cache.info()
         used = info['used_memory']
         max_ = info.get('maxmemory', 0)
         if max_ == 0:  # No max set
@@ -272,7 +269,7 @@ class BatchManager:
     def evict_batch(self, batch_id: str):
         redis_key = f"batch:{batch_id}"
         try:
-            result = self.redis_client.delete(redis_key)
+            result = self.cache.delete(redis_key)
             if result == 0:
                 self.logger.warning(f"Batch {batch_id} not found in Redis for eviction (likely already gone).")
                 # Proceed to update local state for eventual consistency
