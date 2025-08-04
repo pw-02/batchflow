@@ -33,6 +33,12 @@ def save_dict_list_to_csv(dict_list, output_file):
             writer.writerow(data)
 
 workloads = {
+     'imagenet_128_mobilenet': {
+        'MOBILENET': 0.044663904
+    },
+      'imagenet_128_vgg16': {
+        'VGG16': 1.587271165
+    },
     #model and GPU time per batch size of 128
     'imagenet_128_nas': {
         'MOBILENET': 0.044663904,

@@ -9,3 +9,4 @@ data/
 disdlapp.log
 simulation.log
 *.log
+simulation_trace.csv
