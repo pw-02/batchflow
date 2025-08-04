@@ -276,7 +276,7 @@ def run_coordl_simulation(
                 gpu_idle_time = max(0, batch_loaded_time - job.last_gpu_end_time)
                 gpu_end_time = gpu_start_time + job.gpu_time_per_batch
                 job.data_wait_time += gpu_idle_time if job.num_batches_processed > 0 else 0
-                reporter.batch_processed(job.id, batch_id, gpu_start_time, gpu_end_time, gpu_idle_time)
+                reporter.batch_processed(job.id, batch_id, gpu_start_time, gpu_end_time, gpu_idle_time, len(cache) if cache else 0)
                 
                 job.last_gpu_end_time = gpu_end_time
                 job.num_batches_processed += 1
@@ -316,9 +316,9 @@ def run_coordl_simulation(
     reporter.finalize_job_reports()
 
 if __name__ == "__main__":
-    workload = 'imagenet_128_nas'
+    workload = 'imagenet_128_mobilenet'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
-    batches_per_epoch = 8500
+    batches_per_epoch = 100
     num_partitions = 1
     num_torch_workers = 1
     epochs_per_job = 1

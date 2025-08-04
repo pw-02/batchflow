@@ -39,7 +39,7 @@ class SimReporter:
         if "gpu_idle_time" not in batch:
             batch["gpu_idle_time"] = wait_time
 
-    def batch_processed(self, job_id, batch_id, gpu_start_time, gpu_end_time, gpu_idle_time=0.0):
+    def batch_processed(self, job_id, batch_id, gpu_start_time, gpu_end_time, gpu_idle_time=0.0, batches_in_cache=0):
         batch = self.records[job_id][batch_id]
         if "gpu_start_time" not in batch:
             batch["gpu_start_time"] = gpu_start_time
@@ -50,6 +50,8 @@ class SimReporter:
         # Optionally, record duration
         if "gpu_duration" not in batch:
             batch["gpu_duration"] = gpu_end_time - gpu_start_time
+        if "batches_in_cache" not in batch:
+            batch["batches_in_cache"] = batches_in_cache
 
     def finalize_job_reports(self, output_file="simulation_trace.csv"):
         rows = []
@@ -66,11 +68,12 @@ class SimReporter:
                     "batch_processed": metrics.get("gpu_end_time"),
                     "gpu_idle_time": metrics.get("gpu_idle_time"),
                     "cache_hit": metrics.get("cache_hit"),
+                    "batches_in_cache": metrics.get("batches_in_cache"),
                     "workload": self.workload,
                     "cache_capacity": self.cache_capcity,
                     "epochs_per_job": self.epochs_per_job,
                     "batches_per_epoch": self.batches_per_epoch,
-                    "num_torch_workers": self.num_torch_workers
+                    "num_torch_workers": self.num_torch_workers,
                 })
         df = pd.DataFrame(rows)
         df.sort_values(by=["job_id", "batch_id"], inplace=True)

@@ -78,3 +78,7 @@ class SharedCache:
      
     def current_usage_gb(self, size_per_batch_gb: float) -> float:
         return len(self.cache) * size_per_batch_gb
+    
+    def __len__(self):
+        """Return the number of batches currently in the cache."""
+        return len(self.cache)
