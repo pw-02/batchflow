@@ -250,7 +250,7 @@ class BatchManager:
             self.logger.error("Unknown cache type; cannot check if batch is cached.")
             return False
 
-    def cache_eviction_request(self, job_id: str, batch_to_cache_id: str) -> Tuple[bool, Optional[str]]:
+    def handle_cache_eviction_request(self, job_id: str, batch_to_cache_id: str) -> Tuple[bool, Optional[str]]:
         """Handle evicting a batch so that a new batch can be cached by a job."""
         with self.global_lock:
             job = self.jobs.get(job_id)
@@ -299,11 +299,12 @@ class BatchManager:
             next_batch = self.select_batch_for_job(job)
             if next_batch.cache_status == BatchCacheStatus.CACHED or next_batch.cache_status == BatchCacheStatus.IN_PROGRESS:
                 cache_on_miss = False
-            elif next_batch.predicted_reuse_score_after_consuming(job.data_bottleneck_sensitivity_score) <= 0:
-                cache_on_miss = False
+            # elif next_batch.predicted_reuse_score_after_consuming(job.data_bottleneck_sensitivity_score) <= 0:
+            #     cache_on_miss = False
             else:
+                next_batch.mark_in_progress()
                 cache_on_miss = True
-            return next_batch, cache_on_miss
+            return next_batch.batch_id, cache_on_miss
         
 
 

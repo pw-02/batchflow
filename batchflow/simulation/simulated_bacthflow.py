@@ -29,6 +29,22 @@ def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: 
         event_id += 1
     return event_id
 
+def try_cache_with_eviction(batch_manager: BatchManager, cache: SimulatedCache, job_id, batch_id, max_retries=3):
+    """Try to cache, and if full, request eviction and retry."""
+    for attempt in range(max_retries):
+        did_cached, evicted_id = cache.put_batch(batch_id)
+        if did_cached:
+            return True
+        # Cache is full, request eviction
+        evict_ok, evicted_id = batch_manager.handle_cache_eviction_request(job_id, batch_id)
+        if evicted_id:
+            pass
+        if not evict_ok:
+            # Could not evict, bail early
+            break
+    return False
+
+
 def run_disdldl_simulation(
     workload: str,
     batches_per_epoch: int,
@@ -87,7 +103,7 @@ def run_disdldl_simulation(
             job:Job = job
             if len(job.prepared_batches) < job.max_queue:
                 if batch_id is None:
-                     batch_id, should_cache = batchflow.assign_batch_to_job(job.id)
+                     batch_id, should_cache = batchflow.assign_next_batch_to_job(job.id)
                 
                 reporter.batch_started(job.id, batch_id, time_elapsed)               
                 is_cache_hit = cache.get_batch(batch_id) if cache else False
@@ -114,9 +130,13 @@ def run_disdldl_simulation(
             logger.debug(f"{job.id}: Worker {worker_idx}  batch {batch_id} ready at {time_elapsed:.2f}s ")
             job.prepared_batches.append((batch_id, time_elapsed))
 
-            if should_cache and cache:
-                cache.put_batch(batch_id)  # Add to cache
+            if should_cache:
+                # cache.put_batch(batch_id)  # Add to cache
+                try_cache_with_eviction(batchflow, cache, job.id, batch_id, max_retries=3)
+
                 # logger.debug(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
+
+            batchflow.notify_batch_consumed(job.id, batch_id, cache.batch_exists(batch_id) if cache else False)
 
             # Worker loads next batch if total batches won't exceed
             if job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
@@ -179,14 +199,14 @@ def run_disdldl_simulation(
 
 
 if __name__ == "__main__":
-    workload = 'imagenet_128_nas'
+    workload = 'imagenet_128_nas' #imagenet_128_mobilenet, 'imagenet_128_vgg16', 'imagenet_128_nas', 'imagenet_128_nas_cache'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 100
     num_partitions = 1
     num_torch_workers = 1
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
-    cache_capacity = np.inf  # Set to e.g. np.inf for unlimited
+    cache_capacity = 50  # Set to e.g. np.inf for unlimited
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
     cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
 
