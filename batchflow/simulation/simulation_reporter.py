@@ -56,25 +56,24 @@ class SimulationReporter:
         for job_id, batches in self.records.items():
             for batch_id, metrics in batches.items():
                 rows.append({
+                    "job_id": job_id,
+                    "batch_id": batch_id,
+                    "batch_processed": metrics.get("gpu_end_time"),
+                    "batch_started": metrics.get("batch_started"),
+                    "batch_loaded": metrics.get("batch_loaded"),
+                    "gpu_start_time": metrics.get("gpu_start_time"),
+                    "gpu_end_time": metrics.get("gpu_end_time"),
+                    "gpu_duration": metrics.get("gpu_duration"),
+                    "gpu_idle_time": metrics.get("gpu_idle_time"),
+                    "cache_hit": metrics.get("cache_hit"),
+                    "batches_in_cache": metrics.get("batches_in_cache"),
                     "system_name": self.system_name,
                     "workload": self.workload,
                     "cache_capacity": self.cache_capcity,
                     "epochs_per_job": self.epochs_per_job,
                     "batches_per_epoch": self.batches_per_epoch,
                     "num_torch_workers": self.num_torch_workers,
-
-                    "job_id": job_id,
-                    "batch_id": batch_id,
-                    "batch_started": metrics.get("batch_started"),
-                    "batch_loaded": metrics.get("batch_loaded"),
-                    "gpu_start_time": metrics.get("gpu_start_time"),
-                    "gpu_end_time": metrics.get("gpu_end_time"),
-                    "gpu_duration": metrics.get("gpu_duration"),
-                    "batch_processed": metrics.get("gpu_end_time"),
-                    "gpu_idle_time": metrics.get("gpu_idle_time"),
-                    "cache_hit": metrics.get("cache_hit"),
-                    "batches_in_cache": metrics.get("batches_in_cache"),
                 })
         df = pd.DataFrame(rows)
-        # df.sort_values(by=["job_id", "batch_id"], inplace=True)
+        df.sort_values(by=["batch_processed"], inplace=True)
         df.to_csv(output_file, index=False)

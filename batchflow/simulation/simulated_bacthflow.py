@@ -1,7 +1,6 @@
 import heapq
 import logging
 from typing import List
-import numpy as np
 from batchflow.core.batch_manager import BatchManager
 from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
 from batchflow.simulation.simulated_cache import SimulatedCache
@@ -13,7 +12,7 @@ from batchflow.simulation.simulation_utils import (
     setup_logging,
     workloads,
 )
-  
+
 # --- Logging Setup (to both file and console) ---
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -43,7 +42,6 @@ def try_cache_with_eviction(batch_manager: BatchManager, cache: SimulatedCache, 
             # Could not evict, bail early
             break
     return False
-
 
 def run_disdldl_simulation(
     workload: str,
@@ -188,11 +186,12 @@ def run_disdldl_simulation(
         )
    
     print(
-        "\n=== System Summary ==="
-        f"\nSystem aggregate throughput: {aggregate_throughput:.3f} batches/sec | "
-        f"Max cache size used: {max_cache_size}/{cache_capacity} | "
-        f"Total simulation time: {system_total_time:.2f}s\n"
-        f"----------------------------------------------\n"
+        "\n=== System Summary ===\n"
+        f"Aggregate throughput: {aggregate_throughput:.3f} batches/sec | "
+        f"Max cache size: {max_cache_size}/{cache_capacity} | "
+        f"Batches processed: {sum(job.num_batches_processed for job in jobs)} | "
+        f"Cache hits: {sum(job.cache_hit_count for job in jobs)} | "
+        f"\n----------------------------------------------\n"
     )
     batchflow.print_job_data_bottleneck_scores()
     reporter.finalize_job_reports()

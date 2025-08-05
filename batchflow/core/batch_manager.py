@@ -1,12 +1,10 @@
-import heapq
 import logging
 import random
 import threading
 from typing import Dict, List, Optional, Tuple, Any, Deque, Set
+import numpy as np
 import redis
-import json
 from heapdict import heapdict
-from batchflow.core import batch
 from batchflow.core.dataset import Dataset
 from batchflow.core.batch import Batch, BatchCacheStatus
 from batchflow.core.job import DLTrainingJob, JobStatus
@@ -153,12 +151,39 @@ class BatchManager:
         self.jobs[new_job_id] = DLTrainingJob(new_job_id)
         return new_job_id
 
+    def get_sensitivity_threshold(self, top_percent=0.9, approach='percentile'):
+        scores = sorted([job.data_bottleneck_sensitivity_score for job in self.jobs.values()], reverse=True)
+        threshold = None
+
+        if approach == 'percentile':
+            cutoff_idx = int(len(scores) * top_percent)
+            if cutoff_idx == 0:
+                cutoff_idx = 1
+            threshold = scores[cutoff_idx - 1]
+        elif approach == 'mean':
+            threshold = float(np.mean(scores))
+        elif approach == 'median':
+            threshold = float(np.median(scores))
+        elif approach == 'absolute':
+            threshold = float(top_percent)
+        else:
+            raise ValueError(f"Unknown threshold approach: {approach}")
+
+        # Clamp between 0.05 and 0.95 for safety
+        threshold = max(min(threshold, 0.95), 0.05)
+
+        # Log the threshold and how many jobs are above/below
+        above = sum(s >= threshold for s in scores)
+        below = len(scores) - above
+        self.logger.debug(f"Sensitivity threshold: {threshold:.3f} | Approach: {approach} | Above: {above}, Below: {below}")
+        return threshold
+
 
     def get_active_jobs_bottleneck_scores(self) -> Dict[str, float]:
         return {j.job_id: j.data_bottleneck_sensitivity_score for j in self.jobs.values() if j.status == JobStatus.ACTIVE}
 
     def select_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
-
+         # If no pending batches, load new partition
         if not job.pending_batches:
             # Mark previous partition batches as consumed
             if job.current_partition_epoch is not None:
@@ -179,25 +204,40 @@ class BatchManager:
             job.current_partition_epoch = best_partition_epoch_pair # (epoch_id, partition_id)
             job.partitions_assigned_in_current_epoch.add(best_partition_epoch_pair[1])  # Add partition_id
 
-        candidate = None
-        for batch in job.pending_batches:
-            if batch.cache_status == BatchCacheStatus.CACHED:
-                job.pending_batches.remove(batch)
+         # Get dynamic threshold
+        sensitivity_threshold = self.get_sensitivity_threshold(top_percent=0.8, approach='percentile')
+        #sensitivity_threshold = 0.5  # For testing, set a fixed threshold
+        
+        # Helper to find and remove batch with given status
+        def find_and_remove(statuses):
+            for batch in job.pending_batches:
+                if batch.cache_status in statuses:
+                    job.pending_batches.remove(batch)
+                    return batch
+            return None
+        
+         # Less bottlenecked (slow): prefer NOT_CACHED
+        if job.data_bottleneck_sensitivity_score < sensitivity_threshold:
+            batch = find_and_remove({BatchCacheStatus.NOT_CACHED})
+            if batch:
                 return batch
-            elif candidate is None and batch.cache_status != BatchCacheStatus.IN_PROGRESS:
-                candidate = batch
-
-        if candidate is not None:
-            job.pending_batches.remove(candidate)
-            return candidate
-
+        else:
+            # More bottlenecked (fast): prefer CACHED
+            batch = find_and_remove({BatchCacheStatus.CACHED})
+            if batch:
+                return batch
+            
+        # Next best: any not IN_PROGRESS
+        batch = find_and_remove({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
+        if batch:
+            return batch
+        # Otherwise, just pop the first one
         if job.pending_batches:
             return job.pending_batches.popleft()
-
-        self.logger.debug(f"Job {job.job_id}: No pending batches to sample.")
+        
+        self.logger.warning(f"Job {job.job_id}: No pending batches to sample.")
         return None
-
-    
+   
     def evict_batch_from_cache(self, batch_id: str) -> bool:
         if isinstance(self.cache, SimulatedCache):
             if self.check_if_batch_cached(batch_id):
@@ -276,13 +316,13 @@ class BatchManager:
                 evict_ok = self.evict_batch_from_cache(evict_id)
                 if evict_ok:
                     self.batch_id_to_batch.get(evict_id).mark_not_cached()  # Mark evicted batch as not cached
-                    self.logger.info(f"Evicted batch {evict_id} to admit batch {batch_to_cache_id}.")
+                    self.logger.debug(f"Evicted batch {evict_id} to admit batch {batch_to_cache_id}.")
                     return True, evict_id
                 else:
                     self.logger.warning(f"Failed to evict batch {evict_id}.")
                     return False, None
             else:
-                self.logger.info(f"No suitable eviction candidate found for batch {batch_to_cache_id}.")
+                self.logger.debug(f"No suitable eviction candidate found for batch {batch_to_cache_id}.")
                 return False, None  # No eviction done
             
     

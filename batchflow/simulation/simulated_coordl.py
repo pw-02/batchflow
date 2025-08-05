@@ -128,7 +128,8 @@ def run_coordl_simulation(
     simulation_time_sec: Optional[int] = None,
     syncronized_speeds: bool = True,
     queue_size: int = 1,
-    reporter: Optional[SimulationReporter] = None
+    reporter: Optional[SimulationReporter] = None,
+    cache_policy: str = "noevict"
 ):
     batches_per_job = batches_per_epoch * epochs_per_job
     jobs: List[Job] = [
@@ -141,7 +142,7 @@ def run_coordl_simulation(
         )
         for model_name, gpu_time_per_batch in workloads[workload].items()
     ]
-    cache = SimulatedCache(cache_capacity) if cache_capacity and cache_capacity > 0 else None
+    cache = SimulatedCache(cache_capacity, eviction_policy=cache_policy) if cache_capacity and cache_capacity > 0 else None
     scheduler = CoorDLBatchScheduler(
         num_batches=batches_per_job,
         job_ids=[job.id for job in jobs],
@@ -266,11 +267,12 @@ def run_coordl_simulation(
             f"Data wait: {job.data_wait_time:.2f}s"
         )
     print(
-        "\n=== System Summary ==="
-        f"\nSystem aggregate throughput: {aggregate_throughput:.3f} batches/sec | "
-        f"Max cache size used: {max_cache_size}/{cache_capacity} | "
-        f"Total simulation time: {system_total_time:.2f}s\n"
-        f"----------------------------------------------\n"
+        "\n=== System Summary ===\n"
+        f"Aggregate throughput: {aggregate_throughput:.3f} batches/sec | "
+        f"Max cache size: {max_cache_size}/{cache_capacity} | "
+        f"Batches processed: {sum(job.num_batches_processed for job in jobs)} | "
+        f"Cache hits: {sum(job.cache_hit_count for job in jobs)} | "
+        f"\n----------------------------------------------\n"
     )
     reporter.finalize_job_reports()
 
@@ -279,12 +281,13 @@ if __name__ == "__main__":
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 100
     num_partitions = 1
-    num_torch_workers = 1
+    num_torch_workers = 2
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
     cache_capacity = 50  # Set to e.g. np.inf for unlimited
-    syncronized_speeds = True
+    syncronized_speeds =  False
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
+    cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
 
     reporter = SimulationReporter(
         system_name='coordl (sync)' if syncronized_speeds else 'coordl(unsync)',
@@ -305,5 +308,6 @@ if __name__ == "__main__":
         simulation_time_sec=simulation_time_sec,
         syncronized_speeds=syncronized_speeds,
         queue_size=queue_size,
-        reporter=reporter
+        reporter=reporter,
+        cache_policy=cache_policy
     )
