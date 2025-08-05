@@ -8,12 +8,13 @@ import numpy as np
 import logging
 from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.simulation.simulated_dlt_job import SimulatedDLTJob as Job
+from batchflow.simulation.simulation_reporter import SimulationReporter
+
 from batchflow.simulation.simulation_utils import (
     get_data_fetch_time,
     get_preprocessing_time,
     setup_logging,
     workloads,
-    SimReporter
 )
 
 setup_logging()
@@ -127,7 +128,7 @@ def run_coordl_simulation(
     simulation_time_sec: Optional[int] = None,
     syncronized_speeds: bool = True,
     queue_size: int = 1,
-    reporter: Optional[SimReporter] = None
+    reporter: Optional[SimulationReporter] = None
 ):
     batches_per_job = batches_per_epoch * epochs_per_job
     jobs: List[Job] = [
@@ -213,7 +214,7 @@ def run_coordl_simulation(
             # Store (batch_id, batch_loaded_time)
             job.prepared_batches.append((batch_id, time_elapsed))
 
-            if should_cache and cache:
+            if should_cache:
                 logger.debug(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
                 cache.put_batch(batch_id)
                 
@@ -274,18 +275,18 @@ def run_coordl_simulation(
     reporter.finalize_job_reports()
 
 if __name__ == "__main__":
-    workload = 'imagenet_128_mobilenet'
+    workload = 'imagenet_128_nas'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 100
     num_partitions = 1
     num_torch_workers = 1
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
-    cache_capacity = np.inf  # Set to e.g. np.inf for unlimited
-    syncronized_speeds = False
+    cache_capacity = 50  # Set to e.g. np.inf for unlimited
+    syncronized_speeds = True
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
 
-    reporter = SimReporter(
+    reporter = SimulationReporter(
         system_name='coordl (sync)' if syncronized_speeds else 'coordl(unsync)',
         workload=workload,
         cache_capcity=cache_capacity,
