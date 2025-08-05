@@ -19,7 +19,39 @@ service BatchFlowService {
   rpc RegisterJob(google.protobuf.Empty) returns (RegisterJobResponse);
 
   rpc GetDatasetInfo(google.protobuf.Empty) returns (DatasetInfo);
+
+  rpc ReportJobPerfMetrics(ReportJobPerfMetricsRequest) returns (google.protobuf.Empty);
+
+  rpc RequestEviction(EvictBatchRequest) returns (EvictBatchResponse);
+
 }
+
+// Request sent by a job when it finds the cache is full and wants the service to evict a batch.
+message EvictBatchRequest {
+  string job_id = 1;        // Which job is requesting
+  string batch_id = 2;      // (Optional) Which batch it wants to cache (for context/audit)
+}
+
+// Response from the service with eviction outcome.
+message EvictBatchResponse {
+  bool did_evict_batch = 1;                // True if an eviction occurred and space is available
+  string evicted_batch_id = 2;     // The batch that was evicted, if any
+  string message = 3;              // Extra info, e.g., "no candidate found", "evicted X"
+}
+
+message ReportJobPerfMetricsRequest {
+  repeated JobPerfMetrics metrics = 1;
+}
+
+message JobPerfMetrics {
+  string job_id = 1;
+  string batch_id = 2; 
+  bool cache_hit = 3;         // Was this batch a cache hit? (optional)
+  double data_wait_time = 4;  // Seconds spent waiting for data (per step)
+  double gpu_processing_time = 5;  // Seconds spent for GPU to process mini-batch (per step)
+  double throughput = 6;      // Samples/sec (optional)
+}
+
 
 /* ----------------------------- Dataset Listing ----------------------------- */
 message ListDatasetsResponse {

@@ -13,7 +13,7 @@ class JobStatus(str, Enum):
 # -------- JOB CLASS ----------
 
 class DLTrainingJob:
-    def __init__(self, job_id, data_bottleneck_score=1.0):
+    def __init__(self, job_id):
         self.job_id = job_id
         self.status = JobStatus.ACTIVE
         self.start_time: Optional[datetime] = None
@@ -24,22 +24,42 @@ class DLTrainingJob:
         self.partitions_assigned_in_current_epoch: Set[int] = set()
         self.num_epochs_completed: int = 0
         self.request_rate: float = 1.0  # Batches/sec
-        self.data_bottleneck_score = data_bottleneck_score  # How much this job is bottlenecked by data
         # self.lock = threading.Lock()  # Per-job lock
         self.gpu_time_per_batch = 1.0  # Default GPU time per batch
         self.num_batches_processed = 0
-
-        
-
-    def update_data_bottleneck_score(self, new_score: float):
-        """Update the data bottleneck score for this job."""
-        # with self.lock:
-        self.data_bottleneck_score = new_score
-        # Optionally: recalculate reuse scores for batches if needed
-        for batch in self.pending_batches:
-            batch.update_reuse_score({self.job_id: self.data_bottleneck_score})
+        self.recent_data_waits = deque(maxlen=100)  # rolling window of last 100 data wait times
+        self.recent_gpu_times = deque(maxlen=100)  # rolling window of last 100 GPU times
+        self.data_bottleneck_sensitivity_score = 1.0  # Data bottleneck sensitivity score
     
-    def update_gpu_time_per_batch(self, new_time: float):
-        """Update the GPU time per batch for this job."""
-        # with self.lock:
-        self.gpu_time_per_batch = new_time
+    def compute_data_bottleneck_sensitivity_score(self):
+        """Update the data bottleneck sensitivity score for this job."""
+        total_wait = sum(self.recent_data_waits)
+        total_gpu = sum(self.recent_gpu_times)
+        total = total_wait + total_gpu
+        if total == 0:
+            self.data_bottleneck_sensitivity_score = 0.0
+            return 0.0
+        self.data_bottleneck_sensitivity_score = total_wait / total
+        return self.data_bottleneck_sensitivity_score
+    
+        # for batch in self.pending_batches:
+        #     batch.update_reuse_score({self.job_id: self.data_bottleneck_sensitivity_score})
+
+    def update_performance(self, wait_times: List[float], gpu_times: List[float]):
+        """
+        Update performance metrics for this job.
+        Args:
+            wait_for_data_time (float): Time GPU spent waiting for data (sec).
+            gpu_time (float): Time GPU spent processing (sec).
+        """
+        self.recent_data_waits.extend(wait_times)
+        self.recent_gpu_times.extend(gpu_times)
+        self.compute_data_bottleneck_sensitivity_score()
+
+    def compute_data_bottleneck_sensitivity(self) -> float:
+        total_wait = sum(self.recent_data_waits)
+        total_gpu = sum(self.recent_gpu_times)
+        total = total_wait + total_gpu
+        if total == 0:
+            return 0.0
+        return total_wait / total

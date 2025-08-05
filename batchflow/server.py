@@ -69,12 +69,34 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
             return pb.DatasetInfo(name="", location="", num_samples=0, num_batches=0, cache_host="", cache_port=0, preprocesing_pipeline="")
+        
+    def ReportTrainingMetrics(self, request, context):
+        try:
+            metrics = request.metrics
+            if not metrics:
+                self.logger.warning("Received empty training metrics.")
+                return pb.Empty()
+            job_id = metrics[0].job_id if metrics else None
+            wait_times = [metric.data_wait_time for metric in metrics]
+            gpu_times = [metric.gpu_processing_time for metric in metrics]
 
+            self.batch_manager.report_training_metrics(
+                job_id=job_id,
+                wait_for_data_time=wait_times,
+                gpu_time=gpu_times
+            )
+
+            return pb.Empty()
+        except Exception as e:
+            self.logger.error(f"Error reporting training metrics: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return pb.Empty()
 
     def GetBatch(self, request, context):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
-            next_batch, cache_on_miss = self.batch_manager.assign_batch_to_job(request.job_id)
+            next_batch, cache_on_miss = self.batch_manager.assign_next_batch_to_job(request.job_id)
             if next_batch:
                 # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
                 return pb.BatchResponse(
@@ -102,6 +124,24 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                 cache_on_miss=False,
                 error_message=str(e)
             )
+    
+    def RequestEviction(self, request, context):
+        batch_id = request.batch_id
+        job_id = request.job_id
+        self.logger.info(f"Received eviction request for batch {batch_id} from job {job_id}")
+        try:
+            evicted_batch_id = self.batch_manager.request_eviction(batch_id, job_id)
+            if evicted_batch_id:
+                self.logger.info(f"Evicted batch {evicted_batch_id} to make space for {batch_id}")
+                return pb.EvictBatchResponse(success=True, evicted_batch_id=evicted_batch_id, message="")
+            else:
+                self.logger.warning(f"No batch was evicted for {batch_id}")
+                return pb.EvictBatchResponse(success=False, evicted_batch_id="", message="No batch evicted")
+        except Exception as e:
+            self.logger.error(f"Error processing eviction request: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return pb.EvictBatchResponse(success=False, evicted_batch_id="", message=str(e))
     
     def AssignBatchWork(self, request, context):
         worker_id = request.worker_id

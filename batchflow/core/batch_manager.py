@@ -1,9 +1,12 @@
+import heapq
 import logging
 import random
 import threading
 from typing import Dict, List, Optional, Tuple, Any, Deque, Set
 import redis
 import json
+from heapdict import heapdict
+from batchflow.core import batch
 from batchflow.core.dataset import Dataset
 from batchflow.core.batch import Batch, BatchCacheStatus
 from batchflow.core.job import DLTrainingJob, JobStatus
@@ -38,7 +41,6 @@ class BatchManager:
             )
         self.latest_epoch_id = 0
         self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {} # (epoch, partition) -> list of Batch
-        self.cached_batches: Set[str] = set()  # Set of batch_ids known to be in cache (mirrors Redis)
         self.batch_id_to_batch: Dict[str, Batch] = {}  # For fast lookup
         self.cache_host = cache_host
         self.cache_port = cache_port
@@ -49,7 +51,12 @@ class BatchManager:
             self.cache = redis.StrictRedis(host=cache_host, port=cache_port)
 
         self.global_lock = threading.Lock()
+        # self.shadow_cache: Set[str] = set()  # Set of batch_ids known to be in cache (mirrors Redis)
+        # self.eviction_heap = heapdict()
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name} at {self.dataset.path}")
+        # self.shadow_cache: Dict[str, float] = {}  # batch_id -> reuse_score
+        self.pending_evictions = set()  # batch_ids currently being evicted
+        self.shadow_cache = heapdict()  # batch_id -> reuse_score
 
     
     def get_dataset_info(self) -> Dict[str, Any]:
@@ -148,30 +155,27 @@ class BatchManager:
 
 
     def get_active_jobs_bottleneck_scores(self) -> Dict[str, float]:
-        return {j.job_id: j.data_bottleneck_score for j in self.jobs.values() if j.status == JobStatus.ACTIVE}
+        return {j.job_id: j.data_bottleneck_sensitivity_score for j in self.jobs.values() if j.status == JobStatus.ACTIVE}
 
-    def find_best_next_batch_for_job(self, job_id: str) -> Optional[Batch]:
-        # with self.global_lock:
-        if job_id not in self.jobs:
-            self.jobs[job_id] = DLTrainingJob(job_id)
-        
-        job = self.jobs[job_id]
-        
+    def select_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
+
         if not job.pending_batches:
             # Mark previous partition batches as consumed
             if job.current_partition_epoch is not None:
-                self.logger.info(f"Job {job_id}: Marking partition epoch {job.current_partition_epoch} as consumed.")
+                self.logger.info(f"Job {job.job_id}: Marking partition epoch {job.current_partition_epoch} as consumed.")
                 job.partition_epochs_consumed.add(job.current_partition_epoch)
                 job.current_partition_epoch = None
 
             best_partition_epoch_pair = self.find_best_partition_epoch_for_job(job)
             if best_partition_epoch_pair is None:
-                self.logger.info(f"Job {job_id}: No more partitions available. Sampling more batches.")
+                self.logger.info(f"Job {job.job_id}: No more partitions available. Sampling more batches.")
                 self.create_batches_for_epoch()
                 best_partition_epoch_pair = self.find_best_partition_epoch_for_job(job)
 
             for batch in self.partition_epoch_batches[best_partition_epoch_pair]:
-                job.pending_batches.append(batch) 
+                job.pending_batches.append(batch)
+                batch.assigned_jobs.add(job.job_id)
+                batch.update_reuse_score(self.get_active_jobs_bottleneck_scores())
             job.current_partition_epoch = best_partition_epoch_pair # (epoch_id, partition_id)
             job.partitions_assigned_in_current_epoch.add(best_partition_epoch_pair[1])  # Add partition_id
 
@@ -190,103 +194,163 @@ class BatchManager:
         if job.pending_batches:
             return job.pending_batches.popleft()
 
-        self.logger.debug(f"Job {job_id}: No pending batches to sample.")
+        self.logger.debug(f"Job {job.job_id}: No pending batches to sample.")
         return None
+
     
-    def assign_batch_to_job(self, job_id: str) -> Tuple[Batch, bool]:
+    def evict_batch_from_cache(self, batch_id: str) -> bool:
+        if isinstance(self.cache, SimulatedCache):
+            if self.check_if_batch_cached(batch_id):
+                evict_ok = self.cache.remove_batch(batch_id)
+                if evict_ok:
+                    if batch_id in self.shadow_cache:
+                        del self.shadow_cache[batch_id]
+                    return True
+                else:
+                    return False
+            else:
+                # Not present in real cache, just clean up shadow cache
+                if batch_id in self.shadow_cache:
+                    del self.shadow_cache[batch_id]
+                return False
+
+        elif isinstance(self.cache, redis.StrictRedis):
+            redis_key = batch_id
+            try:
+                if self.check_if_batch_cached(redis_key):
+                    result = self.cache.delete(redis_key)
+                    if result > 0:
+                        if batch_id in self.shadow_cache:
+                            del self.shadow_cache[batch_id]
+                        self.logger.info(f"Evicted batch {batch_id} from Redis.")
+                        return True
+                    else:
+                        self.logger.warning(f"Failed to evict batch {batch_id} from Redis (should not happen).")
+                        return False
+                else:
+                    if batch_id in self.shadow_cache:
+                        del self.shadow_cache[batch_id]
+                    self.logger.warning(f"Batch {batch_id} not present in Redis; removed from shadow cache.")
+                    return False
+            except Exception as e:
+                self.logger.error(f"Exception during Redis eviction for batch {batch_id}: {e}", exc_info=True)
+                return False
+
+        else:
+            self.logger.error("Unknown cache type; cannot evict.")
+            return False
+        
+    def check_if_batch_cached(self, batch_id: str) -> bool:
+        """Check if a batch is cached in the simulated cache."""
+        if isinstance(self.cache, SimulatedCache):
+            return self.cache.batch_exists(batch_id)
+        elif isinstance(self.cache, redis.StrictRedis):
+            return self.cache.exists(batch_id)
+        else:
+            self.logger.error("Unknown cache type; cannot check if batch is cached.")
+            return False
+
+    def cache_eviction_request(self, job_id: str, batch_to_cache_id: str) -> Tuple[bool, Optional[str]]:
+        """Handle evicting a batch so that a new batch can be cached by a job."""
+        with self.global_lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                self.logger.error(f"Job {job_id} not found.")
+                return False, None
+            
+            batch = self.batch_id_to_batch.get(batch_to_cache_id)
+            if batch is None:
+                self.logger.error(f"Batch {batch_to_cache_id} not found.")
+                return False, None
+
+            # # Check if already cached
+            # if self.check_if_batch_cached(batch_for_caching):
+            #     if batch_for_caching not in self.shadow_cache:
+            #         self.shadow_cache[batch_for_caching] = batch.reuse_score
+            #     self.logger.info(f"Batch {batch_for_caching} is already cached, no eviction needed.")
+            #     return False, None
+
+            insertion_batch_predicted_reuse_score = batch.predicted_reuse_score_after_consuming(job.data_bottleneck_sensitivity_score)
+            evict_id, min_score = self.shadow_cache.peekitem()  # (batch_id, score)
+            if insertion_batch_predicted_reuse_score > min_score:
+                evict_ok = self.evict_batch_from_cache(evict_id)
+                if evict_ok:
+                    self.batch_id_to_batch.get(evict_id).mark_not_cached()  # Mark evicted batch as not cached
+                    self.logger.info(f"Evicted batch {evict_id} to admit batch {batch_to_cache_id}.")
+                    return True, evict_id
+                else:
+                    self.logger.warning(f"Failed to evict batch {evict_id}.")
+                    return False, None
+            else:
+                self.logger.info(f"No suitable eviction candidate found for batch {batch_to_cache_id}.")
+                return False, None  # No eviction done
+            
+    
+    def assign_next_batch_to_job(self, job_id: str) -> Tuple[Batch, bool]:
         """Assign the next batch to job and tell if it should be cached after creation.
-        Returns: (batch, should_cache)
+           Returns a BatchAssignmentResponse (batch_id, creation_info, cache_on_miss, evict_batch_id)
         """
         with self.global_lock:
-            # Your existing batch assignment logic here...
-            batch = self.find_best_next_batch_for_job(job_id)
-            if batch is None:
-                return None, False
+            if job_id not in self.jobs:
+                self.jobs[job_id] = DLTrainingJob(job_id)
 
-            # Admission: should this batch be cached?
-            should_cache = self.should_cache_batch(batch)
-            # Record assignment (for reuse-score, etc)
-            batch.assigned_jobs.add(job_id)
-            batch.update_reuse_score(self.get_active_jobs_bottleneck_scores())  # job_speeds can be managed in BatchManager
-            # Optionally: trigger eviction if needed (reuse scores changed)
-            # self.evict_if_needed()
-            return batch, should_cache
-    
-    def notify_batch_consumed(self, batch_id: str, job_id: str):
-        """Called by jobs when they finish processing a batch."""
+            job = self.jobs[job_id]
+            # Your existing batch assignment logic here...
+            next_batch = self.select_batch_for_job(job)
+            if next_batch.cache_status == BatchCacheStatus.CACHED or next_batch.cache_status == BatchCacheStatus.IN_PROGRESS:
+                cache_on_miss = False
+            elif next_batch.predicted_reuse_score_after_consuming(job.data_bottleneck_sensitivity_score) <= 0:
+                cache_on_miss = False
+            else:
+                cache_on_miss = True
+            return next_batch, cache_on_miss
+        
+
+
+    def notify_batch_consumed(self, job_id: str, batch_id: str, batch_is_cached: bool = False):
+        """Called by jobs when they finish loading a batch."""
         with self.global_lock:
-            batch = self.batch_id_to_batch.get(batch_id)
-            if not batch:
+            consumed_batch = self.batch_id_to_batch.get(batch_id)
+            if not consumed_batch:
                 self.logger.warning(f"Batch {batch_id} not found in batch_id_to_batch when marking consumed.")
                 return
-            batch.consumed_jobs.add(job_id)
-            batch.update_reuse_score(self.get_active_jobs_bottleneck_scores())  # job_speeds can be managed in BatchManager
-            self.logger.info(f"Job {job_id} consumed batch {batch_id}. Reuse score updated to {batch.reuse_score:.3f}")
-            # Optionally: trigger eviction if needed (reuse scores changed)
-            self.evict_if_needed()
-        
+            consumed_batch.consumed_by.add(job_id)
+            consumed_batch.update_reuse_score(self.get_active_jobs_bottleneck_scores())  # job_speeds can be managed in BatchManager
+            self.logger.debug(f"Job {job_id} consumed batch {batch_id}. Reuse score updated to {consumed_batch.reuse_score:.3f}")
+
+            if batch_is_cached:
+                self.shadow_cache[batch_id] = consumed_batch.reuse_score  # Add or update
+                consumed_batch.mark_cached()
+                self.logger.debug(f"Batch {batch_id} marked as cached.")
+            else:
+                consumed_batch.mark_not_cached()
+                self.logger.debug(f"Batch {batch_id} marked as not cached.")
+ 
     def update_all_reuse_scores(self):
         with self.global_lock:
             for batch in self.batch_id_to_batch.values():
                 batch.update_reuse_score(self.get_active_jobs_bottleneck_scores())
     
-    
-    def should_cache_batch(self, batch: Batch) -> bool:
-        """Decide whether to admit batch into cache (e.g., based on reuse score, cache size, etc)."""
-        if batch.cache_status == BatchCacheStatus.CACHED or batch.cache_status == BatchCacheStatus.IN_PROGRESS:
-            return False  # Already cached
-        # For demonstration: cache if reuse score is above median OR cache not full
-        if not self.cache_is_near_full(threshold=0.95):
-            return True
-        # Or only admit if batch's reuse score is higher than the lowest in cache
-        min_rs = min((self.batch_id_to_batch[bid].reuse_score for bid in self.cached_batches), default=0)
-        return batch.reuse_score > min_rs
-    
-     # --- NOTIFY ON CACHE INSERTION ---
-    def notify_batch_cached(self, batch_id: str):
-        """Called by jobs when a batch is inserted into Redis."""
-        with self.global_lock:
-            self.cached_batches.add(batch_id)
-            batch = self.batch_id_to_batch[batch_id]
-            batch.mark_cached()
-            self.logger.info(f"Batch {batch_id} is now cached.")
-            # Optionally: check eviction
-            self.evict_if_needed()
-    
-    # --- EVICTION POLICY ---
-    def evict_if_needed(self):
-        """Evict the lowest reuse-score batch if cache is over budget."""
-        with self.global_lock:
-            if self.cache_is_near_full():
-                # Find batch in cache with lowest reuse score
-                if not self.cached_batches:
-                    self.logger.warning("No cached batches available for eviction.")
-                    return
-                to_evict = min(self.cached_batches, key=lambda bid: self.batch_id_to_batch[bid].reuse_score)
-                # Remove from cache (local + Redis)
-                self.evict_batch(to_evict)
-    
-    def evict_batch(self, batch_id: str):
-        redis_key = f"batch:{batch_id}"
-        try:
-            result = self.cache.delete(redis_key)
-            if result == 0:
-                self.logger.warning(f"Batch {batch_id} not found in Redis for eviction (likely already gone).")
-                # Proceed to update local state for eventual consistency
-        except Exception as e:
-            self.logger.error(f"Failed to delete batch {batch_id} from Redis: {e}")
-            return  # Do not update local state!
 
-        # At this point, either deletion was successful, or key was already gone.
-        if batch_id in self.cached_batches:
-            self.cached_batches.remove(batch_id)
-        batch_obj = self.batch_id_to_batch.get(batch_id)
-        if batch_obj:
-            batch_obj.mark_not_cached()
-            self.logger.info(f"Evicted batch {batch_id} from cache (reuse_score={batch_obj.reuse_score:.3f})")
-        else:
-            self.logger.warning(f"Tried to evict batch {batch_id} not found in batch_id_to_batch.")
 
+    def report_training_metrics(self, job_id: str, wait_for_data_time: List[float], gpu_time: List[float]):
+        """Update job performance metrics."""
+        with self.global_lock:
+            if job_id not in self.jobs:
+                self.logger.warning(f"Job {job_id} not found when updating performance.")
+                return
+            job = self.jobs[job_id]
+            job.update_performance(wait_times=wait_for_data_time, gpu_times=gpu_time)
+            self.logger.debug(f"Updated performance for job {job_id}: data bottleneck score={job.data_bottleneck_sensitivity_score:.3f}, ")
+
+
+
+    def print_job_data_bottleneck_scores(self):
+        """Print data bottleneck sensitivity scores for all active jobs."""
+        with self.global_lock:
+            for job in self.jobs.values():
+                if job.status == JobStatus.ACTIVE:
+                    self.logger.info(f"Job {job.job_id} - Data Bottleneck Sensitivity Score: {job.data_bottleneck_sensitivity_score:.3f}")
 
 # ----------- EXAMPLE USAGE ------------
 

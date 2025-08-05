@@ -133,7 +133,11 @@ def run_disdldl_simulation(
                 gpu_end_time = gpu_start_time + job.gpu_time_per_batch
                 job.data_wait_time += gpu_idle_time if job.num_batches_processed > 0 else 0
                 reporter.batch_processed(job.id, batch_id, gpu_start_time, gpu_end_time, gpu_idle_time, len(cache) if cache else 0)
-
+                batchflow.report_training_metrics(
+                    job_id=job.id,
+                    wait_for_data_time=[gpu_idle_time],
+                    gpu_time=[job.gpu_time_per_batch]
+                )
                 job.last_gpu_end_time = gpu_end_time
                 job.num_batches_processed += 1
                 job.total_runtime = gpu_end_time
@@ -170,11 +174,12 @@ def run_disdldl_simulation(
         f"Total simulation time: {system_total_time:.2f}s\n"
         f"----------------------------------------------\n"
     )
+    batchflow.print_job_data_bottleneck_scores()
     reporter.finalize_job_reports()
 
 
 if __name__ == "__main__":
-    workload = 'imagenet_128_mobilenet'
+    workload = 'imagenet_128_nas'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 100
     num_partitions = 1

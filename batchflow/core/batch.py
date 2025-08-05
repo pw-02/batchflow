@@ -12,7 +12,7 @@ class Batch:
         self.sample_indices = sample_indices
         self.cache_status: BatchCacheStatus = BatchCacheStatus.NOT_CACHED
         self.assigned_jobs: Set[str] = set()
-        self.consumed_jobs: Set[str] = set()
+        self.consumed_by: Set[str] = set()
         self.reuse_score: float = 0.0
         self.samples: Optional[List[Any]] = samples
         # self.lock = threading.Lock()  # Lock for thread-safe mutation
@@ -21,7 +21,7 @@ class Batch:
     def update_reuse_score(self, job_bottleneck: Dict[str, float]):
         # with self.lock:
             active_job_ids = set(job_bottleneck.keys())
-            future_jobs = (self.assigned_jobs - self.consumed_jobs).intersection(active_job_ids)
+            future_jobs = (self.assigned_jobs - self.consumed_by).intersection(active_job_ids)
             self.reuse_score = sum(job_bottleneck.get(j, 0.0) for j in future_jobs)
 
     def mark_cached(self):
@@ -35,5 +35,9 @@ class Batch:
     def mark_not_cached(self):
         # with self.lock:
             self.cache_status = BatchCacheStatus.NOT_CACHED
+    
+    def predicted_reuse_score_after_consuming(self, job_bottleneck_score: float) -> float:
+       # Compute the predicted reuse score after being consumed by a job
+       return self.reuse_score - job_bottleneck_score
 
 # -------- DATASET WITH PARTITIONING ----------
