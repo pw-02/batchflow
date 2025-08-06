@@ -14,11 +14,15 @@ class SimulatedCache:
         self.policy = eviction_policy
         self.max_size_used = 0
     
-    def batch_exists(self, batch_id) -> bool:
+    # def batch_exists(self, batch_id) -> bool:
+    #     return batch_id in self.cache
+    
+    def exists(self, batch_id) -> bool:
+        """Check if a batch exists in the cache."""
         return batch_id in self.cache
 
     def get_batch(self, batch_id) -> bool:
-        if batch_id in self.cache:
+        if self.exists(batch_id):
             if self.policy in ("lru", "mru"):
                 self.cache.move_to_end(batch_id)
             return True
@@ -58,6 +62,10 @@ class SimulatedCache:
             self._timestamps.pop(batch_id, None)
             return True
         return False
+    
+    def delete(self, batch_id: Any) -> bool:
+        """Alias for remove_batch to maintain compatibility with Redis-like interfaces."""
+        return self.remove_batch(batch_id)
     
 
     def _evict_one(self):
