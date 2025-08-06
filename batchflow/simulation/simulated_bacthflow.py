@@ -1,32 +1,46 @@
 import heapq
 import logging
-from typing import List
+from typing import Dict, List
 from batchflow.core.batch_manager import BatchManager
 from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
 from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.simulation.simulated_dlt_job import SimulatedDLTJob as Job 
 from batchflow.simulation.simulation_reporter import SimulationReporter
+from batchflow.simulation.simulation_workloads import workloads
 from batchflow.simulation.simulation_utils import (
     get_data_fetch_time,
     get_preprocessing_time,
     setup_logging,
-    workloads,
 )
 
 # --- Logging Setup (to both file and console) ---
 setup_logging()
 logger = logging.getLogger(__name__)
 
-def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: int):
+# def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: int):
+#     event_id = event_id_start
+#     for job in jobs:
+#         for worker_idx in range(job.num_workers):
+#             heapq.heappush(event_queue, (0, "worker_load_batch", event_id, (job, None, worker_idx)))
+#             event_id += 1
+#         # schedule training for the first batch
+#         heapq.heappush(event_queue, (0.25, "train_batch", event_id, (job,)))
+#         event_id += 1
+#     return event_id
+
+
+def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: int, start_delays=None):
     event_id = event_id_start
-    for job in jobs:
+    if start_delays is None:
+        start_delays = [0 for _ in jobs]
+    for job, delay in zip(jobs, start_delays):
         for worker_idx in range(job.num_workers):
-            heapq.heappush(event_queue, (0, "worker_load_batch", event_id, (job, None, worker_idx)))
+            heapq.heappush(event_queue, (delay, "worker_load_batch", event_id, (job, None, worker_idx)))
             event_id += 1
-        # schedule training for the first batch
-        heapq.heappush(event_queue, (0.25, "train_batch", event_id, (job,)))
+        heapq.heappush(event_queue, (delay + 0.25, "train_batch", event_id, (job,)))
         event_id += 1
     return event_id
+
 
 def try_cache_with_eviction(batch_manager: BatchManager, cache: SimulatedCache, job_id, batch_id, max_retries=3):
     """Try to cache, and if full, request eviction and retry."""
@@ -43,6 +57,7 @@ def try_cache_with_eviction(batch_manager: BatchManager, cache: SimulatedCache, 
             break
     return False
 
+
 def run_disdldl_simulation(
     workload: str,
     batches_per_epoch: int,
@@ -56,18 +71,22 @@ def run_disdldl_simulation(
     cache_policy = 'noevict',  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
     reporter: SimulationReporter = None
 ):
-    
     batches_per_job = batches_per_epoch * epochs_per_job
-    jobs: List[Job] = [
-        Job(
+    job_configs:Dict = workloads[workload]
+    jobs = []
+    start_delays = []
+    for model_name, config in job_configs.items():
+        gpu_time = config['gpu_time']
+        start_delay = config.get('start_delay', 0.0)
+        jobs.append(Job(
             id=model_name,
-            gpu_time_per_batch=gpu_time_per_batch,
+            gpu_time_per_batch=gpu_time,
             batches_per_job=batches_per_job,
             num_workers=num_torch_workers,
             max_queue=queue_size,
-        )
-        for model_name, gpu_time_per_batch in workloads[workload].items()
-    ]
+        ))
+        start_delays.append(start_delay)
+   
     cache = SimulatedCache(cache_capacity, eviction_policy=cache_policy) if cache_capacity and cache_capacity > 0 else None
 
     batchflow = BatchManager(
@@ -83,7 +102,8 @@ def run_disdldl_simulation(
         ))
     
     event_queue = []
-    event_id = schedule_initial_events(jobs, event_queue, 0)
+    event_id = schedule_initial_events(jobs, event_queue, 0, start_delays=start_delays)
+
     time_elapsed = 0.0
 
     while event_queue:
@@ -198,14 +218,14 @@ def run_disdldl_simulation(
 
 
 if __name__ == "__main__":
-    workload = 'imagenet_128_nas' #imagenet_128_mobilenet, 'imagenet_128_vgg16', 'imagenet_128_nas', 'imagenet_128_nas_cache'
+    workload = 'partitioning_test' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
-    batches_per_epoch = 100
+    batches_per_epoch = 50
     num_partitions = 1
     num_torch_workers = 1
-    epochs_per_job = 1
+    epochs_per_job = 5
     hourly_ec2_cost = 12.24
-    cache_capacity = 50  # Set to e.g. np.inf for unlimited
+    cache_capacity = 100  # Set to e.g. np.inf for unlimited
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
     cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
 

@@ -162,7 +162,7 @@ class BatchManager:
         if not job.pending_batches:
             # Mark previous partition batches as consumed
             if job.current_partition_epoch is not None:
-                self.logger.info(f"Job {job.job_id}: Marking partition epoch {job.current_partition_epoch} as consumed.")
+                self.logger.debug(f"Job {job.job_id}: Marking partition epoch {job.current_partition_epoch} as consumed.")
                 job.partition_epochs_consumed.add(job.current_partition_epoch)
                 job.current_partition_epoch = None
 

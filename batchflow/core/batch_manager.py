@@ -42,6 +42,7 @@ class BatchManager:
         self.batch_id_to_batch: Dict[str, Batch] = {}  # For fast lookup
         self.cache_host = cache_host
         self.cache_port = cache_port
+        
 
         if (self.cache_host is None or self.cache_port is None) and simulated_cache is not None:
             self.cache = simulated_cache
@@ -55,8 +56,11 @@ class BatchManager:
         # self.shadow_cache: Dict[str, float] = {}  # batch_id -> reuse_score
         self.pending_evictions = set()  # batch_ids currently being evicted
         self.shadow_cache = heapdict()  # batch_id -> reuse_score
+        self.partition_last_consumed = {}
+        self.partition_completion_counter = 0
+        self.batch_access_counter = 0
 
-    
+
     def get_dataset_info(self) -> Dict[str, Any]:
         """Return dataset information as a dictionary."""
         return {
@@ -73,7 +77,7 @@ class BatchManager:
             'preprocessing_pipeline': self.dataset.preprocessing_pipeline
         }
 
-    def create_batches_for_epoch(self):
+    def _create_batches_for_epoch(self):
    
             self.logger.debug(
                 f"Creating batches for epoch {self.latest_epoch_id} (shuffle={self.dataset.shuffle}, drop_last={self.dataset.drop_last})"
@@ -99,7 +103,7 @@ class BatchManager:
                     if self.dataset.drop_last and len(batch_indices) < self.dataset.batch_size:
                         continue
 
-                    batch_id = f"p{partition_id}_e{self.latest_epoch_id}_b{epoch_batch_idx}"
+                    batch_id = f"e{self.latest_epoch_id}_p{partition_id}_b{epoch_batch_idx}"
                     samples = self.dataset.get_samples(batch_indices)
                     batch = Batch(batch_id, batch_indices, samples)
                     batches.append(batch)
@@ -108,33 +112,114 @@ class BatchManager:
                 self.partition_epoch_batches[(self.latest_epoch_id, partition_id)] = batches
             self.latest_epoch_id += 1
 
+    # #priority: Find the best partition-epoch pair for a job based on cached batches
+    # def _find_best_partition_epoch_for_job(self, job: DLTrainingJob) -> Optional[Tuple[int, int]]:
+    #     # 1. Find partitions not assigned in this epoch
+    #     partitions_to_consider = set(range(self.dataset.num_partitions)) - job.partitions_assigned_in_current_epoch
 
-    def find_best_partition_epoch_for_job(self, job: DLTrainingJob) -> Optional[Tuple[int, int]]:
+    #     if not partitions_to_consider:
+    #         # Epoch complete for this job; reset for the next epoch
+    #         job.partitions_assigned_in_current_epoch = set()
+    #         job.num_epochs_completed += 1
+    #         self.logger.info(f"Job {job.job_id} completed epoch {job.num_epochs_completed}")
+    #         partitions_to_consider = set(range(self.dataset.num_partitions))
+
+    #     # 2. Find (partition, epoch) pair with the most cached batches,
+    #     #    where the job hasn't ever consumed that pair before, and it's not yet assigned in this epoch
+    #     best_pair  = None
+    #     max_cached_batches = -1
+    #     for (epoch_id, partition_id), batches in self.partition_epoch_batches.items():
+    #         if (epoch_id, partition_id) in job.partition_epochs_consumed:
+    #             continue
+    #         if partition_id not in partitions_to_consider:
+    #             continue
+
+    #         num_cached_batches = sum(batch.cache_status == BatchCacheStatus.CACHED for batch in batches)
+    #         if num_cached_batches > max_cached_batches:
+    #             max_cached_batches = num_cached_batches
+    #             best_pair = (epoch_id, partition_id)
+    #     return best_pair
+
+
+    def _find_best_partition_epoch_for_job(self, job: DLTrainingJob) -> Optional[Tuple[int, int]]:
+        """
+        For the given job, select the (epoch_id, partition_id) pair that:
+        - The job has not yet processed,
+        - Is a partition the job still needs to process this epoch,
+        - Is currently being worked on by the most other jobs (maximizing reuse).
+        If no other jobs are on a usable partition, pick any available pair.
+        """
         # 1. Find partitions not assigned in this epoch
-        partitions_to_consider = set(range(self.dataset.num_partitions)) - job.partitions_assigned_in_current_epoch
-
-        if not partitions_to_consider:
+        partitions_left = set(range(self.dataset.num_partitions)) - job.partitions_assigned_in_current_epoch
+        
+        # 2. If epoch done, reset for next epoch.
+        if not partitions_left:
             # Epoch complete for this job; reset for the next epoch
             job.partitions_assigned_in_current_epoch = set()
             job.num_epochs_completed += 1
-            self.logger.info(f"Job {job.job_id} completed epoch {job.num_epochs_completed}")
-            partitions_to_consider = set(range(self.dataset.num_partitions))
-
-        # 2. Find (partition, epoch) pair with the most cached batches,
-        #    where the job hasn't ever consumed that pair before, and it's not yet assigned in this epoch
-        best_pair  = None
-        max_cached_batches = -1
-        for (epoch_id, partition_id), batches in self.partition_epoch_batches.items():
-            if (epoch_id, partition_id) in job.partition_epochs_consumed:
+            # self.logger.info(f"Job {job.job_id} completed epoch. (total epochs: {job.num_epochs_completed})")
+            partitions_left = set(range(self.dataset.num_partitions))
+        
+        # 3. Count jobs working on each (epoch, partition) pair that is a candidate for this job.
+        candidate_counts = {}
+        for other_job in self.jobs.values():
+            if other_job is job or other_job.current_partition_epoch is None:
                 continue
-            if partition_id not in partitions_to_consider:
-                continue
-
-            num_cached_batches = sum(batch.cache_status == BatchCacheStatus.CACHED for batch in batches)
-            if num_cached_batches > max_cached_batches:
-                max_cached_batches = num_cached_batches
-                best_pair = (epoch_id, partition_id)
+            epoch_id, partition_id = other_job.current_partition_epoch
+            if partition_id in partitions_left and (epoch_id, partition_id) not in job.partition_epochs_consumed:
+                candidate_counts[(epoch_id, partition_id)] = candidate_counts.get((epoch_id, partition_id), 0) + 1
+        
+        if candidate_counts:
+            best_pair = max(candidate_counts, key=candidate_counts.get)
+            return best_pair
+        
+        # 4. Fallback: For each partition needed, pick the latest epoch (highest epoch_id) that hasn't been processed
+        # Gather all candidate pairs the job hasn't consumed yet, and is valid for this epoch
+        job_latest_epoch_id = max((epoch_id for (epoch_id, _) in job.partition_epochs_consumed), default=-1)
+        candidates = [
+            (epoch_id, partition_id)
+            for (epoch_id, partition_id) in self.partition_epoch_batches
+            if partition_id in partitions_left and (epoch_id, partition_id) not in job.partition_epochs_consumed and epoch_id >= job_latest_epoch_id
+            ]
+        if not candidates:
+            return None
+        
+        # Use the most recent completion time for each candidate (default -1 if never finished)
+        def get_last_time(pair):
+            return self.partition_last_consumed.get(pair, -1)
+        # Choose the candidate with the most recent completion time
+        best_pair = max(candidates, key=get_last_time)
         return best_pair
+
+        # 4. If no candidates, find the pair with the most cached batches that job has not consumed.
+        # best_pair = None
+        # max_cached_batches = -1
+        # for (epoch_id, partition_id), batches in self.partition_epoch_batches.items():
+        #     if (epoch_id, partition_id) in job.partition_epochs_consumed:
+        #         continue
+        #     if partition_id not in partitions_left:
+        #         continue
+
+        #     num_cached_batches = sum(batch.cache_status == BatchCacheStatus.CACHED for batch in batches)
+        #     if num_cached_batches > max_cached_batches:
+        #         max_cached_batches = num_cached_batches
+        #         best_pair = (epoch_id, partition_id)
+        # return best_pair
+        
+
+
+        # # 5. Fallback: pick the first available unconsumed (epoch, partition) pair from the schedule.
+        # job_latest_epoch_id = max((epoch_id for (epoch_id, _) in job.partition_epochs_consumed), default=-1)
+        # next_epoch_id = job_latest_epoch_id + 1
+        # for (epoch_id, partition_id) in self.partition_epoch_batches:
+        #     if epoch_id < job_latest_epoch_id:
+        #         continue
+        #     if (epoch_id, partition_id) not in job.partition_epochs_consumed and partition_id in partitions_left:
+        #         return (epoch_id, partition_id)
+
+        # return None  # No available partition-epoch pairs found. The caller will handle this case.
+     
+
     
     def cache_is_near_full(self, threshold=0.95):
         if not self.cache:
@@ -182,21 +267,29 @@ class BatchManager:
     def get_active_jobs_bottleneck_scores(self) -> Dict[str, float]:
         return {j.job_id: j.data_bottleneck_sensitivity_score for j in self.jobs.values() if j.status == JobStatus.ACTIVE}
 
-    def select_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
+    def _mark_partition_consumed(self, job:DLTrainingJob, epoch_partition_pair):
+        job.partition_epochs_consumed.add(epoch_partition_pair)
+        self.partition_completion_counter += 1    # Increment the global counter
+        self.partition_last_consumed[epoch_partition_pair] = self.partition_completion_counter
+        job.current_partition_epoch = None
+
+
+
+    def _select_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
          # If no pending batches, load new partition
         if not job.pending_batches:
             # Mark previous partition batches as consumed
             if job.current_partition_epoch is not None:
-                self.logger.info(f"Job {job.job_id}: Marking partition epoch {job.current_partition_epoch} as consumed.")
-                job.partition_epochs_consumed.add(job.current_partition_epoch)
-                job.current_partition_epoch = None
+                self.logger.info(f"Job {job.job_id}: Marking (epoch {job.current_partition_epoch[0]}, partition {job.current_partition_epoch[1]}) as consumed.")
+                self._mark_partition_consumed(job, job.current_partition_epoch)
+    
+            best_partition_epoch_pair = self._find_best_partition_epoch_for_job(job)
 
-            best_partition_epoch_pair = self.find_best_partition_epoch_for_job(job)
             if best_partition_epoch_pair is None:
-                self.logger.info(f"Job {job.job_id}: No more partitions available. Sampling more batches.")
-                self.create_batches_for_epoch()
-                best_partition_epoch_pair = self.find_best_partition_epoch_for_job(job)
-
+                self.logger.debug(f"Job {job.job_id}: No more partitions available. Sampling more batches.")
+                self._create_batches_for_epoch()
+                best_partition_epoch_pair = self._find_best_partition_epoch_for_job(job)
+            self.logger.info(f"Job {job.job_id}: Assigned (epoch {best_partition_epoch_pair[0]}, partition {best_partition_epoch_pair[1]}) for next batches.")
             for batch in self.partition_epoch_batches[best_partition_epoch_pair]:
                 job.pending_batches.append(batch)
                 batch.assigned_jobs.add(job.job_id)
@@ -205,7 +298,7 @@ class BatchManager:
             job.partitions_assigned_in_current_epoch.add(best_partition_epoch_pair[1])  # Add partition_id
 
          # Get dynamic threshold
-        sensitivity_threshold = self.get_sensitivity_threshold(top_percent=0.8, approach='percentile')
+        sensitivity_threshold = self.get_sensitivity_threshold(top_percent=1.0, approach='percentile')
         #sensitivity_threshold = 0.5  # For testing, set a fixed threshold
         
         # Helper to find and remove batch with given status
@@ -311,12 +404,15 @@ class BatchManager:
             #     return False, None
 
             insertion_batch_predicted_reuse_score = batch.predicted_reuse_score_after_consuming(job.data_bottleneck_sensitivity_score)
-            evict_id, min_score = self.shadow_cache.peekitem()  # (batch_id, score)
+           
+            # return the lowest score, If there’s a tie, it returns the earliest (lowest counter)
+            evict_id, (min_score, min_counter) = self.shadow_cache.peekitem() 
+
             if insertion_batch_predicted_reuse_score > min_score:
                 evict_ok = self.evict_batch_from_cache(evict_id)
                 if evict_ok:
                     self.batch_id_to_batch.get(evict_id).mark_not_cached()  # Mark evicted batch as not cached
-                    self.logger.debug(f"Evicted batch {evict_id} to admit batch {batch_to_cache_id}.")
+                    self.logger.info(f"Evicted batch {evict_id} to admit batch {batch_to_cache_id}.")
                     return True, evict_id
                 else:
                     self.logger.warning(f"Failed to evict batch {evict_id}.")
@@ -336,7 +432,7 @@ class BatchManager:
 
             job = self.jobs[job_id]
             # Your existing batch assignment logic here...
-            next_batch = self.select_batch_for_job(job)
+            next_batch = self._select_batch_for_job(job)
             if next_batch.cache_status == BatchCacheStatus.CACHED or next_batch.cache_status == BatchCacheStatus.IN_PROGRESS:
                 cache_on_miss = False
             # elif next_batch.predicted_reuse_score_after_consuming(job.data_bottleneck_sensitivity_score) <= 0:
@@ -360,7 +456,8 @@ class BatchManager:
             self.logger.debug(f"Job {job_id} consumed batch {batch_id}. Reuse score updated to {consumed_batch.reuse_score:.3f}")
 
             if batch_is_cached:
-                self.shadow_cache[batch_id] = consumed_batch.reuse_score  # Add or update
+                self.batch_access_counter += 1
+                self.shadow_cache[batch_id] = (consumed_batch.reuse_score, self.batch_access_counter)  # Add or update
                 consumed_batch.mark_cached()
                 self.logger.debug(f"Batch {batch_id} marked as cached.")
             else:

@@ -48,11 +48,13 @@ def save_dict_list_to_csv(dict_list, output_file):
             writer.writerow(data)
 
 def get_data_fetch_time(cache_hit: bool) -> float:
+    # return 0
     if cache_hit:
         return 0.1
     return 0.5
 
 def get_preprocessing_time(cache_hit: bool) -> float:
+    # return 0
     if cache_hit:
         return 0.1
     return 0.2
@@ -62,6 +64,11 @@ def get_preprocessing_time(cache_hit: bool) -> float:
 
 
 workloads = {
+      'partitioning_test': {
+        'FAST': 0.1,
+        'SLOW': 0.4,
+    },
+
      'imagenet_128_mobilenet': {
         'MOBILENET': 0.044663904
     },

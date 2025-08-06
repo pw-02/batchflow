@@ -1,5 +1,6 @@
 import pandas as pd
 from collections import defaultdict
+import csv
 
 class SimulationReporter:
     def __init__(self, 
@@ -16,6 +17,8 @@ class SimulationReporter:
         self.epochs_per_job = epochs_per_job
         self.batches_per_epoch = batches_per_epoch
         self.num_torch_workers = num_torch_workers
+        self.batch_loaded_times = {}  # batch_id -> list of times
+
 
         self.records = defaultdict(lambda: defaultdict(dict))
 
@@ -31,6 +34,10 @@ class SimulationReporter:
 
     def batch_loaded(self, job_id, batch_id, cache_hit, time):
         self.record(job_id, batch_id, "batch_loaded", time, cache_hit)
+                 # Record process time for reuse distance
+        if batch_id not in self.batch_loaded_times:
+            self.batch_loaded_times[batch_id] = []
+        self.batch_loaded_times[batch_id].append(time)
 
     def gpu_wait_time(self, job_id, batch_id, wait_time):
         batch = self.records[job_id][batch_id]
@@ -50,6 +57,8 @@ class SimulationReporter:
             batch["gpu_duration"] = gpu_end_time - gpu_start_time
         if "batches_in_cache" not in batch:
             batch["batches_in_cache"] = batches_in_cache
+
+
 
     def finalize_job_reports(self, output_file="simulation_trace.csv"):
         rows = []
@@ -77,3 +86,18 @@ class SimulationReporter:
         df = pd.DataFrame(rows)
         df.sort_values(by=["batch_processed"], inplace=True)
         df.to_csv(output_file, index=False)
+
+        # Compute and print reuse distances
+        reuse_distances = []
+        with open("batch_reuse_distances.csv", "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["batch_id", "reuse_distance", "first_time", "last_time", "num_uses"])
+            for batch_id, times in self.batch_loaded_times.items():
+                if len(times) > 1:
+                    min_time = min(times)
+                    max_time = max(times)
+                    reuse_distance = max_time - min_time
+                    reuse_distances.append(reuse_distance)
+                    writer.writerow([batch_id, reuse_distance, min_time, max_time, len(times)])
+                else:
+                    writer.writerow([batch_id, 0.0, times[0] if times else "", times[0] if times else "", len(times)])

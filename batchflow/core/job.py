@@ -37,10 +37,10 @@ class DLTrainingJob:
         total_gpu = sum(self.recent_gpu_times)
         total = total_wait + total_gpu
         if total == 0:
-            self.data_bottleneck_sensitivity_score = 0.0
+            # self.data_bottleneck_sensitivity_score = 0.0
             return 0.0
-        self.data_bottleneck_sensitivity_score = total_wait / total
-        return self.data_bottleneck_sensitivity_score
+        # self.data_bottleneck_sensitivity_score = total_wait / total
+        return total_wait / total
     
         # for batch in self.pending_batches:
         #     batch.update_reuse_score({self.job_id: self.data_bottleneck_sensitivity_score})
@@ -54,12 +54,16 @@ class DLTrainingJob:
         """
         self.recent_data_waits.extend(wait_times)
         self.recent_gpu_times.extend(gpu_times)
-        self.compute_data_bottleneck_sensitivity_score()
+        previous_score = self.data_bottleneck_sensitivity_score
+        self.data_bottleneck_sensitivity_score = self.compute_data_bottleneck_sensitivity_score()
+        if previous_score != self.data_bottleneck_sensitivity_score:
+            for batch in self.pending_batches:
+                batch.recompute_reuse_score(previous_score, self.data_bottleneck_sensitivity_score)
 
-    def compute_data_bottleneck_sensitivity(self) -> float:
-        total_wait = sum(self.recent_data_waits)
-        total_gpu = sum(self.recent_gpu_times)
-        total = total_wait + total_gpu
-        if total == 0:
-            return 0.0
-        return total_wait / total
+    # def compute_data_bottleneck_sensitivity(self) -> float:
+    #     total_wait = sum(self.recent_data_waits)
+    #     total_gpu = sum(self.recent_gpu_times)
+    #     total = total_wait + total_gpu
+    #     if total == 0:
+    #         return 0.0
+    #     return total_wait / total

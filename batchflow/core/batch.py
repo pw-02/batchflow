@@ -17,6 +17,16 @@ class Batch:
         self.samples: Optional[List[Any]] = samples
         # self.lock = threading.Lock()  # Lock for thread-safe mutation
 
+    def recompute_reuse_score(self, previous_bottleneck: float, 
+                              current_bottleneck: float):
+        """
+        Recompute the reuse score based on previous and current job bottlenecks.
+        Args:
+            previous_bottleneck (Dict[str, float]): Previous job bottleneck scores.
+            current_bottleneck (Dict[str, float]): Current job bottleneck scores.
+        """
+        # with self.lock:
+        self.reuse_score = self.reuse_score - previous_bottleneck + current_bottleneck
 
     def update_reuse_score(self, job_bottleneck: Dict[str, float]):
         # with self.lock:
