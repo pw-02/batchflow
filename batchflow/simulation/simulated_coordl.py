@@ -281,11 +281,11 @@ if __name__ == "__main__":
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 100
     num_partitions = 1
-    num_torch_workers = 2
+    num_torch_workers = 1
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
     cache_capacity = 50  # Set to e.g. np.inf for unlimited
-    syncronized_speeds =  False
+    syncronized_speeds =  True
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
     cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
 

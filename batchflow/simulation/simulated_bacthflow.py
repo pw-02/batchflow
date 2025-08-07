@@ -71,6 +71,24 @@ def run_disdldl_simulation(
     cache_policy = 'noevict',  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
     reporter: SimulationReporter = None
 ):
+    
+    cache = SimulatedCache(cache_capacity, eviction_policy=cache_policy) if cache_capacity and cache_capacity > 0 else None
+    batchflow = BatchManager(
+        logger=logger,
+        dataset_cfg=None,
+        cache_host=None,
+        cache_port=None,
+        simulated_cache=cache,
+        simulate_dataset=BatchFlowSimulatedDataset(
+            samples_per_class=batches_per_epoch,
+            batch_size=1, # Each batch is a single sample for simulation
+            num_partitions=num_partitions),
+        enable_dynamic_partition_scheduling= True,
+        enable_exclusive_batch_selection= True,
+        enable_consider_bottleneck_sensitivity= True,
+        enable_remote_prefetching=False,
+        )
+    
     batches_per_job = batches_per_epoch * epochs_per_job
     job_configs:Dict = workloads[workload]
     jobs = []
@@ -85,21 +103,8 @@ def run_disdldl_simulation(
             num_workers=num_torch_workers,
             max_queue=queue_size,
         ))
+        batchflow.register_job(model_name)
         start_delays.append(start_delay)
-   
-    cache = SimulatedCache(cache_capacity, eviction_policy=cache_policy) if cache_capacity and cache_capacity > 0 else None
-
-    batchflow = BatchManager(
-        logger=logger,
-        dataset_cfg=None,
-        cache_host=None,
-        cache_port=None,
-        simulated_cache=cache,
-        simulate_dataset=BatchFlowSimulatedDataset(
-            samples_per_class=batches_per_epoch,
-            batch_size=1, # Each batch is a single sample for simulation
-            num_partitions=num_partitions
-        ))
     
     event_queue = []
     event_id = schedule_initial_events(jobs, event_queue, 0, start_delays=start_delays)
@@ -154,7 +159,7 @@ def run_disdldl_simulation(
 
                 # logger.debug(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
 
-            batchflow.notify_batch_consumed(job.id, batch_id, cache.batch_exists(batch_id) if cache else False)
+            batchflow.notify_batch_consumed(job.id, batch_id, cache.exists(batch_id) if cache else False)
 
             # Worker loads next batch if total batches won't exceed
             if job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
@@ -218,14 +223,14 @@ def run_disdldl_simulation(
 
 
 if __name__ == "__main__":
-    workload = 'partitioning_test' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
+    workload = 'imagenet_128_nas' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
-    batches_per_epoch = 50
+    batches_per_epoch = 100
     num_partitions = 1
     num_torch_workers = 1
-    epochs_per_job = 5
+    epochs_per_job = 1
     hourly_ec2_cost = 12.24
-    cache_capacity = 100  # Set to e.g. np.inf for unlimited
+    cache_capacity = 50  # Set to e.g. np.inf for unlimited
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
     cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
 

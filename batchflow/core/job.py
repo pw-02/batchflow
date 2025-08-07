@@ -2,7 +2,11 @@ from enum import Enum
 from typing import List, Optional, Tuple, Deque, Set
 from collections import deque
 from datetime import datetime
-from batchflow.core.batch import Batch
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from batchflow.core.batch import Batch
+
 
 class JobStatus(str, Enum):
     ACTIVE = "ACTIVE"
@@ -36,7 +40,14 @@ class DLTrainingJob:
         self.recent_gpu_times: Deque[float] = deque(maxlen=100)
         self.data_bottleneck_sensitivity_score: float = 1.0
 
-    
+    def mark_batch_consumed(self, batch: "Batch"):
+        """Mark a batch as consumed by this job."""        
+        # Update pending batches
+        # self.pending_batches = deque([b for b in self.pending_batches if b.batch_id != batch_id])
+        self.pending_batches.remove(batch)
+        self.num_batches_processed += 1
+
+
     def update_performance(self, wait_times: List[float], gpu_times: List[float]):
         """Update rolling stats and recompute bottleneck sensitivity score."""
         self.recent_data_waits.extend(wait_times)

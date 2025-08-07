@@ -4,7 +4,7 @@ import threading
 from typing import Dict, List, Optional, Tuple, Any, Deque, Set
 import numpy as np
 import redis
-from batchflow.core.shadow_cache import ShadowCache
+from batchflow.core.cache_manager import CacheManager
 from batchflow.core.dataset import Dataset
 from batchflow.core.batch import Batch, BatchCacheStatus
 from batchflow.core.job import DLTrainingJob, JobStatus
@@ -56,13 +56,13 @@ class BatchManager:
         self.enable_dynamic_partition_scheduling = enable_dynamic_partition_scheduling
         self.enable_exclusive_batch_selection = enable_exclusive_batch_selection
         self.enable_consider_bottleneck_sensitivity = enable_consider_bottleneck_sensitivity
-
+        self.base_cache = simulated_cache if simulated_cache is not None else None
         if (self.cache_host is None or self.cache_port is None) and simulated_cache is not None:
             # self.cache = simulated_cache
-            self.shadow_cache = ShadowCache(base_cache=simulated_cache, logger=self.logger)  # For simulated cache management
+            self.cache_manager = CacheManager(base_cache=simulated_cache, logger=self.logger)  # For simulated cache management
         else:
             redis_client = redis.StrictRedis(host=cache_host, port=cache_port)
-            self.shadow_cache = ShadowCache(base_cache=redis_client, logger=self.logger)  # For simulated cache management
+            self.cache_manager = CacheManager(base_cache=redis_client, logger=self.logger)  # For simulated cache management
 
         self.global_lock = threading.Lock()
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name} at {self.dataset.path}")
@@ -210,7 +210,8 @@ class BatchManager:
         return threshold
 
     def _select_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
-        
+        next_batch = None
+
         def find_batch_with_status(statuses: Set[BatchCacheStatus]) -> Optional[Batch]:
             for batch in job.pending_batches:
                 if batch.cache_status in statuses:
@@ -221,30 +222,31 @@ class BatchManager:
         if not job.pending_batches:
             # Mark previous partition batches as consumed
             if job.current_epoch_partition is not None:
-                self.logger.info(f"Job {job.job_id}: Marking (epoch {job.current_epoch_partition[0]}, partition {job.current_epoch_partition[1]}) as consumed.")
+                self.logger.debug(f"Job {job.job_id}: Finished (epoch {job.current_epoch_partition[0]}, partition {job.current_epoch_partition[1]})")
                 job.mark_partition_consumed()
 
             # Select next suitable partition  
-            next_partition = self._select_next_partition_for_job(job)
-            job.set_current_epoch_partition(next_partition)
-            self.logger.info(f"Job {job.job_id}: Assigned (epoch {job.current_epoch_partition[0]}, partition {job.current_epoch_partition[1]}) for next batches.")
+            next_epoch_partition = self._select_next_partition_for_job(job)
+            job.set_current_epoch_partition(next_epoch_partition)
+            self.logger.info(f"Job {job.job_id}: Assigned (epoch {job.current_epoch_partition[0]}, partition {job.current_epoch_partition[1]}).")
 
             for batch in self.partition_epoch_batches[job.current_epoch_partition]:
-                batch.add_waiting_job(job)  # Add job to waiting list
                 job.pending_batches.append(batch)
-     
+                batch.add_waiting_job(job)  # Add job to waiting list
+
+        if job.job_id == 'VGG16':
+            pass
+
         # Step 2: Return a batch based on selection policy
         if not self.enable_exclusive_batch_selection and not self.enable_substitution:
-            # # No special policy — just return the first
-            return job.pending_batches.popleft()
-        
+            # # No special policy — just return the first that 
+            # next_batch = job.pending_batches.popleft()
+            next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
+
         elif self.enable_exclusive_batch_selection and not self.enable_substitution:
              # Return the first batch not in progress - could be NOT_CACHED or CACHED
-            for batch in job.pending_batches:
-                if batch.cache_status != BatchCacheStatus.IN_PROGRESS:
-                    job.pending_batches.remove(batch)
-                    return batch
-        
+            next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
+    
         elif self.enable_exclusive_batch_selection and self.enable_substitution:
             # Bottleneck-aware selection
             sensitivity_threshold = (
@@ -253,26 +255,18 @@ class BatchManager:
             )
 
             # Non-bottlenecked jobs prefer to help populate the cache
-            if job.data_bottleneck_sensitivity_score <= sensitivity_threshold:
-                batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED})
+            if job.data_bottleneck_sensitivity_score < sensitivity_threshold:
+                next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED})
             else:
-                batch = find_batch_with_status({BatchCacheStatus.CACHED})
+                next_batch = find_batch_with_status({BatchCacheStatus.CACHED})
             
             # Next best: any batch that’s not in progress -- maybe could add a delay here to an in-progress batch become available?
-            if not batch:
-                batch = find_batch_with_status({BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED})
-
-            if batch:
-                job.pending_batches.remove(batch)
-                return batch
-            
-        # Step 3: Fallback
-        if job.pending_batches:
-            self.logger.warning(f"Job {job.job_id}: Falling back to first pending batch.")
-            return job.pending_batches.popleft()
-
-        self.logger.error(f"Job {job.job_id}: No pending batches could be selected.")
-        return None
+            if not next_batch:
+                next_batch = find_batch_with_status({BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED})
+            if not next_batch:
+                #any batch, even those in progress - so bascilly first pending batch
+                next_batch = find_batch_with_status({BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED, BatchCacheStatus.IN_PROGRESS})  
+        return next_batch
 
     def handle_cache_eviction_request(self, job_id: str, incoming_batch_id: str) -> Tuple[bool, Optional[str]]:
         """Handle evicting a batch so that a new batch can be cached by a job."""
@@ -288,8 +282,10 @@ class BatchManager:
                 return False, None # No eviction done
 
             incoming_score = incoming_batch.benefit_score_if_consumed(job)
-            did_evict, evicted_batch_id = self.shadow_cache.maybe_evict_one(incoming_score)
+            did_evict, evicted_batch_id = self.cache_manager.maybe_evict_one(incoming_score)
             if did_evict:
+                #update cache status of evicted batch
+                self.batch_id_to_batch.get(evicted_batch_id).mark_not_cached()
                 self.logger.info(f"Evicted batch {evicted_batch_id} to admit batch {incoming_batch_id}.")
             return did_evict, evicted_batch_id
 
@@ -304,7 +300,7 @@ class BatchManager:
                 return None, False
 
             next_batch: Batch = self._select_batch_for_job(job)
-            
+
             if next_batch.cache_status in {BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS}:
                 cache_on_miss = False
             # elif next_batch.predicted_benefit_score_after_consuming(job.data_bottleneck_sensitivity_score) <= 0:
@@ -312,7 +308,7 @@ class BatchManager:
             else:
                 next_batch.mark_caching_in_progress()
                 cache_on_miss = True
-                
+
             return next_batch.batch_id, cache_on_miss
     
 
@@ -324,29 +320,18 @@ class BatchManager:
             if job is None:
                 self.logger.error(f"Job {job_id} not found.")
                 return
-            
+
             consumed_batch = self.batch_id_to_batch.get(batch_id)
-            if consumed_batch is None:
-                self.logger.warning(f"Batch {batch_id} not found in batch_id_to_batch when marking consumed.")
-                return
-
-            # Remove job from waiting list and recompute benefit score
-            consumed_batch.remove_waiting_job(job)
-            self.logger.debug(
-                f"Job {job_id} consumed batch {batch_id}. "
-                f"Benefit score updated to {consumed_batch.benefit_score:.3f}"
-            )
-
+            job.mark_batch_consumed(consumed_batch)
+            consumed_batch.remove_waiting_job(job)  # Remove job from waiting list and recompute benefit score
+            self.logger.debug(f"Job {job_id} consumed batch {batch_id}. "f"Benefit score updated to {consumed_batch.benefit_score:.3f}")
+            self.cache_manager.mark_batch_access(batch_id, 
+                                                benefit_score=consumed_batch.benefit_score, 
+                                                is_cached=batch_is_cached)
             if batch_is_cached:
-                # Update shadow cache and mark batch as cached
                 consumed_batch.mark_cached()
-                self.shadow_cache.put_or_update_batch(batch_id, benefit_score=consumed_batch.benefit_score)
-                self.logger.debug(f"Batch {batch_id} marked as cached.")
             else:
-                # Evict from shadow cache and mark batch as not cached
                 consumed_batch.mark_not_cached()
-                self.shadow_cache.evict_batch(batch_id)
-                self.logger.debug(f"Batch {batch_id} marked as not cached.")
 
 
     def report_training_metrics(self, job_id: str, wait_for_data_time: List[float], gpu_time: List[float]):

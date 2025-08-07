@@ -6,12 +6,6 @@ workloads = {
         'SLOW': {'gpu_time':1.2, 'start_delay': 0},   # Starts 2 seconds after FAST
     },
 
-    'imagenet_128_nas': {
-        'MOBILENET': {'gpu_time': 0.04466, 'start_delay': 0},
-        'RESNET18': {'gpu_time': 0.1044, 'start_delay': 5.0},  # starts 5s later
-        'RESNET50': {'gpu_time': 0.3360, 'start_delay': 10.0},
-        'VGG16': {'gpu_time': 0.5872, 'start_delay': 20.0},
-    },
     'imagenet_128_mobilenet': {
         'MOBILENET': {'gpu_time': 0.04466, 'start_delay': 0}
     },
@@ -21,9 +15,9 @@ workloads = {
     #model and GPU time per batch size of 128
     'imagenet_128_nas': {
         'MOBILENET': {'gpu_time': 0.044663904, 'start_delay': 0},
-        'RESNET18': {'gpu_time': 0.104419951, 'start_delay': 5.0},
-        'RESNET50': {'gpu_time': 0.33606359, 'start_delay': 10.0},
-        'VGG16': {'gpu_time': 0.587271165, 'start_delay': 20.0},
+        'RESNET18': {'gpu_time': 0.104419951, 'start_delay': 0},
+        'RESNET50': {'gpu_time': 0.33606359, 'start_delay': 0},
+        'VGG16': {'gpu_time': 0.587271165, 'start_delay': 0},
     },
     'mobile_rn18_128_nas': {
         'MOBILENET': {'gpu_time': 0.044663904, 'start_delay': 0},

@@ -10,3 +10,4 @@ disdlapp.log
 simulation.log
 *.log
 simulation_trace.csv
+batch_reuse_distances.csv
