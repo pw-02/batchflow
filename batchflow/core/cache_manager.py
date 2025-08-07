@@ -27,8 +27,6 @@ class BaseCachePolicy:
     def get_evict_candidate(self, incoming_score=None):
         raise NotImplementedError
 
-
-
 class BenefitAwarePolicy(BaseCachePolicy):
     def __init__(self, logger=None):
         self.logger = logger or logging.getLogger(__name__)
@@ -107,7 +105,7 @@ class CacheManager:
 
         if self.policy_name == 'benefit_aware':
             self.policy = BenefitAwarePolicy(logger=self.logger)
-        elif self.policy_name == 'lru':
+        elif self.policy_name.lower() == 'lru'.lower():
             self.policy = LRUCachePolicy(logger=self.logger)
         else:
             raise NotImplementedError(f"Policy '{policy}' not yet implemented.")
@@ -141,8 +139,8 @@ class CacheManager:
         if not is_cached and in_policy:
             self.logger.debug(f"Batch {batch_id} is not cached but exists in policy. Removing it.")
             self.policy.remove(batch_id)
-        elif in_policy:
-            self.policy.update(batch_id, benefit_score)
+        # elif in_policy:
+        #     self.policy.update(batch_id, benefit_score)
         elif is_cached:
             self.policy.insert(batch_id, benefit_score)
 

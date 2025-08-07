@@ -68,30 +68,31 @@ def run_disdldl_simulation(
     cache_capacity: int,
     simulation_time_sec: int = None,
     queue_size: int = 1,
-    cache_policy = 'noevict',  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
+    # cache_policy = 'noevict',  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
     reporter: SimulationReporter = None
 ):
     
-    cache = SimulatedCache(cache_capacity, eviction_policy=cache_policy) if cache_capacity and cache_capacity > 0 else None
+    cache = SimulatedCache(cache_capacity) if cache_capacity and cache_capacity > 0 else None
     batchflow = BatchManager(
         logger=logger,
         dataset_cfg=None,
         cache_host=None,
         cache_port=None,
         simulated_cache=cache,
-        simulate_dataset=BatchFlowSimulatedDataset(
-            samples_per_class=batches_per_epoch,
-            batch_size=1, # Each batch is a single sample for simulation
-            num_partitions=num_partitions),
+        simulate_dataset=BatchFlowSimulatedDataset(samples_per_class=batches_per_epoch,
+                                                   batch_size=1, 
+                                                   num_partitions=num_partitions),
+        cache_policy='benefit_aware',  # benefit_aware, LRU
+        enable_substitution= True,
+        enable_consider_bottleneck_sensitivity= True,
         enable_dynamic_partition_scheduling= True,
         enable_exclusive_batch_selection= True,
-        enable_consider_bottleneck_sensitivity= True,
         enable_remote_prefetching=False,
         )
     
     batches_per_job = batches_per_epoch * epochs_per_job
     job_configs:Dict = workloads[workload]
-    jobs = []
+    jobs: List[Job] = []
     start_delays = []
     for model_name, config in job_configs.items():
         gpu_time = config['gpu_time']
@@ -131,11 +132,8 @@ def run_disdldl_simulation(
                 reporter.batch_started(job.id, batch_id, time_elapsed)               
                 is_cache_hit = cache.get_batch(batch_id) if cache else False
 
-                logger.debug(
-                    f"{job.id}: Worker {worker_idx} requests batch {batch_id} at {time_elapsed:.2f}s "
-                    f"({'HIT' if is_cache_hit else 'MISS'};)"
-                    f" (queue={len(job.prepared_batches)}/{job.max_queue})"
-                )
+                logger.debug(f"{job.id}: Worker {worker_idx} loading batch {batch_id} at {time_elapsed:.2f}s (cache hit: {is_cache_hit})")
+
 
                 dataload_time = get_data_fetch_time(is_cache_hit) + get_preprocessing_time(is_cache_hit)
                 job.cache_hit_count += 1 if is_cache_hit else 0
@@ -205,7 +203,7 @@ def run_disdldl_simulation(
         print(
             f"Job {job.id} | Batches: {job.num_batches_processed} | "
             f"Total time: {job.total_runtime:.2f}s | "
-            f"Avg throughput: {throughput:.3f} batches/sec | "
+            f"Throughput: {throughput:.3f} batches/sec | "
             f"Cache hits: {job.cache_hit_count} | Misses: {job.cache_miss_count} | "
             f"Data wait: {job.data_wait_time:.2f}s"
         )
@@ -225,14 +223,14 @@ def run_disdldl_simulation(
 if __name__ == "__main__":
     workload = 'imagenet_128_nas' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
-    batches_per_epoch = 100
+    batches_per_epoch = 50000
     num_partitions = 1
     num_torch_workers = 1
-    epochs_per_job = 1
+    epochs_per_job = 3
     hourly_ec2_cost = 12.24
-    cache_capacity = 50  # Set to e.g. np.inf for unlimited
+    cache_capacity = 1000  # Set to e.g. np.inf for unlimited
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
-    cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
+    # cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
 
     reporter = SimulationReporter(
         system_name='batchflow',
@@ -252,6 +250,6 @@ if __name__ == "__main__":
         cache_capacity=cache_capacity,
         simulation_time_sec=simulation_time_sec,
         queue_size=queue_size,
-        cache_policy=cache_policy,
+        # cache_policy=cache_policy,
         reporter=reporter
     )

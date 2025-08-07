@@ -1,6 +1,6 @@
 from enum import Enum
 from typing import List, Optional, Any, Set, TYPE_CHECKING
-
+import time
 if TYPE_CHECKING:
     from batchflow.core.job import DLTrainingJob as Job
 
@@ -22,7 +22,7 @@ class Batch:
          
         self.last_accessed: Optional[float] = None  # Unix timestamp
         self.waiting_jobs: Set[Job] = set()
-        self.consumed_jobs: Set[Job] = set()
+        # self.consumed_jobs: Set[Job] = set()
 
     def mark_accessed(self):
         self.last_accessed = time.time()
@@ -39,7 +39,7 @@ class Batch:
     def add_waiting_job(self, job:"Job"):
         """Add a job that is waiting for this batch."""
         self.waiting_jobs.add(job)
-        self.compute_benefit_score()
+        # self.compute_benefit_score()
     
     def remove_waiting_job(self, job:"Job"):
         """
@@ -47,8 +47,8 @@ class Batch:
         This should be called when a job consumes the batch.
         """
         self.waiting_jobs.discard(job)
-        self.consumed_jobs.add(job)
-        self.compute_benefit_score()
+        # self.consumed_jobs.add(job)
+        # self.compute_benefit_score()
 
     def _compute_benefit_score_from_jobs(self, jobs_to_include: Set["Job"]) -> float:
         """
@@ -57,12 +57,12 @@ class Batch:
         """
         total_score = 0.0
         for job in jobs_to_include:
-            try:
-                position = list(job.pending_batches).index(self)
-            except ValueError:
-                continue  # skip job if batch is no longer in its queue
+            # try:
+            #     position = list(job.pending_batches).index(self)
+            # except ValueError:
+            #     continue  # skip job if batch is no longer in its queue
 
-            decay = 1.0 / (1 + position)
+            # decay = 1.0 / (1 + position)
             decay = 1.0
             total_score += job.data_bottleneck_sensitivity_score * decay
 
@@ -81,7 +81,7 @@ class Batch:
         return self.benefit_score
 
     
-    def benefit_score_if_consumed(self, job:"Job") -> float:
+    def benefit_score_if_consumed_by_job(self, job:"Job") -> float:
         """
         Simulate the benefit score of this batch if the given job were to consume it.
         """

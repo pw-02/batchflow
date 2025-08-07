@@ -39,12 +39,14 @@ class DLTrainingJob:
         self.recent_data_waits: Deque[float] = deque(maxlen=100)
         self.recent_gpu_times: Deque[float] = deque(maxlen=100)
         self.data_bottleneck_sensitivity_score: float = 1.0
+        self.in_progress_batches: Set[str] = set()  # Batches currently being processed
 
     def mark_batch_consumed(self, batch: "Batch"):
         """Mark a batch as consumed by this job."""        
         # Update pending batches
         # self.pending_batches = deque([b for b in self.pending_batches if b.batch_id != batch_id])
         self.pending_batches.remove(batch)
+        self.in_progress_batches.discard(batch.batch_id)  # Remove from in-progress set
         self.num_batches_processed += 1
 
 
@@ -60,8 +62,8 @@ class DLTrainingJob:
         new_score = 0.0 if total == 0 else total_wait / total
         if new_score != self.data_bottleneck_sensitivity_score:
             self.data_bottleneck_sensitivity_score = new_score
-            for batch in self.pending_batches:
-                batch.compute_benefit_score()  # You can implement this inside `Batch`
+            # for batch in self.pending_batches:
+                #batch.compute_benefit_score()  # You can implement this inside `Batch`
 
     def mark_partition_consumed(self):
         """Record a partition as consumed by this job."""
