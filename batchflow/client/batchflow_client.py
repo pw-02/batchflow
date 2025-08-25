@@ -6,7 +6,7 @@ from batchflow.protos import batchflow_pb2 as mbaas_pb2
 from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 
 
-class BatchFlowJob:
+class BatchFlowClient:
     def __init__(self, 
                  grpc_host: str = "localhost", 
                  grpc_port: int = 50051):
@@ -69,7 +69,7 @@ class BatchFlowJob:
         response = self.stub.GetDatasetInfo(Empty())
         return response
 
-    def get_torch_dataset(self, use_cache):
+    def make_torch_dataset(self, use_cache):
 
         dataset_info = self.get_dataset_info()
         cache_host = dataset_info.cache_host if use_cache else None

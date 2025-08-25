@@ -23,7 +23,7 @@ from lightning.pytorch.core.saving import save_hparams_to_yaml
 
 from batchflow.client.dataset_torch import BatchFlowTorchDataset
 from batchflow.client.s3_loader_factory import ImageFolderS3Loader
-from batchflow.client.batchflow_client import BatchFlowJob
+from batchflow.client.batchflow_client import BatchFlowClient
 from baselines.coordl.coordl_dataset import CoorDLDataset
 from baselines.coordl.coordl_sampler import CoorDLBatchSampler
 from workloads.args import BatchFlowConfig, FullConfig, JobConfig, CoorDLConfig, TorchConfig
@@ -358,12 +358,22 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
     return train_dataloader
 
 
-def setup_batchflow_dataloader(config: FullConfig, fabric: Fabric, bf_job:BatchFlowJob):
+def setup_batchflow_dataloader(config: FullConfig, fabric: Fabric, bf_job:BatchFlowClient):
 
     # job_id = bf_client.new_job(config.dataset_name)
-    train_dataset:BatchFlowTorchDataset = bf_job.get_torch_dataset(
-        config.dataset_name
-    )
+
+    bf = BatchFlowClient("service_address")
+    ds = bf.make_torch_dataset()
+
+    dl = DataLoader(ds, batch_size=None)
+
+    for batch, metrics in dl:
+        train_step(batch)
+        bf.report_metric(metrics)
+
+
+
+    train_dataset:BatchFlowTorchDataset = bf_job.make_torch_dataset(config.dataset_name)
 
     # client = BatchFlowClient(address=config.dataloader.grpc_server)
     # grpc_job_id, dataset_info = client.register_job(dataset_name=config.dataset_name,
@@ -373,7 +383,7 @@ def setup_batchflow_dataloader(config: FullConfig, fabric: Fabric, bf_job:BatchF
    
      # Create iterable dataset
   
-     # Wrap in PyTorch DataLoader
+    # Wrap in PyTorch DataLoader
     train_dataloader = DataLoader(
         train_dataset,
         batch_size=None,  # batchflowDataset yields full batches
