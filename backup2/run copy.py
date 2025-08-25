@@ -315,7 +315,7 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
         redis_port=config.dataloader.cache_port,
         ssl=config.dataloader.ssl_enabled,
         use_compression=config.dataloader.use_compression,
-        syncronized_mode=config.dataloader.syncronized_mode
+        synchronized_mode=config.dataloader.synchronized_mode
     )
     train_sampler = CoorDLBatchSampler(
         data_source=train_dataset,
@@ -418,7 +418,7 @@ def main(cfg: DictConfig):
             name=cfg.dataloader.name,
             cache_host=cfg.dataloader.cache_host,
             cache_port=cfg.dataloader.cache_port,
-            syncronized_mode=cfg.dataloader.syncronized_mode,
+            synchronized_mode=cfg.dataloader.synchronized_mode,
             ssl_enabled=cfg.dataloader.ssl_enabled ,
             shuffle=cfg.dataloader.shuffle,
             drop_last=cfg.dataloader.drop_last,

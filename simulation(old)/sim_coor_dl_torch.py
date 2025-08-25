@@ -176,7 +176,7 @@ def run_simulation(
     num_partitions: int = 1,
     batch_size: int = 1,
     num_torch_workers: int = 4,
-    syncronized_mode: bool = False,
+    synchronized_mode: bool = False,
 ):
     logger.info(f"Starting simulation for {workload_name} with {len(workload_jobs)} jobs")
     cache = SharedCache(capacity=cache_capacity, eviction_policy=cache_policy)

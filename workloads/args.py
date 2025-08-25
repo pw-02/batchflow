@@ -18,7 +18,7 @@ class CoorDLConfig:
     name: str
     cache_host:str
     cache_port:int
-    syncronized_mode:bool
+    synchronized_mode:bool
     ssl_enabled:bool
     shuffle:bool
     drop_last:bool

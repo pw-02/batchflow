@@ -127,7 +127,7 @@ def run_simulation(
         batches_per_epoch,
         epochs_per_job,
         batch_size,
-        syncronized_mode):
+        synchronized_mode):
     
     logger.info(f"Starting simulation for {workload_name} with {len(workload_jobs)} jobs")
     cache = SharedCache(capacity=cache_capacity, eviction_policy=eviction_policy)
@@ -186,7 +186,7 @@ def run_simulation(
                     heapq.heappush(event_queue, (time_elapsed + delay, "end_training_step", (job, batch_id)))
                     logger.debug(f"[job_step] Job {job.job_id} processing batch {batch_id} (owner={job_is_owner})")
 
-                elif not syncronized_mode:
+                elif not synchronized_mode:
                     # Non-owner but allowed to proceed
                     job.cache_miss_count += 1
                     delay = cache_miss_delay + job.processing_speed
@@ -271,7 +271,7 @@ if __name__ == "__main__":
     cache_miss_delay = 0 #1.167519067 + 0.76377404
     batch_size = 1
     simulation_time_sec = None #3600 # None  #3600 * 1 # Simulate 1 hour
-    syncronized_mode = True
+    synchronized_mode = True
 
     run_simulation(
         dataloader_system = dataloader_system,
@@ -287,5 +287,5 @@ if __name__ == "__main__":
         batches_per_epoch=batches_per_epoch,
         epochs_per_job=epochs_per_job,
         batch_size= batch_size,
-        syncronized_mode=syncronized_mode
+        synchronized_mode=synchronized_mode
     )

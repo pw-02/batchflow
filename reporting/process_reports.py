@@ -5,6 +5,7 @@ import csv
 from pathlib import Path
 
 
+
 def convert_csv_to_dict(csv_file, start_timestamp = None, end_timestamp = None):
     df = pd.read_csv(csv_file)
 
@@ -30,7 +31,7 @@ def save_dict_list_to_csv(dict_list, output_file):
         for data in dict_list:
             writer.writerow(data)
 
-def gen_workload_level_report(exp_folder_path):
+def gen_workload_level_report(exp_folder_path, global_resource_log = None):
     # Get the list of all CSV files in the directory
     job_summaries = []
     workload_summary = {}
@@ -46,28 +47,29 @@ def gen_workload_level_report(exp_folder_path):
         job_summaries.append({
             'model_name': model_name,
             # 'dataloader_name': job_metrics['dataloader_name'],
-            'batch_size': job_metrics['Batch Size'][0],
-            'batches_processed': len(job_metrics['Batch Index']),
-            'total_time(s)': sum(job_metrics['Iteration Time (s)']),
-            'total_gpu_time(s)': sum(job_metrics['GPU Processing Time (s)']),
-            # 'average_gpu_time(s)': sum(job_metrics['GPU Processing Time (s)']) / len(job_metrics['GPU Processing Time (s)']),
-            'total_data_delay(s)': sum(job_metrics['Wait for Data Time (s)']),
-            #'total_data_delay(s)' : sum(job_metrics["Iteration Time (s)"]) - sum(job_metrics["GPU Processing Time (s)"]),
-            # 'average_data_delay(s)': sum(job_metrics['Wait for Data Time (s)']) / len(job_metrics['Wait for Data Time (s)']),
-            'total_data_fetch_time(s)': sum(job_metrics['Data Fetch Time (s)']),
-            # 'average_data_fetch_time(s)': sum(job_metrics['Data Fetch Time (s)']) / len(job_metrics['Data Fetch Time (s)']),
-            'total_transformation_time(s)': sum(job_metrics['Transform Time (s)']),
-            # 'average_transformation_time(s)': sum(job_metrics['Transform Time (s)']) / len(job_metrics['Transform Time (s)']),
-            'total_grpc_overhead(s)': sum(job_metrics['GRPC Report (s)']) + sum(job_metrics['GRPC Get (s)']),
-            'total_cache_hits': sum(job_metrics['Cache Hit (Batch)']),
-            'total_cache_misses': len(job_metrics['Cache Hit (Batch)']) - sum(job_metrics['Cache Hit (Batch)']),
-            'cache_hit(%)': sum(job_metrics['Cache Hit (Batch)']) / len(job_metrics['Cache Hit (Batch)']),
-            'gpu_time(%)': sum(job_metrics['GPU Processing Time (s)']) / sum(job_metrics['Iteration Time (s)']),
-            'delay_time(%)': sum(job_metrics['Wait for Data Time (s)']) / sum(job_metrics['Iteration Time (s)']),
-            'transformation_time(%)': (sum(job_metrics['Transform Time (s)']) / (sum(job_metrics['Transform Time (s)']) + sum(job_metrics['Data Fetch Time (s)']))) * (sum(job_metrics['Wait for Data Time (s)']) / sum(job_metrics['Iteration Time (s)'])),
-            'data_fetch_time(%)':  (sum(job_metrics['Data Fetch Time (s)']) / (sum(job_metrics['Transform Time (s)']) + sum(job_metrics['Data Fetch Time (s)']))) * (sum(job_metrics['Wait for Data Time (s)']) / sum(job_metrics['Iteration Time (s)'])),
-            'optimal_throughput(batches/s)': 1 / (sum(job_metrics['GPU Processing Time (s)']) / len(job_metrics['GPU Processing Time (s)'])),
-            'throughput(batches/s)':  len(job_metrics['Batch Index']) / sum(job_metrics['Iteration Time (s)']),
+            'batch_size': job_metrics['batch_size'][0],
+            'batches_processed': len(job_metrics['batch_index']),
+            'total_time(s)': sum(job_metrics['iteration_time_s']),
+            'total_gpu_time(s)': sum(job_metrics['gpu_time_s']),
+            # 'average_gpu_time(s)': sum(job_metrics['gpu_time_s']) / len(job_metrics['gpu_time_s']),
+            'total_data_delay(s)': sum(job_metrics['wait_for_data_time_s']),
+            #'total_data_delay(s)' : sum(job_metrics["iteration_time_s"]) - sum(job_metrics["gpu_time_s"]),
+            # 'average_data_delay(s)': sum(job_metrics['wait_for_data_time_s']) / len(job_metrics['wait_for_data_time_s']),
+            'total_data_fetch_time(s)': sum(job_metrics['fetch_time_s']),
+            # 'average_data_fetch_time(s)': sum(job_metrics['fetch_time_s']) / len(job_metrics['fetch_time_s']),
+            'total_transformation_time(s)': sum(job_metrics['transform_time_s']),
+            # 'average_transformation_time(s)': sum(job_metrics['transform_time_s']) / len(job_metrics['transform_time_s']),
+            'total_grpc_overhead(s)': sum(job_metrics['grpc_overhead_s']),
+            'total_cache_hits': sum(job_metrics['cache_hit']),
+            'total_cache_misses': len(job_metrics['cache_hit']) - sum(job_metrics['cache_hit']),
+            'cache_hit(%)': sum(job_metrics['cache_hit']) / len(job_metrics['cache_hit']),
+            'gpu_time(%)': sum(job_metrics['gpu_time_s']) / sum(job_metrics['iteration_time_s']),
+            'delay_time(%)': sum(job_metrics['wait_for_data_time_s']) / sum(job_metrics['iteration_time_s']),
+            'transformation_time(%)': (sum(job_metrics['transform_time_s']) / (sum(job_metrics['transform_time_s']) + sum(job_metrics['fetch_time_s']))) * (sum(job_metrics['wait_for_data_time_s']) / sum(job_metrics['iteration_time_s'])),
+            'data_fetch_time(%)':  (sum(job_metrics['fetch_time_s']) / (sum(job_metrics['transform_time_s']) + sum(job_metrics['fetch_time_s']))) * (sum(job_metrics['wait_for_data_time_s']) / sum(job_metrics['iteration_time_s'])),
+            'optimal_throughput(batches/s)': 1 / (sum(job_metrics['gpu_time_s']) / len(job_metrics['gpu_time_s'])),
+            'throughput(batches/s)':  len(job_metrics['batch_index']) / sum(job_metrics['iteration_time_s']),
+            'num_torch_workers': job_metrics['num_torch_workers'][0]
             })
         
         #rename csv file if name == 'metrics.csv'
