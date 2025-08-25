@@ -23,7 +23,7 @@ def main():
     WORKLOAD = "imagenet" #cifar10, imagenet
     DATALOADER = "coordl"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = 128
-    DEFAULT_MAX_EPOCHS = 2
+    DEFAULT_MAX_EPOCHS = 1
     DEFAULT_SEED = 42
     SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
     # NUM_TORCH_WORKERS = 4
