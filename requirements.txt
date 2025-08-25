@@ -14,6 +14,8 @@ psutil
 torchmultimodal-nightly
 transformers
 dacite
+pandas
+timm
 # torchvision
 # transformers
 # hydra

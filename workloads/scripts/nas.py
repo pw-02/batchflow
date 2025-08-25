@@ -69,8 +69,7 @@ def main():
                 "batch_size": str(DEFAULT_BATCH_SIZE),
                 "max_epochs": str(DEFAULT_MAX_EPOCHS),
                 "weight_decay": str(0.0001),
-                "sim_gpu_time": str(job.get("sim_gpu_time")),
-                "simulation_mode": SIMULATED_GPU_MODE
+                "sim_gpu_time": str(job.get("sim_gpu_time"))
             }
 
             # Build command line with Hydra-style overrides
@@ -81,7 +80,8 @@ def main():
                 f"dataloader={DATALOADER}",
                 f"log_dir={base_log_dir}",
                 f"num_jobs={len(jobs)}",
-                f"dataset={WORKLOAD}"
+                f"dataset={WORKLOAD}",
+                f"simulation_mode={SIMULATED_GPU_MODE}"
             ]
 
             # Per-process env: isolate the assigned GPU
