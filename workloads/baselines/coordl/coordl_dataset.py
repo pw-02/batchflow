@@ -304,5 +304,6 @@ class CoorDLDataset(torch.utils.data.Dataset):
             grpc_overhead=0.0,
             total_time=total_time,
             worker_id=worker_id,
-            cache_length=int(self.redis_client.dbsize()) if self.use_cache else 0
+            # cache_length=int(self.redis_client.dbsize()) if self.use_cache else 0
+            cache_length=0
         )
