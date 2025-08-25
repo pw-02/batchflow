@@ -6,4 +6,4 @@ synchronized_mode: True
 shuffle: false
 drop_last: false
 use_compression: True
-num_torch_workers: 4
+num_torch_workers: 0
