@@ -204,7 +204,7 @@ def train_loop(
         train_logger.log_metrics(metrics, step=global_step_count)
         fabric.print(
             f" Job {job_id} | Epoch:{metrics['epoch']}({metrics['batch_index']}/{len(train_dataloader)}) |"
-            f" Batch:{metrics['batch_id']} |"
+            # f" Batch:{metrics['batch_id']} |"
             f" fetch:{metrics['fetch_time_s']:.2f}s |"
             f" transform:{metrics['transform_time_s']:.2f}s |"
             f" gpu:{metrics['gpu_time_s']:.2f}s |"
@@ -212,6 +212,7 @@ def train_loop(
             f" delay:{metrics['wait_for_data_time_s']:.2f}s |"
             f" elapsed:{metrics['elapsed_time_s']:.2f}s |"
             f" hit:{metrics['cache_hit']} |"
+            f" batches/s:{global_step_count / elapsed if elapsed > 0 else 0:.2f} |"
          )
         if (max_training_time and elapsed >= max_training_time) or ( max_steps and global_step_count >= max_steps):
             break

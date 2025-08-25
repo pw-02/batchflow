@@ -141,7 +141,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
                 return None
             time.sleep(poll_interval)
     
-    def set_cached_batch(
+    def set_cached_batch_if_absent(
         self, batch_id: str, minibatch: bytes, max_retries: int = 0, retry_interval: float = 0.1
     ) -> bool:
         if not self.use_cache:
@@ -150,28 +150,32 @@ class CoorDLDataset(torch.utils.data.Dataset):
         retries = 0
         while retries <= max_retries:
             try:
-                self.redis_client.set(batch_id, minibatch)  # type: ignore[union-attr]
-                return True
+                # NX means "only set if key does not already exist"
+                ok = self.redis_client.set(batch_id, minibatch, nx=True)  # type: ignore
+                if ok:
+                    self._init_remain_counter_if_absent(batch_id)
+                return bool(ok)
             except Exception as e:
                 logger.debug(f"[RETRY {retries}] Failed to cache batch '{batch_id}': {e}")
                 retries += 1
                 if retries <= max_retries:
                     time.sleep(retry_interval)
-        logger.warning(f"Failed to cache batch '{batch_id}' after {max_retries} retries.")
+        logger.warning(f"Failed to cache batch '{batch_id}' after {max_retries} retries: {e}")
         return False
     
 
     def _remain_key(self, batch_id: str) -> str:
         return f"batch:{batch_id}:remain"
 
-    def _init_remain_counter(self, batch_id: str, *, ttl_seconds: int = 3600) -> None:
+    def _init_remain_counter_if_absent(self, batch_id: str) -> None:
         """Owner initializes remaining-consumers counter after caching the payload."""
         if not self.use_cache:
             return
         self._ensure_cache()
         try:
             # Set (or reset) remain counter to total_jobs with a TTL for hygiene
-            self.redis_client.set(self._remain_key(batch_id), int(self.total_jobs))  # type: ignore[union-attr]
+            self.redis_client.set(self._remain_key(batch_id), int(self.total_jobs), nx=True)
+
         except Exception as e:
             logger.debug(f"Failed to init remain counter for '{batch_id}': {e}")
 
@@ -271,11 +275,12 @@ class CoorDLDataset(torch.utils.data.Dataset):
             transform_time = time.perf_counter() - t0
 
             # Cache if owner
-            if is_batch_owner and self.use_cache:
+            # if is_batch_owner and self.use_cache:
+            if self.use_cache:
                 t_cache = time.perf_counter()
                 payload = self.serialize(batch_inputs, batch_labels)
-                self.set_cached_batch(batch_id, payload, max_retries=2)
-                self._init_remain_counter(batch_id)
+                self.set_cached_batch_if_absent(batch_id, payload, max_retries=2)
+               
                 transform_time += time.perf_counter() - t_cache
         else:
             # Non-owner waits for peer to cache
@@ -304,6 +309,5 @@ class CoorDLDataset(torch.utils.data.Dataset):
             grpc_overhead=0.0,
             total_time=total_time,
             worker_id=worker_id,
-            # cache_length=int(self.redis_client.dbsize()) if self.use_cache else 0
-            cache_length=0
+            cache_length=int(self.redis_client.dbsize()/2) if self.use_cache else 0
         )

@@ -20,12 +20,13 @@ def main():
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
-    WORKLOAD = "cifar10"
+    WORKLOAD = "imagenet" #cifar10, imagenet
     DATALOADER = "coordl"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 2
     DEFAULT_SEED = 42
-
+    SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
+    # NUM_TORCH_WORKERS = 4
     # Define jobs with only differing params
     jobs = [
         {"job_id": 0, "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.042516984},
@@ -69,6 +70,7 @@ def main():
                 "max_epochs": str(DEFAULT_MAX_EPOCHS),
                 "weight_decay": str(0.0001),
                 "sim_gpu_time": str(job.get("sim_gpu_time")),
+                "simulation_mode": SIMULATED_GPU_MODE
             }
 
             # Build command line with Hydra-style overrides
@@ -79,6 +81,7 @@ def main():
                 f"dataloader={DATALOADER}",
                 f"log_dir={base_log_dir}",
                 f"num_jobs={len(jobs)}",
+                f"dataset={WORKLOAD}"
             ]
 
             # Per-process env: isolate the assigned GPU
