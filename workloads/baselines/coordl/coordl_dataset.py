@@ -160,7 +160,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
                 retries += 1
                 if retries <= max_retries:
                     time.sleep(retry_interval)
-        logger.warning(f"Failed to cache batch '{batch_id}' after {max_retries} retries: {e}")
+        logger.warning(f"Failed to cache batch '{batch_id}' after {max_retries} retries")
         return False
     
 

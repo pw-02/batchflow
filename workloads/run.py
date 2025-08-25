@@ -37,6 +37,7 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
     if config.simulation_mode:
         config.accelerator = "cpu"
 
+
     fabric = Fabric(
             accelerator=config.accelerator,
             devices=config.devices,
@@ -71,7 +72,7 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
         else:
             raise ValueError(f"Invalid dataloader name: {config.dataloader.name}")
     
-        fabric.setup_dataloaders(train_dataloader, move_to_device=config.accelerator != "cpu")
+        train_dataloader = fabric.setup_dataloaders(train_dataloader, move_to_device=config.accelerator != "cpu")
         # Train loop metadata
         global_step = 0
         current_epoch = 0
