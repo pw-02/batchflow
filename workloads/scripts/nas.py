@@ -80,7 +80,7 @@ def main():
                 f"dataloader={DATALOADER}",
                 f"log_dir={base_log_dir}",
                 f"num_jobs={len(jobs)}",
-                f"dataset={WORKLOAD}",
+                f"workload={WORKLOAD}",
                 f"simulation_mode={SIMULATED_GPU_MODE}"
             ]
 
