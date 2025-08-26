@@ -25,7 +25,7 @@ class CoorDLBatchSampler(BatchSampler):
         seed: Optional[int] = None,
         epoch: int = 0,
         batch_id_salt: str = "coordl.v1",
-        num_workers: int = 4   # NEW
+        num_workers: int = 1   # NEW
     ):
         if not (0 <= job_idx < num_jobs):
             raise ValueError("job_idx must be in [0, num_jobs)")
@@ -123,7 +123,7 @@ if __name__ == "__main__":
     dataset_size = 32
     batch_size = 4
     num_jobs = 3
-    num_workers = 4   # try tweaking this
+    num_workers = 1   # try tweaking this
     seed = 123
     drop_last = False
     shuffle = True
