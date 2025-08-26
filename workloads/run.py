@@ -380,8 +380,11 @@ def setup_batchflow_dataloader(config: FullConfig, fabric: Fabric, bf_job:BatchF
 
 
 def get_model(model_arch: str, num_classes: int, pretrained: bool = False) -> nn.Module:
-    if model_arch not in timm.list_models():
-        raise ValueError(f"Unsupported model architecture: '{model_arch}'")
+    # if model_arch in ['shufflenet_v2_x2_0']:
+    #     #use torchvision
+    #     model = tv_models.shufflenet_v2_x2_0(pretrained=pretrained)
+    #     model.classifier[1] = nn.Linear(model.classifier[1].in_features, num_classes)
+    #     return model
 
     model = timm.create_model(
         model_name=model_arch, pretrained=pretrained, num_classes=num_classes
