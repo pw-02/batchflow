@@ -14,19 +14,19 @@ def utc_stamp():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
 
 
-def main():
+def main(model_name):
     started = time.perf_counter()
 
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "hpo"
     WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "torch"  # tensorsocket, disdl, coordl, torch
+    DATALOADER = "coordl"  # tensorsocket, disdl, coordl, torch
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 1
     DEFAULT_SEED = 42
     SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
-    MODEL_NAME = "shufflenet_v2_x2_0" #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
+    MODEL_NAME = model_name #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
     MODEL_GPU_TIME = 0.042516984
     # NUM_TORCH_WORKERS = 4
     # Define jobs with only differing params
@@ -130,4 +130,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    # for model_name in ["mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"]:
+    #     main(model_name)
+    main("shufflenet_v2_x2_0")
