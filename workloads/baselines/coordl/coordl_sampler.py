@@ -25,6 +25,7 @@ class CoorDLBatchSampler(BatchSampler):
         seed: Optional[int] = None,
         epoch: int = 0,
         batch_id_salt: str = "coordl.v1",
+        num_workers: int = 4   # NEW
     ):
         if not (0 <= job_idx < num_jobs):
             raise ValueError("job_idx must be in [0, num_jobs)")
@@ -38,6 +39,7 @@ class CoorDLBatchSampler(BatchSampler):
         self.seed = int(seed) if seed is not None else None
         self.epoch = int(epoch)
         self.batch_id_salt = batch_id_salt.encode("utf-8")
+        self.num_workers = int(num_workers)
 
         self._all_batches: List[List[int]] = []
         self._rebuild_for_epoch()
@@ -52,32 +54,25 @@ class CoorDLBatchSampler(BatchSampler):
         return len(self._all_batches)
 
     def __iter__(self) -> Iterator[Tuple[str, List[int], bool]]:
-        # 1) split canonical batches into contiguous producer groups
         total = len(self._all_batches)
-        per = total // self.num_jobs
-        rem = total % self.num_jobs
-
-        groups: List[List[List[int]]] = []
-        cursor = 0
-        for i in range(self.num_jobs):
-            num = per + (1 if i < rem else 0)
-            groups.append(self._all_batches[cursor : cursor + num])
-            cursor += num
-
-        # 2) interleave by "row" with per-job offset (wavefront pattern)
-        max_len = max((len(g) for g in groups), default=0)
         ordered: List[List[int]] = []
-        for r in range(max_len):
-            for offset in range(self.num_jobs):
-                prod_id = (self.job_idx + offset) % self.num_jobs
-                if r < len(groups[prod_id]):
-                    ordered.append(groups[prod_id][r])
 
-        # 3) yield (batch_id, indices, is_owner)
-        my_group_ids = {id(b) for b in groups[self.job_idx]}
-        for batch in ordered:
+        # stride = num_jobs * num_workers
+        stride = self.num_jobs * self.num_workers
+
+        # assign in rounds: each job gets a chunk of size num_workers
+        for start in range(0, total, stride):
+            for j in range(self.num_jobs):
+                begin = start + j * self.num_workers
+                end = min(begin + self.num_workers, total)
+                if begin < total:
+                    ordered.extend(self._all_batches[begin:end])
+
+        # yield (batch_id, indices, is_owner)
+        for i, batch in enumerate(ordered):
+            owner_job = (i // self.num_workers) % self.num_jobs
             bid = self._make_batch_id(batch)
-            yield bid, batch, (id(batch) in my_group_ids)
+            yield bid, batch, (owner_job == self.job_idx)
 
     # ------- internals -------
     def _rebuild_for_epoch(self) -> None:
@@ -109,10 +104,11 @@ class CoorDLBatchSampler(BatchSampler):
 
         self._all_batches = batches
 
+    
     def _make_batch_id(self, batch_indices: List[int]) -> str:
         # Stable id from (salt, epoch, indices)
         h = hashlib.sha1()
-        h.update(self.batch_id_salt)
+        # h.update(self.batch_id_salt)
         h.update(b"|ep|")
         h.update(str(self.epoch).encode("utf-8"))
         h.update(b"|idx|")
@@ -127,6 +123,7 @@ if __name__ == "__main__":
     dataset_size = 32
     batch_size = 4
     num_jobs = 3
+    num_workers = 4   # try tweaking this
     seed = 123
     drop_last = False
     shuffle = True
@@ -139,16 +136,15 @@ if __name__ == "__main__":
                 batch_size=batch_size,
                 job_idx=job_idx,
                 num_jobs=num_jobs,
+                num_workers=num_workers,
                 shuffle=shuffle,
                 drop_last=drop_last,
                 seed=seed,
                 epoch=epoch,
             )
-            # (If using a persistent sampler instance in training, call sampler.set_epoch(epoch) instead)
             row = []
             for k, (bid, idxs, owner) in enumerate(sampler):
-                # just show first 6 batches to keep output tidy
-                if k < 6:
+                if k < 6:  # just show first 6 batches
                     row.append(f"{k:02d}:{bid[:6]}{'*' if owner else ' '}")
             print(f"job {job_idx}: " + "  ".join(row))
         print("(* marks owner)")
