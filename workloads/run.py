@@ -12,6 +12,8 @@ import torch.optim as optim
 import torchvision.transforms as T
 from omegaconf import DictConfig
 from torch.utils.data import DataLoader
+from torchvision.models import list_models as list_torchvision_models
+from torchvision.models import get_model as get_torchvision_model
 
 from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
@@ -377,20 +379,33 @@ def setup_batchflow_dataloader(config: FullConfig, fabric: Fabric, bf_job:BatchF
     )
     return train_dataloader
 
-
+# def get_model(config: DictConfig):
+#     model_architecture = config.workload.model_architecture
+#     if model_architecture in list_torchvision_models():
+#         model = get_torchvision_model(name=model_architecture, weights=None, num_classes=config.workload.num_classes)
+#     elif model_architecture == 'levit_128':
+#         model = timm.create_model('levit_128', pretrained=False, num_classes=config.workload.num_classes)
+#     elif model_architecture == 'vit_small_patch32_224':
+#         model = timm.create_model('vit_small_patch32_224', pretrained=False, num_classes=config.workload.num_classes)
+#     elif model_architecture == 'mixer_b32_224':
+#         model = timm.create_model('mixer_b32_224', pretrained=False, num_classes=config.workload.num_classes)
+#     elif model_architecture == 'albef_retrieval':
+#         model = albef_model_for_retrieval(config.workload, pretrained=False)
+    
+    
 
 def get_model(model_arch: str, num_classes: int, pretrained: bool = False) -> nn.Module:
-    # if model_arch in ['shufflenet_v2_x2_0']:
-    #     #use torchvision
-    #     model = tv_models.shufflenet_v2_x2_0(pretrained=pretrained)
-    #     model.classifier[1] = nn.Linear(model.classifier[1].in_features, num_classes)
-    #     return model
-
-    model = timm.create_model(
+    if model_arch in timm.list_models():
+        model = timm.create_model(
         model_name=model_arch, pretrained=pretrained, num_classes=num_classes
-    )
-    num_params = sum(p.numel() for p in model.parameters())
-    print(f"{model_arch} - Total Parameters: {num_params:,}")
+        )
+        num_params = sum(p.numel() for p in model.parameters())
+        print(f"{model_arch} - Total Parameters: {num_params:,}")
+    elif model_arch in list_torchvision_models():
+        model = get_torchvision_model(name=model_arch, weights=None, num_classes=num_classes)
+    else:
+        raise ValueError(f"Unsupported model architecture: '{model_arch}'")
+    
     return model
 
 
