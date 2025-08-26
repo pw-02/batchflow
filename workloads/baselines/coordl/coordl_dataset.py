@@ -248,7 +248,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
 
         # Try fetching batch from cache (quick attempt)
         fetch_start = time.perf_counter()
-        cached_batch = self.get_cached_batch(batch_id, max_retries=1, retry_interval=0.25)
+        cached_batch = self.get_cached_batch(batch_id, max_retries=1, retry_interval=0.05)
         fetch_time = time.perf_counter() - fetch_start
         if cached_batch:
             cache_hit = True
