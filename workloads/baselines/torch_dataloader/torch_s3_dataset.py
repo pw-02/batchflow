@@ -20,6 +20,7 @@ class DataloadMetrics:
     grpc_overhead: float
     total_time: float
     worker_id: Optional[int] = None
+    cache_length: int = 0
 
     
 class TorchS3Dataset(torch.utils.data.Dataset):
@@ -32,27 +33,31 @@ class TorchS3Dataset(torch.utils.data.Dataset):
         self.transform = transform or T.ToTensor()
         s3_loader = self._init_s3_loader()
         self.samples = s3_loader.load_sample_list()
-        self.s3_loader = None
+        self.s3_loader: Optional[ImageFolderS3Loader] = None
 
 
-
-    def _init_s3_loader(self):
-        if 'imagenet' in self.dataset_name.lower() or 'cifar' in self.dataset_name.lower():
+      # --- helpers ---
+    def _init_s3_loader(self) -> ImageFolderS3Loader:
+        name = self.dataset_name.lower()
+        if "imagenet" in name or "cifar" in name:
             return ImageFolderS3Loader(dataset_location=self.dataset_dir)
-        else:
-            raise ValueError(f"Unknown dataset type: {self.dataset_name}")
-
+        raise ValueError(f"Unknown dataset type: {self.dataset_name}")
 
 
     def __len__(self) -> int:
         return sum(len(class_items) for class_items in self.samples.values())
 
+      
     @functools.cached_property
     def _classed_items(self) -> List[Tuple[str, int]]:
-        return [(blob, class_index)
-            for class_index, blob_class in enumerate(self.samples)
-            for blob in self.samples[blob_class]
-            ]
+        """Deterministic mapping (blob_key, class_idx)."""
+        classes = sorted(self.samples.keys())
+        return [
+            (blob, class_index)
+            for class_index, cls in enumerate(classes)
+            for blob in self.samples[cls]
+        ]
+    
     def apply_transform(self, pair):
         img, label = pair
         return self.transform(img), label
@@ -62,12 +67,15 @@ class TorchS3Dataset(torch.utils.data.Dataset):
         if self.s3_loader is None:
             self.s3_loader = self._init_s3_loader()
 
-   
+        worker_info = torch.utils.data.get_worker_info()
+        worker_id = worker_info.id if worker_info is not None else None
+    
         iter_start = time.perf_counter()
-
+        fetch_time = 0.0
+        transform_time = 0.0
         batch_inputs = batch_labels = None
         cache_hit = False
-        fetch_time = transform_time = 0.0
+
         batch_id, batch_indices = batch_metadata
 
         # Load raw samples
@@ -78,13 +86,13 @@ class TorchS3Dataset(torch.utils.data.Dataset):
 
         batch_inputs = []
         batch_labels = []
-        transform_start = time.perf_counter()
+        t0 = time.perf_counter()
         with ThreadPoolExecutor() as executor:
-            results = list(executor.map(self.apply_transform, batch_samples))
-        batch_inputs, batch_labels = zip(*results)
+            transformed = list(executor.map(self.apply_transform, batch_samples))
+        batch_inputs, batch_labels = zip(*transformed)
         batch_inputs = torch.stack(batch_inputs)
         batch_labels = torch.tensor(batch_labels, dtype=torch.long)
-        transform_time = time.perf_counter() - transform_start
+        transform_time = time.perf_counter() - t0
 
         total_time = time.perf_counter() - iter_start
 
@@ -95,5 +103,7 @@ class TorchS3Dataset(torch.utils.data.Dataset):
             cache_hit=cache_hit,
             grpc_overhead=0.0,
             total_time=total_time,
-            worker_id=None
+            worker_id=worker_id,
+            cache_length= 0
+
         )
