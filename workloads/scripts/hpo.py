@@ -21,7 +21,7 @@ def main():
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "hpo"
     WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "coordl"  # tensorsocket, disdl, coordl
+    DATALOADER = "coordl"  # tensorsocket, disdl, coordl, torch
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 1
     DEFAULT_SEED = 42
@@ -39,7 +39,7 @@ def main():
 
     # Create global log directory with timestamp
     start_timestamp = utc_stamp()
-    base_log_dir = os.path.join(ROOT_LOG_DIR, WORKLOAD, WORKLOAD_TYPE, DATALOADER, start_timestamp)
+    base_log_dir = os.path.join(ROOT_LOG_DIR, WORKLOAD, WORKLOAD_TYPE, DATALOADER, MODEL_NAME, start_timestamp)
     os.makedirs(base_log_dir, exist_ok=True)
 
     # Start resource logging/heartbeat processes ---

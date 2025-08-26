@@ -4,7 +4,7 @@ dataset_path: s3://imagenet1k-sdl/train #data/cifar10/train
 num_classes: 1000
 batch_size: 128
 max_training_time_sec: null
-max_training_steps: 500
+max_training_steps: 250
 max_epochs: 1
 precision: 32
 # Global defaults
