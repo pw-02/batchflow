@@ -5,5 +5,5 @@ ssl_enabled: False
 synchronized_mode: True
 shuffle: false
 drop_last: false
-use_compression: False
+use_compression: True
 num_torch_workers: 4
