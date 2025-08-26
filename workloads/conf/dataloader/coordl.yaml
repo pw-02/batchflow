@@ -2,7 +2,7 @@ name: coordl
 cache_host: disdl.rdior4.ng.0001.usw2.cache.amazonaws.com #localhost  #redis.rdior4.ng.0001.usw2.cache.amazonaws.com #localhost
 cache_port: 6379
 ssl_enabled: False
-synchronized_mode: False
+synchronized_mode: True
 shuffle: false
 drop_last: false
 use_compression: True
