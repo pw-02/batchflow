@@ -227,7 +227,7 @@ def run_disdldl_simulation(
 
 
 if __name__ == "__main__":
-    workload = 'mobilenetv3_hpo' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
+    workload = 'shufflenet_v2_x2_0_hpo' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 250
     num_partitions = 1

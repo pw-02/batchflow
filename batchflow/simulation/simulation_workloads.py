@@ -6,11 +6,11 @@ workloads = {
         'SLOW': {'gpu_time':1.2, 'start_delay': 0},   # Starts 2 seconds after FAST
     },
 
-    'mobilenetv3_hpo': {
-       'J1': {'gpu_time': 0.044528408, 'start_delay': 0},
-       'J2': {'gpu_time': 0.044528408, 'start_delay': 0},
-       'J3': {'gpu_time': 0.044528408, 'start_delay': 0},
-       'J4': {'gpu_time': 0.044528408, 'start_delay': 0}
+    'shufflenet_v2_x2_0_hpo': {
+       'J1': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J2': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J3': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J4': {'gpu_time': 0.118386892, 'start_delay': 0}
    },
 
 
