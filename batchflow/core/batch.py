@@ -48,7 +48,7 @@ class Batch:
         """
         self.waiting_jobs.discard(job)
         # self.consumed_jobs.add(job)
-        # self.compute_benefit_score()
+        self.compute_benefit_score()
 
     def _compute_benefit_score_from_jobs(self, jobs_to_include: Set["Job"]) -> float:
         """

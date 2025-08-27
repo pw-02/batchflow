@@ -59,6 +59,9 @@ class BatchScoreUpdater:
                 batch.compute_benefit_score()
                 if batch.cache_status == BatchCacheStatus.CACHED:
                     self.cache_manager.mark_batch_access(batch.batch_id, benefit_score=batch.benefit_score, is_cached=True)
+                
+                # if batch.benefit_score <=0:
+                #     self.cache_manager.evict_if_cached(batch.batch_id)
                     
 
 # -------- BATCH MANAGER ----------
@@ -447,6 +450,7 @@ class BatchManager:
                 consumed_batch.mark_cached()
             else:
                 consumed_batch.mark_not_cached()
+
 
 
     def report_training_metrics(self, job_id: str, wait_for_data_time: List[float], gpu_time: List[float]):

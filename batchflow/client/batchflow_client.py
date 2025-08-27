@@ -1,7 +1,7 @@
 import json
 import grpc
 from google.protobuf.empty_pb2 import Empty
-from batchflow.client.dataset_torch import BatchFlowTorchDataset
+from batchflow.client.batchflow_torch import BatchFlowTorchDataset
 from batchflow.protos import batchflow_pb2 as mbaas_pb2
 from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 

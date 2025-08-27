@@ -137,7 +137,7 @@ class CacheManager:
                     return False
             else:
                 self.policy.remove(key)
-                self.logger.warning(f"Batch {key} not found in base cache; removed from reuse scores if present.")
+                # self.logger.warning(f"Batch {key} not found in base cache; removed from reuse scores if present.")
                 return False
         except Exception as e:
             self.logger.error(f"Exception during eviction of batch {key}: {e}", exc_info=True)
@@ -179,5 +179,10 @@ class CacheManager:
     
     def get_evict_candidate(self):
         return self.policy.get_evict_candidate()
+    
+    def evict_if_cached(self, bacth_id):
+        if self.policy.contains(bacth_id):
+            self._evict(bacth_id)
+
 
     

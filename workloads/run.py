@@ -19,7 +19,7 @@ from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
-from batchflow.client.dataset_torch import BatchFlowTorchDataset
+from batchflow.client.batchflow_torch import BatchFlowTorchDataset
 from batchflow.client.batchflow_client import BatchFlowClient
 from baselines.coordl.coordl_dataset import CoorDLDataset
 from baselines.coordl.coordl_sampler import CoorDLBatchSampler

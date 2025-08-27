@@ -1,5 +1,5 @@
 name: cifar10
-path: s3://sdl-cifar10/train
+path: s3://sdl-cifar10/test
 type: image_folder
 batch_size: 128
 num_partitions: 1
