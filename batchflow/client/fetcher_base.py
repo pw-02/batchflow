@@ -66,7 +66,7 @@ class BatchFetcherBase:
 
     def request_next_batch_metadata(self) -> dict:
         request = mbaas_pb2.NextBatchRequest(job_id=self.job_id)
-        response = self._stub.GetNextBatch(request)  # <-- stub is created here if needed
+        response = self.stub.GetNextBatch(request)  # <-- stub is created here if needed
         return {
             "batch_id": response.batch.batch_id,
             "samples":  json.loads(response.batch.samples),
@@ -77,7 +77,7 @@ class BatchFetcherBase:
         request = mbaas_pb2.NotifyBatchConsumedRequest(job_id=self.job_id, 
                                                        batch_id=batch_id, 
                                                        is_cached=batch_is_cached)
-        self._stub.NotifyBatchConsumed(request)
+        self.stub.NotifyBatchConsumed(request)
 
 
 
