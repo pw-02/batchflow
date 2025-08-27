@@ -1,5 +1,5 @@
 name: batchflow
-cache_host: localhost #localhost
+cache_host: disdl.rdior4.ng.0001.usw2.cache.amazonaws.com #localhost
 cache_port: 6379
 grpc_host: localhost #localhost
 grpc_port: 50051 #50051
