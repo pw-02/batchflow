@@ -14,6 +14,7 @@ from batchflow.core.batch_manager import BatchManager
 from batchflow.core.batch import Batch, BatchCacheStatus
 import json
 from batchflow.core.utils import setup_logger
+from google.protobuf import empty_pb2
 
 # ------------- Batch Manager Service -------------
 class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
@@ -32,7 +33,12 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             logger=logger,
             dataset_cfg=dataset_cfg,
             cache_host=cache_host,
-            cache_port=cache_port
+            cache_port=cache_port,
+            enable_exclusive_batch_selection=True,
+            enable_consider_bottleneck_sensitivity=False,
+            enable_substitution=True,
+            enable_remote_prefetching=False,
+            enable_dynamic_partition_scheduling=False
             # cache_policy=cache_policy,
         )
         self.lock = Lock()
@@ -70,47 +76,60 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return pb.DatasetInfo(name="", location="", num_samples=0, num_batches=0, cache_host="", cache_port=0, preprocesing_pipeline="")
         
+    
+    def NotifyBatchConsumed(self, request, context):
+        try:
+            self.batch_manager.notify_batch_consumed(
+                job_id=request.job_id,
+                batch_id=request.batch_id,
+                batch_is_cached=request.is_cached,
+            )
+            return empty_pb2.Empty()
+        except Exception as e:
+            self.logger.error(f"Error notifying batch consumed: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return empty_pb2.Empty()
+
     def ReportTrainingMetrics(self, request, context):
         try:
-            metrics = request.metrics
-            if not metrics:
-                self.logger.warning("Received empty training metrics.")
-                return pb.Empty()
-            job_id = metrics[0].job_id if metrics else None
-            wait_times = [metric.data_wait_time for metric in metrics]
-            gpu_times = [metric.gpu_processing_time for metric in metrics]
-
+            # metrics = request.metrics
+            # if not metrics:
+            #     self.logger.warning("Received empty training metrics.")
+            #     return empty_pb2.Empty()
+            
             self.batch_manager.report_training_metrics(
-                job_id=job_id,
-                wait_for_data_time=wait_times,
-                gpu_time=gpu_times
+                job_id=request.job_id,
+                wait_for_data_time=[request.wait_for_data_time],
+                gpu_time=[request.gpu_processing_time]
             )
 
-            return pb.Empty()
+            return empty_pb2.Empty()
         except Exception as e:
             self.logger.error(f"Error reporting training metrics: {e}", exc_info=True)
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
-            return pb.Empty()
+            return empty_pb2.Empty()
 
-    def GetBatch(self, request, context):
+    def GetNextBatch(self, request, context):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
             next_batch, cache_on_miss = self.batch_manager.assign_next_batch_to_job(request.job_id)
             if next_batch:
                 # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
-                return pb.BatchResponse(
+                return pb.NextBatchResponse(
                     batch=pb.Batch(
                         batch_id=next_batch.batch_id,
                         samples=json.dumps(next_batch.samples),  # If using JSON string; else use proper type
-                        is_cached=next_batch.cache_status == BatchCacheStatus.CACHED),
+                    ),
+                    # is_cached=next_batch.cache_status == BatchCacheStatus.CACHED
                     cache_on_miss=cache_on_miss,
                     error_message=""
                 )
             else:
                 # No batch could be assigned
                 self.logger.warning(f"No batch available for job {request.job_id}")
-                return pb.BatchResponse(
+                return pb.NextBatchResponse(
                     batch=None,
                     cache_on_miss=False,
                     error_message="No batch available for the requested job.")
@@ -143,34 +162,34 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return pb.EvictBatchResponse(success=False, evicted_batch_id="", message=str(e))
     
-    def AssignBatchWork(self, request, context):
-        worker_id = request.worker_id
-        batch_id, json_samples, json_transforms = self.batch_manager.get_batch_to_build()
-        if batch_id is None:
-            return pb.BatchAssignment(assigned=False)
-        # Pack info for worker
-        return pb.BatchAssignment(
-            assigned=True,
-            batch_id=batch_id,
-            samples=json_samples,
-            transforms=json_transforms,
-            #s3_cache_bucket=self.cfg.manager['manager']['s3_cache_bucket'],
-            redis_cache_url=self.cfg.manager['manager']['redis_cache_uri'],
-            s3_cache_bucket =self.batch_manager.dataset.s3_bucket
-        )
+    # def AssignBatchWork(self, request, context):
+    #     worker_id = request.worker_id
+    #     batch_id, json_samples, json_transforms = self.batch_manager.get_batch_to_build()
+    #     if batch_id is None:
+    #         return pb.BatchAssignment(assigned=False)
+    #     # Pack info for worker
+    #     return pb.BatchAssignment(
+    #         assigned=True,
+    #         batch_id=batch_id,
+    #         samples=json_samples,
+    #         transforms=json_transforms,
+    #         #s3_cache_bucket=self.cfg.manager['manager']['s3_cache_bucket'],
+    #         redis_cache_url=self.cfg.manager['manager']['redis_cache_uri'],
+    #         s3_cache_bucket =self.batch_manager.dataset.s3_bucket
+    #     )
 
-    def NotifyBatchReady(self, request, context):
-        batch_id = request.batch_id
-        loaction = request.location
-        self.logger.info(f"Received notification for batch {batch_id} ready at {loaction}")
-        with self.lock:
-            self.batch_manager.mark_batch_ready(batch_id, loaction)
+    # def NotifyBatchReady(self, request, context):
+    #     batch_id = request.batch_id
+    #     loaction = request.location
+    #     self.logger.info(f"Received notification for batch {batch_id} ready at {loaction}")
+    #     with self.lock:
+    #         self.batch_manager.mark_batch_ready(batch_id, loaction)
 
 
-        if not self.batch_manager.is_batch_ready(batch_id):
-            msg = f"Batch {batch_id} is not ready."
-            self.logger.warning(msg)
-            return pb.BatchReadyReply(success=False, message=msg)
+    #     if not self.batch_manager.is_batch_ready(batch_id):
+    #         msg = f"Batch {batch_id} is not ready."
+    #         self.logger.warning(msg)
+    #         return pb.BatchReadyReply(success=False, message=msg)
 
 
 def load_all_datasets():

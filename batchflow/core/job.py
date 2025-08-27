@@ -36,8 +36,8 @@ class DLTrainingJob:
         # Performance tracking
         self.request_rate: float = 1.0  # Batches/sec (could be dynamically adjusted)
         self.gpu_time_per_batch: float = 1.0  # Default fallback
-        self.recent_data_waits: Deque[float] = deque(maxlen=100)
-        self.recent_gpu_times: Deque[float] = deque(maxlen=100)
+        self.recent_data_waits: Deque[float] = deque(maxlen=50)
+        self.recent_gpu_times: Deque[float] = deque(maxlen=50)
         self.data_bottleneck_sensitivity_score: float = 1.0
         self.in_progress_batches: Set[str] = set()  # Batches currently being processed
 

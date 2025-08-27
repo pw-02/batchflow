@@ -104,6 +104,7 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
             max_steps=max_steps,
             max_training_time=max_time,
             sim_time=sim_time,
+            bf_client=bf_client
         )
 
             # Exit conditions
@@ -138,13 +139,16 @@ def train_loop(
     max_steps: Optional[int] = None,
     max_training_time: Optional[float] = None,
     sim_time: Optional[float] = None,
+    bf_client: Optional[BatchFlowClient] = None
 ) -> int:
     
     model.train()
     total_samples = 0
     total_train_loss = 0.0
     last_step_time  = time.perf_counter()
-    
+
+    first_step_completed_time = None
+
     for batch_idx, (batch, meta) in enumerate(train_dataloader, start=1):
         inputs, labels = batch
         
@@ -178,7 +182,9 @@ def train_loop(
         global_step_count += 1
         elapsed = time.perf_counter() - train_start_time
 
-        
+        if first_step_completed_time is None:
+            first_step_completed_time = time.perf_counter()
+
         metrics = OrderedDict(
             {
                 "epoch": current_epoch,
@@ -204,6 +210,8 @@ def train_loop(
             }
         )
 
+        time_since_first_step = time.perf_counter() - first_step_completed_time
+
         train_logger.log_metrics(metrics, step=global_step_count)
         fabric.print(
             f" Job {job_id} | Epoch:{metrics['epoch']}({metrics['batch_index']}/{len(train_dataloader)}) |"
@@ -215,8 +223,13 @@ def train_loop(
             f" delay:{metrics['wait_for_data_time_s']:.2f}s |"
             f" elapsed:{metrics['elapsed_time_s']:.2f}s |"
             f" hit:{metrics['cache_hit']} |"
-            f" batches/s:{global_step_count / elapsed if elapsed > 0 else 0:.2f} |"
+            f" batches/s:{(global_step_count - 1) / time_since_first_step if time_since_first_step > 0 else 0:.2f} |"
          )
+        if bf_client:
+            bf_client.report_training_metrics(
+                wait_for_data_time=metrics['wait_for_data_time_s'],
+                gpu_processing_time=metrics['gpu_time_s'])
+
         if (max_training_time and elapsed >= max_training_time) or ( max_steps and global_step_count >= max_steps):
             break
 

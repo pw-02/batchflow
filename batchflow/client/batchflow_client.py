@@ -28,26 +28,6 @@ class BatchFlowClient:
         response = self.stub.RegisterJob(Empty())
         self.job_id = response.job_id
 
-    def report_batch(self,
-                     batch_key: str,
-                     gpu_time: float,
-                     was_cached: bool = True,
-                     evicted_batch_key: str = ""):
-        """
-        Reports batch completion with timing info.
-        Requires that job_id was registered.
-        """
-        if self.job_id is None:
-            raise RuntimeError("Job ID not set. Call register_job first.")
-
-        request = mbaas_pb2.ReportJobUpdateRequest(
-            job_id=self.job_id,
-            batch_key=batch_key,
-            gpu_time=gpu_time,
-            was_cached=was_cached,
-            evicted_batch_key=evicted_batch_key
-        )
-        self.stub.ReportJobUpdate(request)
 
     def end_job(self):
         """
@@ -90,3 +70,23 @@ class BatchFlowClient:
         )
 
         return torch_dataset
+    
+    def report_training_metrics(
+            self,
+            wait_for_data_time: float,
+            gpu_processing_time: float,
+    ):
+        """
+        Reports training metrics for a completed batch.
+        Requires that job_id was registered.
+        """
+        if self.job_id is None:
+            raise RuntimeError("Job ID not set. Call register_job first.")
+
+        request = mbaas_pb2.ReportTrainingMetricsRequest(
+            job_id=self.job_id,
+            gpu_processing_time=gpu_processing_time,
+            wait_for_data_time=wait_for_data_time
+        )
+        self.stub.ReportTrainingMetrics(request)
+        

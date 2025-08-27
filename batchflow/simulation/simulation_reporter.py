@@ -61,7 +61,6 @@ class SimulationReporter:
 
 
     def finalize_job_reports(self, output_file="simulation_trace.csv"):
-        return
         rows = []
         for job_id, batches in self.records.items():
             for batch_id, metrics in batches.items():

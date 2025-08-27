@@ -47,17 +47,22 @@ def save_dict_list_to_csv(dict_list, output_file):
         for data in dict_list:
             writer.writerow(data)
 
+def get_dataload_time(cache_hit: bool) -> float:
+    if cache_hit:
+        return 0.3
+    return 2.741646755
+
 def get_data_fetch_time(cache_hit: bool) -> float:
     # return 0
     if cache_hit:
-        return 0.1
-    return 0.5
+        return 0.2
+    return 1.567030507
 
 def get_preprocessing_time(cache_hit: bool) -> float:
     # return 0
     if cache_hit:
-        return 0.1
-    return 0.2
+        return 0.065703283
+    return 1.167296445
 
 
 

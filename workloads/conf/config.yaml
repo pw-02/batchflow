@@ -1,11 +1,11 @@
 defaults:
   - _self_
-  - dataloader: coordl #coordl, batchflow, tensorsocket, torch
+  - dataloader: batchflow #coordl, batchflow, tensorsocket, torch
   - workload: cifar10
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled  
 
-accelerator: gpu                 # 'cpu', 'gpu', 'tpu'
+accelerator: cpu                 # 'cpu', 'gpu', 'tpu'
 devices: 1                       # Number of devices to use per job
 log_interval: 1                  # Log every N steps
 log_dir: logs/single_job        # Directory to save logs

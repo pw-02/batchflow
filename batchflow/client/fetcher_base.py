@@ -55,19 +55,24 @@ class BatchFetcherBase:
             print(f"gRPC connection failed: {e}")
             return False
 
-    def request_batch_metadata(self) -> dict:
-        request = mbaas_pb2.BatchRequest(job_id=self.job_id)
-        response = self.stub.GetBatch(request)
+    def request_next_batch_metadata(self) -> dict:
+        request = mbaas_pb2.NextBatchRequest(job_id=self.job_id)
+        response = self.stub.GetNextBatch(request)
         return {
             "batch_id": response.batch.batch_id,
             "samples":  json.loads(response.batch.samples),
-            "is_cached": response.batch.is_cached,
             "cache_on_miss": response.cache_on_miss,
-            "use_compression": True,
-            "eviction_candidate": None
         }
+    
+    def notify_batch_consumed(self, batch_id, batch_is_cached):
+        request = mbaas_pb2.NotifyBatchConsumedRequest(job_id=self.job_id, 
+                                                       batch_id=batch_id, 
+                                                       is_cached=batch_is_cached)
+        self.stub.NotifyBatchConsumed(request)
 
-    def get_cached_batch(self, batch_key: str, max_retries=1, retry_interval=0.5) -> Optional[bytes]:
+
+
+    def get_cached_batch(self, batch_key: str, max_retries=0, retry_interval=0.5) -> Optional[bytes]:
         if not self.use_cache:
             return None
 
@@ -116,6 +121,9 @@ class BatchFetcherBase:
 
         logging.warning(f"Failed to cache batch '{batch_key}' after {max_retries} retries. Eviction candidate: '{eviction_candidate_key}'. Evicted: '{evicted_key}'")
         return False, evicted_key
+    
+    def get_cache_size(self):
+        return int(self.cache.dbsize()) if self.use_cache else 0
 
     def decompress(self, data: bytes) -> bytes:
         return lz4.frame.decompress(data) if self.use_compression else data
@@ -136,5 +144,5 @@ class BatchFetcherBase:
             "num_samples": response.num_samples,
             "num_classes": response.num_classes,
             "batch_size": response.batch_size,
-            "num_partitions": response.num_partitions
+            "num_partitions": response.num_partitions,
         }

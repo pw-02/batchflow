@@ -46,10 +46,10 @@ class BatchFlowServiceStub(object):
                 request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
                 response_deserializer=batchflow__pb2.ListDatasetsResponse.FromString,
                 _registered_method=True)
-        self.GetBatch = channel.unary_unary(
-                '/batchflowservice.BatchFlowService/GetBatch',
-                request_serializer=batchflow__pb2.BatchRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.BatchResponse.FromString,
+        self.GetNextBatch = channel.unary_unary(
+                '/batchflowservice.BatchFlowService/GetNextBatch',
+                request_serializer=batchflow__pb2.NextBatchRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.NextBatchResponse.FromString,
                 _registered_method=True)
         self.RegisterJob = channel.unary_unary(
                 '/batchflowservice.BatchFlowService/RegisterJob',
@@ -61,10 +61,20 @@ class BatchFlowServiceStub(object):
                 request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
                 response_deserializer=batchflow__pb2.DatasetInfo.FromString,
                 _registered_method=True)
-        self.ReportJobPerfMetrics = channel.unary_unary(
-                '/batchflowservice.BatchFlowService/ReportJobPerfMetrics',
-                request_serializer=batchflow__pb2.ReportJobPerfMetricsRequest.SerializeToString,
+        self.NotifyBatchConsumed = channel.unary_unary(
+                '/batchflowservice.BatchFlowService/NotifyBatchConsumed',
+                request_serializer=batchflow__pb2.NotifyBatchConsumedRequest.SerializeToString,
                 response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+                _registered_method=True)
+        self.ReportTrainingMetrics = channel.unary_unary(
+                '/batchflowservice.BatchFlowService/ReportTrainingMetrics',
+                request_serializer=batchflow__pb2.ReportTrainingMetricsRequest.SerializeToString,
+                response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+                _registered_method=True)
+        self.RequestEviction = channel.unary_unary(
+                '/batchflowservice.BatchFlowService/RequestEviction',
+                request_serializer=batchflow__pb2.EvictBatchRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.EvictBatchResponse.FromString,
                 _registered_method=True)
 
 
@@ -86,7 +96,7 @@ class BatchFlowServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def GetBatch(self, request, context):
+    def GetNextBatch(self, request, context):
         """Assign the next batch to a job
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -106,7 +116,19 @@ class BatchFlowServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ReportJobPerfMetrics(self, request, context):
+    def NotifyBatchConsumed(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReportTrainingMetrics(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RequestEviction(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -125,10 +147,10 @@ def add_BatchFlowServiceServicer_to_server(servicer, server):
                     request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
                     response_serializer=batchflow__pb2.ListDatasetsResponse.SerializeToString,
             ),
-            'GetBatch': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetBatch,
-                    request_deserializer=batchflow__pb2.BatchRequest.FromString,
-                    response_serializer=batchflow__pb2.BatchResponse.SerializeToString,
+            'GetNextBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetNextBatch,
+                    request_deserializer=batchflow__pb2.NextBatchRequest.FromString,
+                    response_serializer=batchflow__pb2.NextBatchResponse.SerializeToString,
             ),
             'RegisterJob': grpc.unary_unary_rpc_method_handler(
                     servicer.RegisterJob,
@@ -140,10 +162,20 @@ def add_BatchFlowServiceServicer_to_server(servicer, server):
                     request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
                     response_serializer=batchflow__pb2.DatasetInfo.SerializeToString,
             ),
-            'ReportJobPerfMetrics': grpc.unary_unary_rpc_method_handler(
-                    servicer.ReportJobPerfMetrics,
-                    request_deserializer=batchflow__pb2.ReportJobPerfMetricsRequest.FromString,
+            'NotifyBatchConsumed': grpc.unary_unary_rpc_method_handler(
+                    servicer.NotifyBatchConsumed,
+                    request_deserializer=batchflow__pb2.NotifyBatchConsumedRequest.FromString,
                     response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
+            ),
+            'ReportTrainingMetrics': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReportTrainingMetrics,
+                    request_deserializer=batchflow__pb2.ReportTrainingMetricsRequest.FromString,
+                    response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
+            ),
+            'RequestEviction': grpc.unary_unary_rpc_method_handler(
+                    servicer.RequestEviction,
+                    request_deserializer=batchflow__pb2.EvictBatchRequest.FromString,
+                    response_serializer=batchflow__pb2.EvictBatchResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -212,7 +244,7 @@ class BatchFlowService(object):
             _registered_method=True)
 
     @staticmethod
-    def GetBatch(request,
+    def GetNextBatch(request,
             target,
             options=(),
             channel_credentials=None,
@@ -225,9 +257,9 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflowservice.BatchFlowService/GetBatch',
-            batchflow__pb2.BatchRequest.SerializeToString,
-            batchflow__pb2.BatchResponse.FromString,
+            '/batchflowservice.BatchFlowService/GetNextBatch',
+            batchflow__pb2.NextBatchRequest.SerializeToString,
+            batchflow__pb2.NextBatchResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -293,7 +325,7 @@ class BatchFlowService(object):
             _registered_method=True)
 
     @staticmethod
-    def ReportJobPerfMetrics(request,
+    def NotifyBatchConsumed(request,
             target,
             options=(),
             channel_credentials=None,
@@ -306,9 +338,63 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflowservice.BatchFlowService/ReportJobPerfMetrics',
-            batchflow__pb2.ReportJobPerfMetricsRequest.SerializeToString,
+            '/batchflowservice.BatchFlowService/NotifyBatchConsumed',
+            batchflow__pb2.NotifyBatchConsumedRequest.SerializeToString,
             google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReportTrainingMetrics(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflowservice.BatchFlowService/ReportTrainingMetrics',
+            batchflow__pb2.ReportTrainingMetricsRequest.SerializeToString,
+            google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RequestEviction(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflowservice.BatchFlowService/RequestEviction',
+            batchflow__pb2.EvictBatchRequest.SerializeToString,
+            batchflow__pb2.EvictBatchResponse.FromString,
             options,
             channel_credentials,
             insecure,

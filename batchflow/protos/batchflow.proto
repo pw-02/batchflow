@@ -14,17 +14,26 @@ service BatchFlowService {
   // List all available datasets on this server
   rpc ListDatasets (google.protobuf.Empty) returns (ListDatasetsResponse);
   // Assign the next batch to a job
-  rpc GetBatch(BatchRequest) returns (BatchResponse);
+  rpc GetNextBatch(NextBatchRequest) returns (NextBatchResponse);
     // Register a new training job
   rpc RegisterJob(google.protobuf.Empty) returns (RegisterJobResponse);
 
   rpc GetDatasetInfo(google.protobuf.Empty) returns (DatasetInfo);
 
-  rpc ReportJobPerfMetrics(ReportJobPerfMetricsRequest) returns (google.protobuf.Empty);
+  rpc NotifyBatchConsumed(NotifyBatchConsumedRequest) returns (google.protobuf.Empty);
+
+  rpc ReportTrainingMetrics(ReportTrainingMetricsRequest) returns (google.protobuf.Empty);
 
   rpc RequestEviction(EvictBatchRequest) returns (EvictBatchResponse);
 
 }
+
+message NotifyBatchConsumedRequest {
+  string job_id = 1;
+  string batch_id = 2;
+  bool is_cached = 3;
+}
+
 
 // Request sent by a job when it finds the cache is full and wants the service to evict a batch.
 message EvictBatchRequest {
@@ -39,19 +48,21 @@ message EvictBatchResponse {
   string message = 3;              // Extra info, e.g., "no candidate found", "evicted X"
 }
 
-message ReportJobPerfMetricsRequest {
-  repeated JobPerfMetrics metrics = 1;
+message ReportTrainingMetricsRequest {
+  //repeated TrainingMetrics metrics = 1;
+  string job_id = 1;
+  double wait_for_data_time = 2;
+  double gpu_processing_time = 5;
 }
 
-message JobPerfMetrics {
+/*
+message TrainingMetrics {
   string job_id = 1;
-  string batch_id = 2; 
-  bool cache_hit = 3;         // Was this batch a cache hit? (optional)
   double data_wait_time = 4;  // Seconds spent waiting for data (per step)
   double gpu_processing_time = 5;  // Seconds spent for GPU to process mini-batch (per step)
   double throughput = 6;      // Samples/sec (optional)
 }
-
+*/
 
 /* ----------------------------- Dataset Listing ----------------------------- */
 message ListDatasetsResponse {
@@ -76,19 +87,18 @@ message PingResponse {
 /* ----------------------------- Batch Requests ----------------------------- */
 
 // Message sent by the training job to request a batch.
-message BatchRequest {
+message NextBatchRequest {
   string job_id = 1;
 }
 
 message Batch {
   string batch_id = 1;
   string samples = 2;    // JSON-encoded sample list; consider using `repeated Sample` in the future
-  bool is_cached = 3;
   // int64 timestamp = 4; // Optional: creation time
 }
 
 // Message returned by the server with the batch data.
-message BatchResponse {
+message NextBatchResponse {
   Batch batch = 1;
   bool cache_on_miss = 2; // Indicates if the batch should be cached
   string error_message = 3; // If set, indicates an error occurred

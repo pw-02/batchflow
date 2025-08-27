@@ -9,12 +9,12 @@ import logging
 from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.simulation.simulated_dlt_job import SimulatedDLTJob as Job
 from batchflow.simulation.simulation_reporter import SimulationReporter
-
+from batchflow.simulation.simulation_workloads import workloads
 from batchflow.simulation.simulation_utils import (
     get_data_fetch_time,
+    get_dataload_time,
     get_preprocessing_time,
     setup_logging,
-    workloads,
 )
 
 setup_logging()
@@ -106,14 +106,16 @@ class CoorDLBatchScheduler:
             who_saw = scheduler.batch_seen_by[batch_id]
             print(f"Batch {batch_id}: seen by {who_saw}")
 
-def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: int):
+
+def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: int, start_delays=None):
     event_id = event_id_start
-    for job in jobs:
+    if start_delays is None:
+        start_delays = [0 for _ in jobs]
+    for job, delay in zip(jobs, start_delays):
         for worker_idx in range(job.num_workers):
-            heapq.heappush(event_queue, (0, "worker_load_batch", event_id, (job, None, None, worker_idx)))
+            heapq.heappush(event_queue, (delay, "worker_load_batch", event_id, (job, None, None, worker_idx)))
             event_id += 1
-        # schedule training for the first batch
-        heapq.heappush(event_queue, (0.25, "train_batch", event_id, (job,)))
+        heapq.heappush(event_queue, (delay + 2, "train_batch", event_id, (job,)))
         event_id += 1
     return event_id
 
@@ -132,16 +134,21 @@ def run_coordl_simulation(
     cache_policy: str = "noevict"
 ):
     batches_per_job = batches_per_epoch * epochs_per_job
-    jobs: List[Job] = [
-        Job(
+    job_configs: Dict = workloads[workload]
+    jobs: List[Job] = []
+    start_delays = []
+    for model_name, config in job_configs.items():
+        gpu_time = config['gpu_time']
+        start_delay = config.get('start_delay', 0.0)
+        jobs.append(Job(
             id=model_name,
-            gpu_time_per_batch=gpu_time_per_batch,
+            gpu_time_per_batch=gpu_time,
             batches_per_job=batches_per_job,
             num_workers=num_torch_workers,
             max_queue=queue_size,
-        )
-        for model_name, gpu_time_per_batch in workloads[workload].items()
-    ]
+        ))
+        start_delays.append(start_delay)
+
     cache = SimulatedCache(cache_capacity, eviction_policy=cache_policy) if cache_capacity and cache_capacity > 0 else None
     scheduler = CoorDLBatchScheduler(
         num_batches=batches_per_job,
@@ -151,7 +158,7 @@ def run_coordl_simulation(
     # scheduler.self_test(num_batches=batches_per_job, job_ids=[job.id for job in jobs])  # Optional
 
     event_queue = []
-    event_id = schedule_initial_events(jobs, event_queue, 0)
+    event_id = schedule_initial_events(jobs, event_queue, 0, start_delays=start_delays)
     time_elapsed = 0.0
 
     while event_queue:
@@ -185,14 +192,16 @@ def run_coordl_simulation(
 
                 if cache_hit:
                     job.cache_hit_count += 1
-                    dataload_time = get_data_fetch_time(True) + get_preprocessing_time(True)
+                    # dataload_time = get_data_fetch_time(True) + get_preprocessing_time(True)
+                    dataload_time = get_dataload_time(True)
                     heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, False, worker_idx)))
                     event_id += 1
                     reporter.batch_loaded(job.id, batch_id, cache_hit, time_elapsed + dataload_time)
                 else:
                     if job_is_owner or not syncronized_speeds:
                         job.cache_miss_count += 1
-                        dataload_time = get_data_fetch_time(False) + get_preprocessing_time(False)
+                        # dataload_time = get_data_fetch_time(False) + get_preprocessing_time(False)
+                        dataload_time = get_dataload_time(False)
                         heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, True, worker_idx)))
                         event_id += 1
                         reporter.batch_loaded(job.id, batch_id, cache_hit, time_elapsed + dataload_time)
@@ -200,13 +209,13 @@ def run_coordl_simulation(
                         logger.debug(
                             f"{job.id}: Worker {worker_idx} waiting for owner to cache batch {batch_id} at {time_elapsed:.2f}s"
                         )
-                        heapq.heappush(event_queue, (time_elapsed + 0.01, "worker_load_batch", event_id, (job, batch_id, job_is_owner, worker_idx)))
+                        heapq.heappush(event_queue, (time_elapsed + 0.05, "worker_load_batch", event_id, (job, batch_id, job_is_owner, worker_idx)))
                         event_id += 1
             else:
                 logger.debug(
                     f"{job.id}: Worker {worker_idx} queue full (len={len(job.prepared_batches)}/{job.max_queue}) at {time_elapsed:.2f}s, retrying soon"
                 )
-                heapq.heappush(event_queue, (time_elapsed + 0.1, "worker_load_batch", event_id, (job, batch_id, job_is_owner, worker_idx)))
+                heapq.heappush(event_queue, (time_elapsed + 0.05, "worker_load_batch", event_id, (job, batch_id, job_is_owner, worker_idx)))
                 event_id += 1
 
         elif event_type == "batch_ready":
@@ -236,8 +245,11 @@ def run_coordl_simulation(
                 gpu_idle_time = max(0, batch_loaded_time - job.last_gpu_end_time)
                 gpu_end_time = gpu_start_time + job.gpu_time_per_batch
                 job.data_wait_time += gpu_idle_time if job.num_batches_processed > 0 else 0
-                reporter.batch_processed(job.id, batch_id, gpu_start_time, gpu_end_time, gpu_idle_time, len(cache) if cache else 0)
+                # reporter.batch_processed(job.id, batch_id, gpu_start_time, gpu_end_time, gpu_idle_time, len(cache) if cache else 0)
                 
+                #check if batch has been processed by all jobs
+                
+
                 job.last_gpu_end_time = gpu_end_time
                 job.num_batches_processed += 1
                 job.total_runtime = gpu_end_time
@@ -255,7 +267,7 @@ def run_coordl_simulation(
     print("\n=== Simulation Summary ===")
     aggregate_throughput = 0.0
     system_total_time = max((job.total_runtime for job in jobs), default=0)
-    max_cache_size = cache.max_size_used if cache else 0
+    max_cache_size = cache.max_size_used
     for job in jobs:
         throughput = job.num_batches_processed / job.total_runtime if job.total_runtime > 0 else 0
         aggregate_throughput += throughput
@@ -269,7 +281,7 @@ def run_coordl_simulation(
     print(
         "\n=== System Summary ===\n"
         f"Aggregate throughput: {aggregate_throughput:.3f} batches/sec | "
-        f"Max cache size: {max_cache_size}/{cache_capacity} | "
+        f"Max cache size: {max_cache_size} | "
         f"Batches processed: {sum(job.num_batches_processed for job in jobs)} | "
         f"Cache hits: {sum(job.cache_hit_count for job in jobs)} | "
         f"\n----------------------------------------------\n"
@@ -277,14 +289,14 @@ def run_coordl_simulation(
     reporter.finalize_job_reports()
 
 if __name__ == "__main__":
-    workload = 'imagenet_128_nas'
+    workload = 'mobilenetv3_hpo'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
-    batches_per_epoch = 500
+    batches_per_epoch = 250
     num_partitions = 1
-    num_torch_workers = 1
-    epochs_per_job = 3
+    num_torch_workers = 4
+    epochs_per_job = 1
     hourly_ec2_cost = 12.24
-    cache_capacity = 10  # Set to e.g. np.inf for unlimited
+    cache_capacity = np.inf  # Set to e.g. np.inf for unlimited
     syncronized_speeds =  True
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
     cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
@@ -309,5 +321,5 @@ if __name__ == "__main__":
         syncronized_speeds=syncronized_speeds,
         queue_size=queue_size,
         reporter=reporter,
-        cache_policy=cache_policy
+        # cache_policy=cache_policy
     )

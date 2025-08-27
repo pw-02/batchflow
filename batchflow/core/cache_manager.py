@@ -35,7 +35,7 @@ class BenefitAwarePolicy(BaseCachePolicy):
 
     def insert(self, key, score):
         if key in self.reuse_scores:
-            self.update_score(key, score)
+            self.update(key, score)
         else:
             self.counter += 1
             self.reuse_scores[key] = (score, self.counter)
