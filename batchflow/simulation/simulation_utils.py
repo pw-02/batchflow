@@ -49,8 +49,8 @@ def save_dict_list_to_csv(dict_list, output_file):
 
 def get_dataload_time(cache_hit: bool) -> float:
     if cache_hit:
-        return 0.3
-    return 2.741646755
+        return 2.896688613
+    return 2.836423608
 
 def get_data_fetch_time(cache_hit: bool) -> float:
     # return 0

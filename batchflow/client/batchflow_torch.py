@@ -134,7 +134,7 @@ class BatchFetcherTorch(BatchFetcherBase):
             if cache_on_miss and self.use_cache:
                 cache_start = time.perf_counter()
                 serialized_batch = self.serialize(batch_inputs, batch_labels)
-                batch_is_cached, _ = self.set_cached_batch(batch_id, serialized_batch)
+                batch_is_cached = self.set_cached_batch(batch_id, serialized_batch)
                 # optional: record cache_time separately
                 transform_time += time.perf_counter() - cache_start
 

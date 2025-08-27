@@ -289,7 +289,7 @@ def run_coordl_simulation(
     reporter.finalize_job_reports()
 
 if __name__ == "__main__":
-    workload = 'mobilenetv3_hpo'
+    workload = 'shufflenet_v2_x2_0_hpo_4_jobs'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 250
     num_partitions = 1
@@ -304,7 +304,7 @@ if __name__ == "__main__":
     reporter = SimulationReporter(
         system_name='coordl (sync)' if syncronized_speeds else 'coordl(unsync)',
         workload=workload,
-        cache_capcity=cache_capacity,
+        cache_capacity=cache_capacity,
         epochs_per_job=epochs_per_job,
         batches_per_epoch=batches_per_epoch,
         num_torch_workers=num_torch_workers

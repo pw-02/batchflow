@@ -41,7 +41,10 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             use_dynamic_partition_scheduling=False
         )
         self.lock = Lock()
-    
+
+
+
+        
     def RegisterJob(self, request, context):
         with self.lock:
             try:
@@ -160,35 +163,65 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
             return pb.EvictBatchResponse(success=False, evicted_batch_id="", message=str(e))
+        
+    def WorkerRequestBatch(self, request, context):
+        """Handle worker requesting the next batch to build/cache."""
+        worker_id = request.worker_id
+        self.logger.debug(f"Worker {worker_id} requested a new batch task")
+        try:
+            batch = None
+
+            if self.batch_manager.use_remote_prefetching and self.batch_manager.prefetch_manager:
+            # Ask the prefetch manager for the next task
+                batch = self.batch_manager.assign_batch_to_worker(worker_id)
+            
+            if not batch:
+                # No work available right now → return empty task
+                return pb.WorkerRequestBatchResponse(
+                    batch_available=False
+                )
+            
+             # Build response with batch metadata
+            return pb.WorkerRequestBatchResponse(
+                batch_id=batch.batch_id,
+                samples=json.dumps(batch.samples),  # serialize (path,label) list
+                pipeline_json=json.dumps(self.batch_manager.dataset.preprocessing_pipeline),
+                dataset_path=self.batch_manager.dataset.path,
+                cache_host=self.batch_manager.cache_host,
+                cache_port=self.batch_manager.cache_port,
+                use_compression=True,
+                batch_available=True
+            )
+        except Exception as e:
+            self.logger.error(f"Error in WorkerRequestBatch: {e}", exc_info=True)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details(str(e))
+            return pb.WorkerRequestBatchResponse(
+                batch_available=False)
+        
+
+    def NotifyBatchIsCached(self, request, context):
+        """Worker reports whether a batch was successfully cached."""
+        try:
+            self.logger.info(
+                f"Worker reported batch {request.batch_id} cached={request.is_cached}"
+            )
+            self.batch_manager.notify_batch_cached(
+                batch_id=request.batch_id, is_cached=request.is_cached
+            )
+            return empty_pb2.Empty()
+        except Exception as e:
+            self.logger.error(f"Error handling NotifyBatchIsCached: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return empty_pb2.Empty()
+
+        
     
-    # def AssignBatchWork(self, request, context):
-    #     worker_id = request.worker_id
-    #     batch_id, json_samples, json_transforms = self.batch_manager.get_batch_to_build()
-    #     if batch_id is None:
-    #         return pb.BatchAssignment(assigned=False)
-    #     # Pack info for worker
-    #     return pb.BatchAssignment(
-    #         assigned=True,
-    #         batch_id=batch_id,
-    #         samples=json_samples,
-    #         transforms=json_transforms,
-    #         #s3_cache_bucket=self.cfg.manager['manager']['s3_cache_bucket'],
-    #         redis_cache_url=self.cfg.manager['manager']['redis_cache_uri'],
-    #         s3_cache_bucket =self.batch_manager.dataset.s3_bucket
-    #     )
-
-    # def NotifyBatchReady(self, request, context):
-    #     batch_id = request.batch_id
-    #     loaction = request.location
-    #     self.logger.info(f"Received notification for batch {batch_id} ready at {loaction}")
-    #     with self.lock:
-    #         self.batch_manager.mark_batch_ready(batch_id, loaction)
 
 
-    #     if not self.batch_manager.is_batch_ready(batch_id):
-    #         msg = f"Batch {batch_id} is not ready."
-    #         self.logger.warning(msg)
-    #         return pb.BatchReadyReply(success=False, message=msg)
+
+  
 
 
 def load_all_datasets():

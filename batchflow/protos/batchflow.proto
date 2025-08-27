@@ -2,69 +2,99 @@
 python -m grpc_tools.protoc -Ibatchflow/protos --python_out=batchflow/protos --grpc_python_out=batchflow/protos batchflow/protos/batchflow.proto
 */
 
+
 syntax = "proto3";
+
 import "google/protobuf/empty.proto";
 
 package batchflowservice;
 
-// The BatchFlowService handles minibatch requests for ML training jobs.
+// -----------------------------------------------------------------------------
+// Service definition
+// -----------------------------------------------------------------------------
 service BatchFlowService {
   // Health check
-  rpc Ping (PingRequest) returns (PingResponse);
+  rpc Ping(PingRequest) returns (PingResponse);
+
   // List all available datasets on this server
-  rpc ListDatasets (google.protobuf.Empty) returns (ListDatasetsResponse);
-  // Assign the next batch to a job
-  rpc GetNextBatch(NextBatchRequest) returns (NextBatchResponse);
-    // Register a new training job
+  rpc ListDatasets(google.protobuf.Empty) returns (ListDatasetsResponse);
+
+  // Register a new training job
   rpc RegisterJob(google.protobuf.Empty) returns (RegisterJobResponse);
 
+  // Get information about a dataset
   rpc GetDatasetInfo(google.protobuf.Empty) returns (DatasetInfo);
 
+  // Assign the next batch to a training job
+  rpc GetNextBatch(NextBatchRequest) returns (NextBatchResponse);
+
+  // Training job notifies the service after consuming a batch
   rpc NotifyBatchConsumed(NotifyBatchConsumedRequest) returns (google.protobuf.Empty);
 
+  // Training job reports runtime metrics
   rpc ReportTrainingMetrics(ReportTrainingMetricsRequest) returns (google.protobuf.Empty);
 
+  // Job requests eviction to make room in cache
   rpc RequestEviction(EvictBatchRequest) returns (EvictBatchResponse);
 
+  // Worker asks coordinator for the next batch job
+  rpc WorkerRequestBatch(WorkerRequestBatchRequest) returns (WorkerRequestBatchResponse);
+
+  // Worker reports back after caching a batch
+  rpc NotifyBatchIsCached(NotifyBatchIsCachedRequest) returns (google.protobuf.Empty);
 }
 
+// -----------------------------------------------------------------------------
+// Worker interaction messages
+// -----------------------------------------------------------------------------
+message WorkerRequestBatchRequest {
+  string worker_id = 1; // unique worker ID (e.g., IP or UUID)
+}
+
+message WorkerRequestBatchResponse {
+  string batch_id = 1;       // global batch ID
+  string samples = 2;        // JSON-encoded sample list (path+label tuples)
+  string pipeline_json = 3;  // JSON transform config
+  string dataset_path = 4;   // S3 dataset root
+  string cache_host = 5;     // Redis host
+  int32  cache_port = 6;     // Redis port
+  bool   use_compression = 7;// whether to compress batches
+  bool   batch_available = 8; // whether the batch is available
+}
+
+message NotifyBatchIsCachedRequest {
+  string batch_id = 1;
+  bool   is_cached = 2;
+}
+
+// -----------------------------------------------------------------------------
+// Training job messages
+// -----------------------------------------------------------------------------
 message NotifyBatchConsumedRequest {
   string job_id = 1;
   string batch_id = 2;
-  bool is_cached = 3;
+  bool   is_cached = 3;
 }
 
-
-// Request sent by a job when it finds the cache is full and wants the service to evict a batch.
 message EvictBatchRequest {
-  string job_id = 1;        // Which job is requesting
-  string batch_id = 2;      // (Optional) Which batch it wants to cache (for context/audit)
+  string batch_id = 1;  // (Optional) Context about which batch is being cached
 }
 
-// Response from the service with eviction outcome.
 message EvictBatchResponse {
-  bool did_evict_batch = 1;                // True if an eviction occurred and space is available
-  string evicted_batch_id = 2;     // The batch that was evicted, if any
-  string message = 3;              // Extra info, e.g., "no candidate found", "evicted X"
+  bool   did_evict_batch = 1;  // True if eviction occurred
+  string evicted_batch_id = 2; // The batch that was evicted, if any
+  string message = 3;          // Extra info, e.g., "no candidate found"
 }
 
 message ReportTrainingMetricsRequest {
-  //repeated TrainingMetrics metrics = 1;
   string job_id = 1;
   double wait_for_data_time = 2;
-  double gpu_processing_time = 5;
+  double gpu_processing_time = 3;
 }
 
-/*
-message TrainingMetrics {
-  string job_id = 1;
-  double data_wait_time = 4;  // Seconds spent waiting for data (per step)
-  double gpu_processing_time = 5;  // Seconds spent for GPU to process mini-batch (per step)
-  double throughput = 6;      // Samples/sec (optional)
-}
-*/
-
-/* ----------------------------- Dataset Listing ----------------------------- */
+// -----------------------------------------------------------------------------
+// Dataset listing
+// -----------------------------------------------------------------------------
 message ListDatasetsResponse {
   repeated DatasetInfo datasets = 1;
 }
@@ -72,38 +102,38 @@ message ListDatasetsResponse {
 message DatasetInfo {
   string name = 1;
   string location = 2;
-  int32 num_samples = 3;
-  int32 num_batches = 4;
-  string cache_host = 5; // Host where the dataset cache is stored
-  int32 cache_port = 6; // Port to the dataset cache
+  int32  num_samples = 3;
+  int32  num_batches = 4;
+  string cache_host = 5;    // Dataset cache host
+  int32  cache_port = 6;    // Dataset cache port
   string pipeline_json = 7; // JSON-encoded preprocessing pipeline
 }
 
-/* ----------------------------- Health Check ----------------------------- */
+// -----------------------------------------------------------------------------
+// Health check
+// -----------------------------------------------------------------------------
 message PingRequest {}
 message PingResponse {
   string message = 1;
 }
-/* ----------------------------- Batch Requests ----------------------------- */
 
-// Message sent by the training job to request a batch.
+// -----------------------------------------------------------------------------
+// Batch requests
+// -----------------------------------------------------------------------------
 message NextBatchRequest {
   string job_id = 1;
 }
 
 message Batch {
   string batch_id = 1;
-  string samples = 2;    // JSON-encoded sample list; consider using `repeated Sample` in the future
-  // int64 timestamp = 4; // Optional: creation time
+  string samples = 2; // JSON-encoded sample list (could later be `repeated Sample`)
 }
 
-// Message returned by the server with the batch data.
 message NextBatchResponse {
   Batch batch = 1;
-  bool cache_on_miss = 2; // Indicates if the batch should be cached
-  string error_message = 3; // If set, indicates an error occurred
+  bool  cache_on_miss = 2; // Should the job cache this batch if it misses?
+  string error_message = 3; // Optional error details
 }
-
 
 message RegisterJobResponse {
   string job_id = 1;

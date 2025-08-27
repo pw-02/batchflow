@@ -6,14 +6,14 @@ class SimulationReporter:
     def __init__(self, 
                  system_name,
                  workload,
-                 cache_capcity,
+                 cache_capacity,
                  epochs_per_job,
                  batches_per_epoch,
                  num_torch_workers):
 
         self.system_name = system_name
         self.workload = workload
-        self.cache_capcity = cache_capcity
+        self.cache_capacity = cache_capacity
         self.epochs_per_job = epochs_per_job
         self.batches_per_epoch = batches_per_epoch
         self.num_torch_workers = num_torch_workers
@@ -78,7 +78,7 @@ class SimulationReporter:
                     "batches_in_cache": metrics.get("batches_in_cache"),
                     "system_name": self.system_name,
                     "workload": self.workload,
-                    "cache_capacity": self.cache_capcity,
+                    "cache_capacity": self.cache_capacity,
                     "epochs_per_job": self.epochs_per_job,
                     "batches_per_epoch": self.batches_per_epoch,
                     "num_torch_workers": self.num_torch_workers,

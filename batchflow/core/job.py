@@ -84,3 +84,6 @@ class DLTrainingJob:
         epoch, partition = next_partition
         self.current_epoch_partition = next_partition
         self.partitions_assigned_in_current_epoch.add(partition)
+
+    def is_active(self) -> bool:
+        return self.status == JobStatus.ACTIVE

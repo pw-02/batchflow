@@ -6,12 +6,36 @@ workloads = {
         'SLOW': {'gpu_time':1.2, 'start_delay': 0},   # Starts 2 seconds after FAST
     },
 
-    'shufflenet_v2_x2_0_hpo': {
+    'shufflenet_v2_x2_0_hpo_4_jobs': {
        'J1': {'gpu_time': 0.118386892, 'start_delay': 0},
        'J2': {'gpu_time': 0.118386892, 'start_delay': 0},
        'J3': {'gpu_time': 0.118386892, 'start_delay': 0},
        'J4': {'gpu_time': 0.118386892, 'start_delay': 0}
    },
+
+    'shufflenet_v2_x2_0_hpo_20_jobs': {
+        'J1': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J2': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J3': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J4': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J5': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J6': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J7': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J8': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J9': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J10': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J11': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J12': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J13': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J14': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J15': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J16': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J17': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J18': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J19': {'gpu_time': 0.118386892, 'start_delay': 0},
+       'J20': {'gpu_time': 0.118386892, 'start_delay': 0}
+   },
+
 
 
    'mobilenetv3_hpo': {

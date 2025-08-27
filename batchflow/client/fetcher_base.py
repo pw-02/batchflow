@@ -115,7 +115,6 @@ class BatchFetcherBase:
     def get_cached_batch(self, batch_key: str, max_retries=0, retry_interval=0.5) -> Optional[bytes]:
         if not self.use_cache:
             return None
-
         attempt = 0
         while attempt <= max_retries:
             try:
@@ -127,40 +126,78 @@ class BatchFetcherBase:
                 time.sleep(retry_interval)
             attempt += 1
         return None
+    
 
-    def set_cached_batch(self, batch_key: str, data: bytes, max_retries=1, eviction_candidate_key: str = None) -> Tuple[bool, Optional[str]]:
-        if not self.use_cache:
-            return False, None
 
+    def set_cached_batch(self, batch_key: str, data: bytes, max_retries: int = 1) -> bool:
+        """Try to cache a batch. If cache is full, request eviction via gRPC."""
         attempt = 0
-        eviction_attempted = False
-        evicted_key = None
+        evicted_batch_id = None
 
         while attempt <= max_retries:
             try:
                 self.cache.set(batch_key, data)
-                return True, evicted_key
+                return True  # success
             except Exception as e:
-                logging.debug(f"[RETRY {attempt}] Failed to cache batch '{batch_key}': {e}")
+                err_str = str(e).lower()
+                logging.warning(f"[Attempt {attempt}] Cache insert failed for {batch_key}: {e}")
 
-                if eviction_candidate_key and not eviction_attempted:
-                    try:
-                        deleted = self.cache.delete(eviction_candidate_key)
-                        if deleted == 1:
-                            evicted_key = eviction_candidate_key
-                            logging.debug(f"Evicted candidate batch '{evicted_key}' from cache.")
-                        else:
-                            logging.warning(f"Eviction candidate '{eviction_candidate_key}' did not exist.")
-                    except Exception as evict_err:
-                        logging.warning(f"Failed to evict candidate '{eviction_candidate_key}': {evict_err}")
-                    eviction_attempted = True
+                if "oom" in err_str or "memory" in err_str:
+                    # Ask coordinator for eviction
+                    req = mbaas_pb2.EvictBatchRequest(batch_id=batch_key)
+                    resp = self.stub.RequestEviction(req)
+                    if resp and resp.did_evict_batch:
+                        evicted_batch_id = resp.evicted_batch_id
+                        logging.debug(f"Coordinator evicted {evicted_batch_id} to make space for {batch_key}")
+                        attempt += 1
+                        continue  # retry the insert
+                    else:
+                        # msg = resp.message if resp else "no response"
+                        # logging.warning(f"Eviction denied/failed for {batch_key}: {msg}")
+                        return False
+                else:
+                    # Some other error, not OOM
+                    # logging.error(f"Non-eviction error inserting {batch_key}: {e}")
+                    attempt += 1
+                    continue 
+                
+        # If loop exits without success
+        logging.error(f"Failed to cache batch {batch_key} after {max_retries} retries.")
+        return False
 
-                attempt += 1
-                if attempt <= max_retries:
-                    time.sleep(min(2 ** attempt * 0.1, 1.0))  # Exponential backoff
+    # def set_cached_batch(self, batch_key: str, data: bytes, max_retries=1, eviction_candidate_key: str = None) -> Tuple[bool, Optional[str]]:
+    #     if not self.use_cache:
+    #         return False, None
 
-        logging.warning(f"Failed to cache batch '{batch_key}' after {max_retries} retries. Eviction candidate: '{eviction_candidate_key}'. Evicted: '{evicted_key}'")
-        return False, evicted_key
+    #     attempt = 0
+    #     eviction_attempted = False
+    #     evicted_key = None
+
+    #     while attempt <= max_retries:
+    #         try:
+    #             self.cache.set(batch_key, data)
+    #             return True, evicted_key
+    #         except Exception as e:
+    #             logging.debug(f"[RETRY {attempt}] Failed to cache batch '{batch_key}': {e}")
+
+    #             if eviction_candidate_key and not eviction_attempted:
+    #                 try:
+    #                     deleted = self.cache.delete(eviction_candidate_key)
+    #                     if deleted == 1:
+    #                         evicted_key = eviction_candidate_key
+    #                         logging.debug(f"Evicted candidate batch '{evicted_key}' from cache.")
+    #                     else:
+    #                         logging.warning(f"Eviction candidate '{eviction_candidate_key}' did not exist.")
+    #                 except Exception as evict_err:
+    #                     logging.warning(f"Failed to evict candidate '{eviction_candidate_key}': {evict_err}")
+    #                 eviction_attempted = True
+
+    #             attempt += 1
+    #             if attempt <= max_retries:
+    #                 time.sleep(min(2 ** attempt * 0.1, 1.0))  # Exponential backoff
+
+    #     logging.warning(f"Failed to cache batch '{batch_key}' after {max_retries} retries. Eviction candidate: '{eviction_candidate_key}'. Evicted: '{evicted_key}'")
+    #     return False, evicted_key
     
     def get_cache_size(self):
         return int(self.cache.dbsize()) if self.use_cache else 0

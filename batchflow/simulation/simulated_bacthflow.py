@@ -29,7 +29,7 @@ def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: 
         for worker_idx in range(job.num_workers):
             heapq.heappush(event_queue, (delay, "worker_load_batch", event_id, (job, None, worker_idx)))
             event_id += 1
-        heapq.heappush(event_queue, (delay + 2, "train_batch", event_id, (job,)))
+        heapq.heappush(event_queue, (delay, "train_batch", event_id, (job,)))
         event_id += 1
     return event_id
 
@@ -132,6 +132,7 @@ def run_disdldl_simulation(
                 logger.debug(f"{job.id}: Worker {worker_idx} loading batch {batch_id} at {time_elapsed:.2f}s (cache hit: {is_cache_hit})")
                 # dataload_time = get_data_fetch_time(is_cache_hit) + get_preprocessing_time(is_cache_hit)
                 dataload_time = get_dataload_time(is_cache_hit)
+                
                 job.cache_hit_count += 1 if is_cache_hit else 0
                 
                 heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, should_cache, worker_idx)))
@@ -227,21 +228,21 @@ def run_disdldl_simulation(
 
 
 if __name__ == "__main__":
-    workload = 'shufflenet_v2_x2_0_hpo' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
+    workload = 'shufflenet_v2_x2_0_hpo_20_jobs' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
-    batches_per_epoch = 250
+    batches_per_epoch = 400
     num_partitions = 1
     num_torch_workers = 4
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
-    cache_capacity = 20  # Set to e.g. np.inf for unlimited
+    cache_capacity = 20000  # Set to e.g. np.inf for unlimited
     queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
     cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
 
     reporter = SimulationReporter(
         system_name='batchflow',
         workload=workload,
-        cache_capcity=cache_capacity,
+        cache_capacity=cache_capacity,
         epochs_per_job=epochs_per_job,
         batches_per_epoch=batches_per_epoch,
         num_torch_workers=num_torch_workers

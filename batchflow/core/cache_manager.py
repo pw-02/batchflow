@@ -1,6 +1,7 @@
 import logging
 import time
 from typing import Optional, Union
+import numpy as np
 import redis
 from batchflow.simulation.simulated_cache import SimulatedCache
 from heapdict import heapdict
@@ -102,6 +103,7 @@ class CacheManager:
         self.base_cache = base_cache
         self.policy_name = policy
         self.logger = logger or logging.getLogger(__name__)
+        self.capacity = np.inf #Every batch gets admitted until an eviction event is observed.
 
         if self.policy_name == 'benefit_aware':
             self.policy = BenefitAwarePolicy(logger=self.logger)
@@ -109,6 +111,14 @@ class CacheManager:
             self.policy = LRUCachePolicy(logger=self.logger)
         else:
             raise NotImplementedError(f"Policy '{policy}' not yet implemented.")
+
+    def notify_cache_full(self):
+        """Called when the backend rejects a new write (or evicts)."""
+        self.capacity = len(self.base_cache)
+        self.logger.info(f"Cache capacity discovered: {self.capacity}")
+
+    def is_full(self) -> bool:
+        return len(self.base_cache) >= self.capacity
 
     def _evict(self, key) -> bool:
         try:
@@ -166,5 +176,8 @@ class CacheManager:
         else:
             self.logger.error(f"Failed to evict batch {evict_id}.")
             return False, None
+    
+    def get_evict_candidate(self):
+        return self.policy.get_evict_candidate()
 
     
