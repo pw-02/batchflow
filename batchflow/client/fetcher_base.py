@@ -2,6 +2,7 @@ import json
 import logging
 import redis
 import grpc
+from grpc import RpcError
 import time
 import lz4.frame
 import boto3
@@ -64,14 +65,44 @@ class BatchFetcherBase:
             print(f"gRPC connection failed: {e}")
             return False
 
+
     def request_next_batch_metadata(self) -> dict:
         request = mbaas_pb2.NextBatchRequest(job_id=self.job_id)
-        response = self.stub.GetNextBatch(request)  # <-- stub is created here if needed
+
+        try:
+            response = self.stub.GetNextBatch(request)
+        except RpcError as e:
+            # Handle only "UNAVAILABLE" / broken socket
+            if e.code() == grpc.StatusCode.UNAVAILABLE:
+                # Log it for debugging
+                logging.warning(
+                    f"[{self.job_id}] gRPC channel unavailable in worker, recreating stub..."
+                )
+                # Recreate channel + stub in *this* process
+                self._channel = grpc.insecure_channel(f"{self.grpc_host}:{self.grpc_port}")
+                self._stub = mbaas_pb2_grpc.BatchFlowServiceStub(self._channel)
+
+                # Retry once
+                response = self._stub.GetNextBatch(request)
+            else:
+                # re-raise if it’s some other gRPC error
+                raise
+
         return {
             "batch_id": response.batch.batch_id,
-            "samples":  json.loads(response.batch.samples),
+            "samples": json.loads(response.batch.samples),
             "cache_on_miss": response.cache_on_miss,
         }
+
+
+    # def request_next_batch_metadata(self) -> dict:
+    #     request = mbaas_pb2.NextBatchRequest(job_id=self.job_id)
+    #     response = self.stub.GetNextBatch(request)  # <-- stub is created here if needed
+    #     return {
+    #         "batch_id": response.batch.batch_id,
+    #         "samples":  json.loads(response.batch.samples),
+    #         "cache_on_miss": response.cache_on_miss,
+    #     }
     
     def notify_batch_consumed(self, batch_id, batch_is_cached):
         request = mbaas_pb2.NotifyBatchConsumedRequest(job_id=self.job_id, 
