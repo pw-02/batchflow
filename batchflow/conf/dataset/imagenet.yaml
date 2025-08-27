@@ -1,9 +1,9 @@
 name: imagenet
 path: s3://imagenet1k-sdl/train/
 type: image_folder
-batch_size: 64
-partitions: 1
-shuffle: true
+batch_size: 128
+num_partitions: 1
+shuffle: false
 drop_last: false
 pipeline:
   resize: [256, 256]
@@ -12,5 +12,12 @@ pipeline:
     mean: [0.485, 0.456, 0.406]
     std: [0.229, 0.224, 0.225]
   augmentations:
-    - RandomResizedCrop
-    - RandomHorizontalFlip
+    - RandomResizedCrop: {size: 224}
+    - RandomHorizontalFlip: {}
+    - ColorJitter:
+        brightness: 0.2
+        contrast: 0.2
+        saturation: 0.2
+        hue: 0.1
+
+    

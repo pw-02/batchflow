@@ -52,26 +52,35 @@ class BatchFetcherTorch(BatchFetcherBase):
         return self.transform(img), label
 
     def build_transforms_from_dict(self, config: Dict[str, Any]) -> T.Compose:
-        """Build torchvision transforms from a config dict."""
         transforms_list = []
-
-        # Resize
+        # resize
         if "resize" in config:
-            transforms_list.append(T.Resize(config["resize"]))
+            size = config["resize"]
+            transforms_list.append(T.Resize(size))
 
-        # Augmentations (extendable with a lookup)
-        aug_map = {
-            "RandomHorizontalFlip": T.RandomHorizontalFlip,
-            "RandomCrop": lambda: T.RandomCrop(config.get("resize", [32, 32])),
-        }
+        # crop
+        if "crop" in config:
+            size = config["crop"]
+            transforms_list.append(T.CenterCrop(size))
+
+        # augmentations
         for aug in config.get("augmentations", []):
-            if aug not in aug_map:
-                raise ValueError(f"Unsupported augmentation: {aug}")
-            transforms_list.append(aug_map[aug]() if callable(aug_map[aug]) else aug_map[aug]())
+            if isinstance(aug, str):  # e.g. "RandomHorizontalFlip"
+                aug_name, aug_args = aug, {}
+            elif isinstance(aug, dict):  # e.g. {"ColorJitter": {...}}
+                aug_name, aug_args = next(iter(aug.items()))
+            else:
+                raise ValueError(f"Unsupported augmentation format: {aug}")
 
-        # ToTensor before Normalize
+            if not hasattr(T, aug_name):
+                raise ValueError(f"Unsupported augmentation: {aug_name}")
+            transform_cls = getattr(T, aug_name)
+            transforms_list.append(transform_cls(**aug_args))
+
+        # always ToTensor before Normalize
         transforms_list.append(T.ToTensor())
 
+        # normalize
         if "normalize" in config:
             norm = config["normalize"]
             transforms_list.append(T.Normalize(mean=norm["mean"], std=norm["std"]))
