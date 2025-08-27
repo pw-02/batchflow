@@ -182,7 +182,7 @@ class BatchFlowTorchDataset(IterableDataset):
     def __iter__(self) -> Iterator[Tuple[Tuple[torch.Tensor, torch.Tensor], DataloadMetrics]]:
         worker_info = get_worker_info()
         fetcher = BatchFetcherTorch(**self.fetcher_args, transform=self.transform_dict)
-
+        
         if worker_info is None:
             start, end = 0, self.batches_per_epoch
         else:

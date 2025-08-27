@@ -31,9 +31,10 @@ class BatchFetcherBase:
         self.use_cache = bool(cache_host and cache_port)
         self.s3_client = None
 
-
-        self.channel = grpc.insecure_channel(f"{grpc_host}:{grpc_port}")
-        self.stub = mbaas_pb2_grpc.BatchFlowServiceStub(self.channel)
+        self._channel = None
+        self._stub = None
+        #  self._channel = grpc.insecure_channel(f"{grpc_host}:{grpc_port}")
+        # self._stub = mbaas_pb2_grpc.BatchFlowServiceStub( self._channel)
 
         if self.use_cache:
             self.cache = redis.StrictRedis(host=cache_host, port=cache_port)
@@ -43,13 +44,21 @@ class BatchFetcherBase:
         self.s3_loader = ImageFolderS3Loader(
             dataset_location=dataset_path,
             use_local_folder=False)
+    
+    @property
+    def stub(self):
+        if self._stub is None:
+            # create channel lazily in worker process
+            self._channel = grpc.insecure_channel(f"{self.grpc_host}:{self.grpc_port}")
+            self._stub = mbaas_pb2_grpc.BatchFlowServiceStub(self._channel)
+        return self._stub
 
     def close_grpc_channel(self):
-        self.channel.close()
+         self._channel.close()
 
     def test_grpc_connection(self):
         try:
-            response = self.stub.Ping(Empty())
+            response = self._stub.Ping(Empty())
             return response.message == "pong"
         except grpc.RpcError as e:
             print(f"gRPC connection failed: {e}")
@@ -57,7 +66,7 @@ class BatchFetcherBase:
 
     def request_next_batch_metadata(self) -> dict:
         request = mbaas_pb2.NextBatchRequest(job_id=self.job_id)
-        response = self.stub.GetNextBatch(request)
+        response = self._stub.GetNextBatch(request)  # <-- stub is created here if needed
         return {
             "batch_id": response.batch.batch_id,
             "samples":  json.loads(response.batch.samples),
@@ -68,7 +77,7 @@ class BatchFetcherBase:
         request = mbaas_pb2.NotifyBatchConsumedRequest(job_id=self.job_id, 
                                                        batch_id=batch_id, 
                                                        is_cached=batch_is_cached)
-        self.stub.NotifyBatchConsumed(request)
+        self._stub.NotifyBatchConsumed(request)
 
 
 
@@ -137,7 +146,7 @@ class BatchFetcherBase:
     def get_dataset_info(self) -> dict:
         """Fetch dataset information from the server."""
         request = mbaas_pb2.DatasetInfoRequest(job_id=self.job_id)
-        response = self.stub.GetDatasetInfo(request)
+        response = self._stub.GetDatasetInfo(request)
         return {
             "dataset_name": response.dataset_name,
             "dataset_path": response.path,
