@@ -523,7 +523,7 @@ class BatchManager:
                 self.logger.debug(f"Evicted batch {evicted_batch_id} to admit batch {incoming_batch_id}.")
             return did_evict, evicted_batch_id
 
-    def assign_next_batch_to_job(self, job_id: str) -> Tuple[Batch, bool]:
+    def assign_next_batch_to_job(self, job_id: str, is_for_sim=False) -> Tuple[Batch, bool]:
         """Assign the next batch to job and tell if it should be cached after creation.
            Returns batch_id, cache_on_miss tuple."""
         
@@ -544,6 +544,8 @@ class BatchManager:
                 cache_on_miss = True
 
             job.in_progress_batches.add(next_batch.batch_id)  # Mark batch as in progress
+            if is_for_sim:
+                return next_batch.batch_id, cache_on_miss
             return next_batch, cache_on_miss
     
 

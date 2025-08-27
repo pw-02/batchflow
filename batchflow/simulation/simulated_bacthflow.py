@@ -79,11 +79,11 @@ def run_disdldl_simulation(
                                                    batch_size=1, 
                                                    num_partitions=num_partitions),
         cache_policy='benefit_aware',  # benefit_aware, LRU
-        use_substitution=False,
-        consider_bottleneck_sensitivity=False,
-        dynamic_partition_scheduling=False,
-        exclusive_batch_selection=False,
-        remote_prefetching=False,
+         use_exclusive_batch_selection=True,
+        consider_bottleneck_sensitivity=True,
+        use_substitution=True,
+        use_remote_prefetching=False,
+        use_dynamic_partition_scheduling=False
         )
     
     batches_per_job = batches_per_epoch * epochs_per_job
@@ -124,7 +124,7 @@ def run_disdldl_simulation(
 
             if len(job.prepared_batches) < job.max_queue:
                 if batch_id is None:
-                     batch_id, should_cache = batchflow.assign_next_batch_to_job(job.id)
+                     batch_id, should_cache = batchflow.assign_next_batch_to_job(job.id, is_for_sim=True)
                 
                 reporter.batch_started(job.id, batch_id, time_elapsed)               
                 
