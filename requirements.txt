@@ -16,6 +16,7 @@ transformers
 dacite
 pandas
 timm
+heapdict
 # torchvision
 # transformers
 # hydra

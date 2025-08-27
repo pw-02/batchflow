@@ -1,4 +1,6 @@
 export PYTHONPATH=.:$PYTHONPATH
+conda activate bf
+
 
 redis-cli -h disdl.rdior4.ng.0001.usw2.cache.amazonaws.com -p 6379
 
