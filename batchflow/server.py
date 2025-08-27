@@ -34,12 +34,11 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             dataset_cfg=dataset_cfg,
             cache_host=cache_host,
             cache_port=cache_port,
-            enable_exclusive_batch_selection=True,
-            enable_consider_bottleneck_sensitivity=False,
-            enable_substitution=True,
-            enable_remote_prefetching=False,
-            enable_dynamic_partition_scheduling=False
-            # cache_policy=cache_policy,
+            use_exclusive_batch_selection=True,
+            consider_bottleneck_sensitivity=True,
+            use_substitution=True,
+            use_remote_prefetching=False,
+            use_dynamic_partition_scheduling=False
         )
         self.lock = Lock()
     

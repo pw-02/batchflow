@@ -58,10 +58,10 @@ class BatchFetcherTorch(BatchFetcherBase):
             size = config["resize"]
             transforms_list.append(T.Resize(size))
 
-        # crop
-        if "crop" in config:
-            size = config["crop"]
-            transforms_list.append(T.CenterCrop(size))
+        # # crop
+        # if "crop" in config:
+        #     size = config["crop"]
+        #     transforms_list.append(T.CenterCrop(size))
 
         # augmentations
         for aug in config.get("augmentations", []):

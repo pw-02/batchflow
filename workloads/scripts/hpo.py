@@ -28,7 +28,7 @@ def main(model_name):
     SIMULATED_GPU_MODE = True  # True for quick testing/debugging, False for real training
     MODEL_NAME = model_name #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
     MODEL_GPU_TIME = 0.042516984
-    NUM_TORCH_WORKERS = 1
+    NUM_TORCH_WORKERS = 2
     # NUM_TORCH_WORKERS = 4
     # Define jobs with only differing params
     jobs = [
