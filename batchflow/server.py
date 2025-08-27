@@ -37,7 +37,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             use_exclusive_batch_selection=True,
             consider_bottleneck_sensitivity=True,
             use_substitution=True,
-            use_remote_prefetching=False,
+            use_remote_prefetching=True,
             use_dynamic_partition_scheduling=False
         )
         self.lock = Lock()
