@@ -16,9 +16,9 @@ class PrefetchManager:
                  cache_manager: CacheManager,
                  jobs: Dict[str, DLTrainingJob],
                  logger: logging.Logger,
-                 interval: float = 2.0):
+                 interval: float = 0.5):
         
-        self.partition_epoch_batches = partition_epoch_batches
+        self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = partition_epoch_batches
         self.batch_id_to_batch = batch_id_to_batch
         self.cache_manager: CacheManager = cache_manager
         self.jobs: Dict[str, DLTrainingJob] = jobs
@@ -31,12 +31,13 @@ class PrefetchManager:
         self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
-    def start(self):
-        self.logger.info("🚀 Starting PrefetchManager thread...")
+    def start(self, warmup_batches: int = 5):
+        self.logger.info("Starting PrefetchManager thread...")
+        self.seed_prefetch_queue(warmup_batches)
         self._thread.start()
 
     def stop(self):
-        self.logger.info("🛑 Stopping PrefetchManager thread...")
+        self.logger.info("Stopping PrefetchManager thread...")
         self._stop_event.set()
         self._thread.join()
 
@@ -46,11 +47,25 @@ class PrefetchManager:
             self.refresh_prefetch_queue()
             time.sleep(self.interval)
 
+
+    def seed_prefetch_queue(self, count):
+        self.logger.info(f"Seeding prefetch queue with {count} batches.")
+        seeded = 0
+        for (epoch_id, partition_id), batches in self.partition_epoch_batches.items():
+            for batch in batches:
+                if batch.cache_status == BatchCacheStatus.NOT_CACHED:
+                    heapq.heappush(self.prefetch_heap, (-batch.benefit_score, batch.batch_id, batch))
+                    seeded += 1
+                    if seeded >= count:
+                        return
+
+
     def refresh_prefetch_queue(self):
         """Recompute which batches should be prefetched."""
         seen: Set[str] = set()
         candidates: List[Tuple[float, Batch]] = []
-
+        if len(self.jobs) == 0:
+            return
         for job in self.jobs.values():
             if job.is_active():
                 for batch in job.pending_batches:
@@ -62,7 +77,7 @@ class PrefetchManager:
 
                     # higher score = higher priority, but heapq is min-heap
                     priority = -batch.benefit_score
-                    candidates.append((priority, batch))
+                    candidates.append((priority,batch.batch_id, batch))
 
         with self.heap_lock:
             heapq.heapify(candidates)
@@ -84,7 +99,7 @@ class PrefetchManager:
         """
         with self.heap_lock:
             while self.prefetch_heap:
-                _, batch = heapq.heappop(self.prefetch_heap)
+                _, _, batch = heapq.heappop(self.prefetch_heap)
 
                 # skip if already cached or in progress
                 if batch.cache_status in {BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS}:

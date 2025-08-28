@@ -33,6 +33,23 @@ from workloads.args import (
 from workloads.baselines.torch_dataloader.torch_s3_dataset import TorchS3Dataset
 from workloads.baselines.torch_dataloader.torch_s3_sampler import TorchS3BatchSampler
 
+import logging
+
+logger = logging.getLogger(__name__)
+
+def setup_logging(log_file: str = "train.log", level=logging.INFO):
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[
+            logging.StreamHandler(),           # console
+            logging.FileHandler(log_file)      # file
+        ]
+    )
+    return logging.getLogger("trainer")
+
+
+
 
 def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CSVLogger):
     # Set up Fabric
@@ -492,19 +509,16 @@ def main(cfg: DictConfig):
     devices = cfg.devices,
     num_jobs = cfg.num_jobs,
     checkpoint_frequency= cfg.checkpoint_frequency)
+    
+   
+    logger.info("Starting training job")
+    logger.debug(f"Full config:\n{full_config}")
 
     train_logger = CSVLogger(root_dir=full_config.log_dir, name="train", prefix='', flush_logs_every_n_steps=full_config.log_interval)
     val_logger = CSVLogger(root_dir=full_config.log_dir, name="val", prefix='', flush_logs_every_n_steps=full_config.log_interval)
     os.makedirs(full_config.log_dir, exist_ok=True)
     save_hparams_to_yaml(os.path.join(full_config.log_dir, "hparams.yaml"), cfg)
 
-    # log_dir = f"{config.log_dir}/{config.workload.name}/{config.job_id}".lower()
-    # log_dir = os.path.normpath(log_dir)  # Normalize path for Windows
-    # log_dir = os.path.join(config.log_dir, config.workload.workload_name, config.workload.dataset.dataset_name, config.dataloader.name, config.workload.model_name)
-    # train_logger = CSVLogger(root_dir=log_dir, name="train", prefix='', flush_logs_every_n_steps=config.log_interval)
-    # val_logger = CSVLogger(root_dir=log_dir, name="val", prefix='', flush_logs_every_n_steps=config.log_interval)
-    #cree log dir if does not exist
-    #save
     run_training_job(full_config, train_logger,val_logger)
 
 

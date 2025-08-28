@@ -24,6 +24,7 @@ from PIL import Image
 
 from batchflow.protos import batchflow_pb2 as mbaas_pb2
 from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
+from multiprocessing import Process
 
 
 config = Config(
@@ -136,8 +137,8 @@ def get_ip():
     return ip
 
 class BatchProducerWorker:
-    def __init__(self, cfg: DictConfig, logger=None):
-        self.worker_id  = get_ip()   # or f"worker-{get_ip()}"
+    def __init__(self, cfg: DictConfig, logger=None, worker_id: Optional[str] = None):
+        self.worker_id  = get_ip() if worker_id is None else worker_id   # or f"worker-{get_ip()}"
         self.cfg = cfg
         self.target = f"{cfg.grpc_host}:{cfg.grpc_port}"
         self.channel = None
@@ -159,24 +160,24 @@ class BatchProducerWorker:
             ("grpc.max_receive_message_length", 64 * 1024 * 1024), # 64 MiB
         ])
         self.stub = mbaas_pb2_grpc.BatchFlowServiceStub(self.channel)
-        self.logger.info(f"✅ Connected to coordinator at {self.target}")
+        self.logger.info(f"Connected to coordinator at {self.target}")
     
     def safe_grpc_call(self, call_fn, action="gRPC call", max_retries=2):
         for attempt in range(1, max_retries+1):
             try:
                 return call_fn()
             except grpc.RpcError as e:
-                self.logger.error(f"❌ {action} failed (attempt {attempt}): {e} (code={e.code()})")
+                self.logger.error(f"{action} failed (attempt {attempt}): {e} (code={e.code()})")
                 self.reconnect_if_needed()
                 if attempt == max_retries:
                     raise
             except Exception as e:
-                self.logger.error(f"❌ {action} encountered an exception: {e}", exc_info=True)
+                self.logger.error(f"{action} encountered an exception: {e}", exc_info=True)
                 if attempt == max_retries:
                     raise
     
     def reconnect_if_needed(self):
-        self.logger.info("🔁 Attempting to reconnect gRPC channel...")
+        self.logger.info("Attempting to reconnect gRPC channel...")
         self.connect()
         time.sleep(5)
 
@@ -232,9 +233,11 @@ class BatchProducerWorker:
             norm = config["normalize"]
             transforms_list.append(T.Normalize(mean=norm["mean"], std=norm["std"]))
 
-        return T.Compose(transforms_list)
-    
-    
+        return T.Compose(transforms_list)\
+        
+    def check_cached_batch(self, batch_key: str) -> Optional[bytes]:
+          return self.cache.exists(batch_key) > 0
+
     def set_cached_batch(self, batch_key: str, data: bytes, max_retries: int = 1) -> bool:
         """Try to cache a batch. If cache is full, request eviction via gRPC."""
         attempt = 0
@@ -289,21 +292,21 @@ class BatchProducerWorker:
         try:
             self.safe_grpc_call(_call, action=f"NotifyBatchIsCachedRequest", max_retries=3)
         except grpc.RpcError as e:
-            self.logger.error(f"❌ gRPC error sending NotifyBatchIsCachedRequest after retries: {e} (code={e.code()})")
+            self.logger.error(f"gRPC error sending NotifyBatchIsCachedRequest after retries: {e} (code={e.code()})")
 
 
     def fetch_and_run_task(self):
         try:
             # --- 1. Pull a new job from the dispatcher ---
             try:
-                response = self.stub.GetNextJob(mbaas_pb2.WorkerIdRequest(worker_id=self.worker_id))
+                response = self.stub.WorkerRequestBatch(mbaas_pb2.WorkerRequestBatchRequest(worker_id=self.worker_id))
             except grpc.RpcError as e:
-                self.logger.error(f"❌ gRPC error while fetching subjob: {e} (code={e.code()})")
+                self.logger.error(f"gRPC error while fetching subjob: {e} (code={e.code()})")
                 self.reconnect_if_needed()
                 return
             
-            if not response:
-                self.logger.info("⏳ No jobs available. Sleeping...")
+            if not response.batch_available:
+                self.logger.info("No work available. Sleeping...")
                 time.sleep(5)
                 return
             
@@ -327,6 +330,13 @@ class BatchProducerWorker:
             if self.use_compression != use_compression:
                 self.use_compression = use_compression
 
+            #check if batch is already cached:
+            batch_is_cached = self.check_cached_batch(batch_id)
+
+            if batch_is_cached:
+                self.logger.info(f"Batch {batch_id} is already cached.")
+                self.sent_worker_result(batch_id, is_cached=True)
+                return
 
             pipeline_cfg = json.loads(pipeline_json) if isinstance(pipeline_json, str) else pipeline_json
             transforms = self.build_transforms_from_dict(pipeline_cfg)
@@ -345,7 +355,7 @@ class BatchProducerWorker:
             self.sent_worker_result(batch_id, batch_is_cached)
 
         except Exception as e:
-            self.logger.error(f"❌ Error during worker batch processing: {e}", exc_info=True)
+            self.logger.error(f"Error during worker batch processing: {e}", exc_info=True)
             self.sent_worker_result(
                 batch_id,
                 is_cached=False
@@ -355,6 +365,7 @@ class BatchProducerWorker:
         self.connect()
         while True:
             self.fetch_and_run_task()
+
 
 @hydra.main(config_path="../conf", config_name="config")
 def main(cfg: DictConfig):
@@ -368,10 +379,41 @@ def main(cfg: DictConfig):
     )
 
     logger = logging.getLogger("worker")
-    logger.info("🔧 Starting ZKProofWorker...")
+    num_workers = cfg.get("num_workers", 4)  # add this to config
 
-    worker = BatchProducerWorker(cfg, logger)
+    procs = []
+    for i in range(num_workers):
+        p = Process(target=run_worker, args=(cfg, i))
+        p.start()
+        procs.append(p)
+
+    for p in procs:
+        p.join()
+
+
+def run_worker(cfg: DictConfig, worker_idx: int):
+    logger = logging.getLogger(f"worker-{worker_idx}")
+    worker = BatchProducerWorker(cfg, logger, worker_id=f"worker-{worker_idx}")
     worker.run()
+
+
+
+# @hydra.main(config_path="../conf", config_name="config")
+# def main(cfg: DictConfig):
+#     logging.basicConfig(
+#         level=logging.INFO,
+#         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+#         handlers=[
+#             logging.StreamHandler(sys.stdout),
+#             logging.FileHandler("worker.log")
+#         ]
+#     )
+
+#     logger = logging.getLogger("worker")
+#     logger.info("Starting ZKProofWorker...")
+
+#     worker = BatchProducerWorker(cfg, logger)
+#     worker.run()
 
 
 

@@ -10,7 +10,7 @@ grpc_host: "localhost"
 cache_port: 6379
 cache_host: "127.0.0.1"
 cache_policy: "reuse_score"
-
+num_workers: 8
 # Hydra output control
 hydra:
   run:

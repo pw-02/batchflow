@@ -27,6 +27,8 @@ class BaseCachePolicy:
 
     def get_evict_candidate(self, incoming_score=None):
         raise NotImplementedError
+    def __len__(self):
+        raise NotImplementedError
 
 class BenefitAwarePolicy(BaseCachePolicy):
     def __init__(self, logger=None):
@@ -65,6 +67,8 @@ class BenefitAwarePolicy(BaseCachePolicy):
                 return key
             return None
         return None
+    def __len__(self):
+        return len(self.reuse_scores)
     
 
 class LRUCachePolicy(BaseCachePolicy):
@@ -97,6 +101,8 @@ class LRUCachePolicy(BaseCachePolicy):
         if not self.access_times:
             return None
         return min(self.access_times.items(), key=lambda x: x[1])[0]
+    def __len__(self):
+        return len(self.access_times)
 
 class CacheManager:
     def __init__(self, base_cache: Union[SimulatedCache, redis.Redis], policy='benefit_aware', logger: Optional[logging.Logger] = None):
@@ -118,7 +124,7 @@ class CacheManager:
         self.logger.info(f"Cache capacity discovered: {self.capacity}")
 
     def is_full(self) -> bool:
-        return len(self.base_cache) >= self.capacity
+        return len(self.policy) >= self.capacity
 
     def _evict(self, key) -> bool:
         try:

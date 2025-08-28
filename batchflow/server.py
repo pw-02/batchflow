@@ -43,8 +43,6 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         self.lock = Lock()
 
 
-
-        
     def RegisterJob(self, request, context):
         with self.lock:
             try:
@@ -116,13 +114,14 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def GetNextBatch(self, request, context):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
-            next_batch, cache_on_miss = self.batch_manager.assign_next_batch_to_job(request.job_id)
+            next_batch, cache_on_miss, current_cache_status = self.batch_manager.assign_next_batch_to_job(request.job_id)
             if next_batch:
                 # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
                 return pb.NextBatchResponse(
                     batch=pb.Batch(
                         batch_id=next_batch.batch_id,
                         samples=json.dumps(next_batch.samples),  # If using JSON string; else use proper type
+                        cache_status=current_cache_status  # Convert enum to string
                     ),
                     # is_cached=next_batch.cache_status == BatchCacheStatus.CACHED
                     cache_on_miss=cache_on_miss,
@@ -183,9 +182,12 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             
              # Build response with batch metadata
             return pb.WorkerRequestBatchResponse(
-                batch_id=batch.batch_id,
-                samples=json.dumps(batch.samples),  # serialize (path,label) list
-                pipeline_json=json.dumps(self.batch_manager.dataset.preprocessing_pipeline),
+                batch=pb.Batch(
+                        batch_id=batch.batch_id,
+                        samples=json.dumps(batch.samples),
+                        cache_status=batch.cache_status.name  # Convert enum to string
+                    ),
+                pipeline_json=json.dumps(OmegaConf.to_container(self.batch_manager.dataset.preprocessing_pipeline,resolve=True)),
                 dataset_path=self.batch_manager.dataset.path,
                 cache_host=self.batch_manager.cache_host,
                 cache_port=self.batch_manager.cache_port,
@@ -203,10 +205,10 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def NotifyBatchIsCached(self, request, context):
         """Worker reports whether a batch was successfully cached."""
         try:
-            self.logger.info(
+            self.logger.debug(
                 f"Worker reported batch {request.batch_id} cached={request.is_cached}"
             )
-            self.batch_manager.notify_batch_cached(
+            self.batch_manager.notify_batch_is_cached(
                 batch_id=request.batch_id, is_cached=request.is_cached
             )
             return empty_pb2.Empty()

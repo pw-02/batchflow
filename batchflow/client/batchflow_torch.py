@@ -10,7 +10,8 @@ import torchvision.transforms as T
 from torch.utils.data import IterableDataset, get_worker_info
 
 from batchflow.client.fetcher_base import BatchFetcherBase
-
+import logging
+logger = logging.getLogger(__name__)
 
 @dataclass
 class DataloadMetrics:
@@ -96,6 +97,7 @@ class BatchFetcherTorch(BatchFetcherBase):
         batch_id = next_batch_response["batch_id"]
         sample_list = next_batch_response["samples"]
         cache_on_miss = next_batch_response["cache_on_miss"]
+        caache_status = next_batch_response.get("cache_status", "NOT_CACHED")
         grpc_overhead = time.perf_counter() - iter_start
 
         cache_hit = False
@@ -104,9 +106,11 @@ class BatchFetcherTorch(BatchFetcherBase):
 
         # Try cache first
         cached_batch = None
+        logger.info(f"Cache status for batch '{batch_id}': {caache_status}")
+        print(f"Cache status for batch '{batch_id}': {caache_status}")
         if self.use_cache:
             fetch_start = time.perf_counter()
-            cached_batch = self.get_cached_batch(batch_id)
+            cached_batch = self.get_cached_batch(batch_id, max_retries=0, retry_interval=0.1)
             fetch_time = time.perf_counter() - fetch_start
 
         if cached_batch:

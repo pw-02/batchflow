@@ -1,5 +1,4 @@
 import json
-import logging
 import redis
 import grpc
 from grpc import RpcError
@@ -12,6 +11,8 @@ from google.protobuf.empty_pb2 import Empty
 from batchflow.protos import batchflow_pb2 as mbaas_pb2
 from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 from batchflow.client.s3_loader_factory import ImageFolderS3Loader
+import logging
+logger = logging.getLogger(__name__)
 
 
 class BatchFetcherBase:
@@ -31,6 +32,7 @@ class BatchFetcherBase:
         self.use_compression = True
         self.use_cache = bool(cache_host and cache_port)
         self.s3_client = None
+        # logger = logging.getLogger(__name__)
 
         self._channel = None
         self._stub = None
@@ -75,7 +77,7 @@ class BatchFetcherBase:
             # Handle only "UNAVAILABLE" / broken socket
             if e.code() == grpc.StatusCode.UNAVAILABLE:
                 # Log it for debugging
-                logging.warning(
+                logger.warning(
                     f"[{self.job_id}] gRPC channel unavailable in worker, recreating stub..."
                 )
                 # Recreate channel + stub in *this* process
@@ -91,6 +93,7 @@ class BatchFetcherBase:
         return {
             "batch_id": response.batch.batch_id,
             "samples": json.loads(response.batch.samples),
+            "cache_status": response.batch.cache_status,
             "cache_on_miss": response.cache_on_miss,
         }
 
@@ -112,21 +115,31 @@ class BatchFetcherBase:
 
 
 
-    def get_cached_batch(self, batch_key: str, max_retries=0, retry_interval=0.5) -> Optional[bytes]:
-        if not self.use_cache:
+    def get_cached_batch(self, batch_key: str, max_retries: int = 0, retry_interval: float = 0.5) -> Optional[bytes]:
+        if not getattr(self, "use_cache", True):
             return None
-        attempt = 0
-        while attempt <= max_retries:
+        
+        for attempt in range(max_retries + 1):
             try:
                 cached = self.cache.get(batch_key)
                 if cached:
+                    # if logger:
+                    print(f"Cache hit for batch '{batch_key}' after {attempt} retries.")
                     return cached
             except Exception as e:
-                logging.debug(f"[RETRY {attempt}] Failed to get batch '{batch_key}' from cache: {e}")
+                # if logger:
+                #     logger.warning(f"[Attempt {attempt}] Failed to get batch '{batch_key}' from cache: {e}", exc_info=True)
+                # else:
+                logger.info(f"[Attempt {attempt}] Failed to get batch '{batch_key}' from cache: {e}")
+
+            # only sleep if we are going to retry again
+            if attempt < max_retries:
                 time.sleep(retry_interval)
-            attempt += 1
+
+        # If we got here, all attempts failed
+        # if logger:
+        print(f"Cache miss for batch '{batch_key}' after {max_retries} retries.")
         return None
-    
 
 
     def set_cached_batch(self, batch_key: str, data: bytes, max_retries: int = 1) -> bool:
@@ -140,7 +153,7 @@ class BatchFetcherBase:
                 return True  # success
             except Exception as e:
                 err_str = str(e).lower()
-                logging.warning(f"[Attempt {attempt}] Cache insert failed for {batch_key}: {e}")
+                logger.warning(f"[Attempt {attempt}] Cache insert failed for {batch_key}: {e}")
 
                 if "oom" in err_str or "memory" in err_str:
                     # Ask coordinator for eviction
@@ -148,7 +161,7 @@ class BatchFetcherBase:
                     resp = self.stub.RequestEviction(req)
                     if resp and resp.did_evict_batch:
                         evicted_batch_id = resp.evicted_batch_id
-                        logging.debug(f"Coordinator evicted {evicted_batch_id} to make space for {batch_key}")
+                        logger.debug(f"Coordinator evicted {evicted_batch_id} to make space for {batch_key}")
                         attempt += 1
                         continue  # retry the insert
                     else:
@@ -162,7 +175,7 @@ class BatchFetcherBase:
                     continue 
                 
         # If loop exits without success
-        logging.error(f"Failed to cache batch {batch_key} after {max_retries} retries.")
+        logger.error(f"Failed to cache batch {batch_key} after {max_retries} retries.")
         return False
 
     # def set_cached_batch(self, batch_key: str, data: bytes, max_retries=1, eviction_candidate_key: str = None) -> Tuple[bool, Optional[str]]:

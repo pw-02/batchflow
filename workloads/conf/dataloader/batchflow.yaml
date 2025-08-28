@@ -5,4 +5,4 @@ grpc_host: localhost #localhost
 grpc_port: 50051 #50051
 ssl_enabled: False
 use_compression: True
-num_torch_workers: 0
+num_torch_workers: 2

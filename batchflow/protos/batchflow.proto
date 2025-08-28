@@ -52,14 +52,13 @@ message WorkerRequestBatchRequest {
 }
 
 message WorkerRequestBatchResponse {
-  string batch_id = 1;       // global batch ID
-  string samples = 2;        // JSON-encoded sample list (path+label tuples)
-  string pipeline_json = 3;  // JSON transform config
-  string dataset_path = 4;   // S3 dataset root
-  string cache_host = 5;     // Redis host
-  int32  cache_port = 6;     // Redis port
-  bool   use_compression = 7;// whether to compress batches
-  bool   batch_available = 8; // whether the batch is available
+  Batch batch = 1;
+  string pipeline_json = 2;  // JSON transform config
+  string dataset_path = 3;   // S3 dataset root
+  string cache_host = 4;     // Redis host
+  int32  cache_port = 5;     // Redis port
+  bool   use_compression = 6;// whether to compress batches
+  bool   batch_available = 7; // whether the batch is available
 }
 
 message NotifyBatchIsCachedRequest {
@@ -127,6 +126,7 @@ message NextBatchRequest {
 message Batch {
   string batch_id = 1;
   string samples = 2; // JSON-encoded sample list (could later be `repeated Sample`)
+  string cache_status = 3; // Enum: CACHED, NOT_CACHED, IN_PROGRESS
 }
 
 message NextBatchResponse {

@@ -15,6 +15,7 @@ from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.core.prefetch_manager import PrefetchManager
 import threading
 import time
+from multiprocessing import Process
 
 class BatchScoreUpdater:
     def __init__(self, 
@@ -128,10 +129,10 @@ class BatchManager:
             jobs=self.jobs,
             cache_manager=self.cache_manager,
             logger=self.logger,
-            interval=5.0  # or however often you want
+            interval=1.0  # or however often you want
         )
         self.score_updater.start()
-
+        self._create_batches_for_epoch()  # Create initial epoch
         if self.use_remote_prefetching:
               # Initialize prefetch manager
             self.prefetch_manager = PrefetchManager(
@@ -260,7 +261,20 @@ class BatchManager:
     def assign_batch_to_worker(self, worker_id: str):
         with self.global_lock:
             return self.prefetch_manager.assign_batch_to_worker(worker_id)
-
+    
+    def notify_batch_is_cached(self, batch_id: str, is_cached: bool) -> bool:
+        with self.global_lock:
+            batch = self.batch_id_to_batch.get(batch_id)
+            if batch is None:
+                self.logger.error(f"Batch {batch_id} not found in batch manager.")
+                return False
+            
+            if not is_cached:
+                batch.mark_not_cached()
+                self.cache_manager.mark_batch_access(batch_id, benefit_score=batch.benefit_score, is_cached=False)
+            else:
+                batch.mark_cached()
+                self.cache_manager.mark_batch_access(batch_id, benefit_score=batch.benefit_score, is_cached=True)
 
 
     def register_job(self, job_id:Optional[str] = None) -> str:
@@ -365,6 +379,9 @@ class BatchManager:
         if next_batch is None and self.use_substitution:
             next_batch = find_batch_with_status({BatchCacheStatus.CACHED})
 
+            # if next_batch is None and in_progress:
+            #     next_batch = in_progress[0]
+            
         # Still nothing? Try in-progress if we’ve already categorized one
         if next_batch is None:
             next_batch = find_batch_with_status({BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED})
@@ -415,7 +432,8 @@ class BatchManager:
                 return None, False
 
             next_batch: Batch = self._select_next_batch_for_job(job)
-
+            current_cache_status = next_batch.cache_status.name
+            
             if next_batch.cache_status in {BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS}:
                 cache_on_miss = False
             # elif next_batch.predicted_benefit_score_after_consuming(job.data_bottleneck_sensitivity_score) <= 0:
@@ -427,7 +445,7 @@ class BatchManager:
             job.in_progress_batches.add(next_batch.batch_id)  # Mark batch as in progress
             if is_for_sim:
                 return next_batch.batch_id, cache_on_miss
-            return next_batch, cache_on_miss
+            return next_batch, cache_on_miss, current_cache_status
     
 
     def notify_batch_consumed(self, job_id: str, batch_id: str, batch_is_cached: bool = False):
