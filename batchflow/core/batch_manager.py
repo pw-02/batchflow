@@ -123,7 +123,7 @@ class BatchManager:
         self.global_lock = threading.Lock()
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name} at {self.dataset.path}")
         # self.pending_evictions = set()  # batch_ids currently being evicted
-        self.lookahead_limit = 200
+        self.lookahead_limit = 1
         self.score_updater = BatchScoreUpdater(
             partition_epoch_batches=self.partition_epoch_batches,
             jobs=self.jobs,
@@ -382,15 +382,14 @@ class BatchManager:
             # if next_batch is None and in_progress:
             #     next_batch = in_progress[0]
             
-        # Still nothing? Try in-progress if we’ve already categorized one
-        if next_batch is None:
-            next_batch = find_batch_with_status({BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED})
+            # Still nothing? Try in-progress if we’ve already categorized one
+            if next_batch is None:
+                next_batch = find_batch_with_status({BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED})
 
         # Last resort: allow in-progress
         if next_batch is None:
-            next_batch = find_batch_with_status(
-                {BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED, BatchCacheStatus.IN_PROGRESS}
-            )
+            #just get next in the job pending batches that isnt in progress
+            next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
 
         if not next_batch:
             self.logger.error(f"Job {job.job_id}: No suitable batch found in pending list despite having pending batches.")
