@@ -58,33 +58,63 @@ class PrefetchManager:
                     seeded += 1
                     if seeded >= count:
                         return
-
-
-    def refresh_prefetch_queue(self):
-        """Recompute which batches should be prefetched."""
+    
+    def refresh_prefetch_queue(self, lookahead: int = 100):
+        """Recompute which batches should be prefetched, up to `lookahead` per job."""
         seen: Set[str] = set()
-        candidates: List[Tuple[float, Batch]] = []
-        if len(self.jobs) == 0:
+        candidates: List[Tuple[float, str, Batch]] = []
+
+        if not self.jobs:
             return
+
         for job in self.jobs.values():
             if job.is_active():
-                for batch in job.pending_batches:
+                # Only consider the first `lookahead` pending batches
+                for batch in job.pending_batches[:lookahead]:
                     if batch.cache_status in {BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS}:
                         continue
                     if batch.batch_id in seen:
                         continue
-                    seen.add(batch.batch_id)
 
-                    # higher score = higher priority, but heapq is min-heap
-                    priority = -batch.benefit_score
-                    candidates.append((priority,batch.batch_id, batch))
+                    seen.add(batch.batch_id)
+                    priority = -batch.benefit_score  # negative for max-heap behavior
+                    candidates.append((priority, batch.batch_id, batch))
 
         with self.heap_lock:
             heapq.heapify(candidates)
             self.prefetch_heap = candidates
 
         if candidates:
-            self.logger.debug(f"Prefetch queue updated with {len(candidates)} unique candidates.")
+            self.logger.debug(
+                f"Prefetch queue updated with {len(candidates)} candidates (lookahead={lookahead})."
+            )
+
+
+    # def refresh_prefetch_queue(self):
+    #     """Recompute which batches should be prefetched."""
+    #     seen: Set[str] = set()
+    #     candidates: List[Tuple[float, Batch]] = []
+    #     if len(self.jobs) == 0:
+    #         return
+    #     for job in self.jobs.values():
+    #         if job.is_active():
+    #             for batch in job.pending_batches:
+    #                 if batch.cache_status in {BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS}:
+    #                     continue
+    #                 if batch.batch_id in seen:
+    #                     continue
+    #                 seen.add(batch.batch_id)
+
+    #                 # higher score = higher priority, but heapq is min-heap
+    #                 priority = -batch.benefit_score
+    #                 candidates.append((priority,batch.batch_id, batch))
+
+    #     with self.heap_lock:
+    #         heapq.heapify(candidates)
+    #         self.prefetch_heap = candidates
+
+    #     if candidates:
+    #         self.logger.debug(f"Prefetch queue updated with {len(candidates)} unique candidates.")
 
     def should_admit(self, batch: Batch) -> bool:
         """Decide if it's even worth scheduling a prefetch for this batch."""
