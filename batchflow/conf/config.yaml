@@ -6,7 +6,7 @@ defaults:
   - override hydra/hydra_logging: disabled
   - override hydra/job_logging: disabled
 grpc_port: 50051
-grpc_host: "localhost"
+grpc_host: "172.31.34.165"
 cache_port: 6379
 cache_host: "127.0.0.1"
 cache_policy: "reuse_score"
