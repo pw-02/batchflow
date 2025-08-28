@@ -1,5 +1,10 @@
+
+
+
 export PYTHONPATH=.:$PYTHONPATH
 conda activate bf
+ python batchflow/core/worker.py
+ 
 python workloads/scripts/hpo.py
 
 redis-cli -h disdl.rdior4.ng.0001.usw2.cache.amazonaws.com -p 6379

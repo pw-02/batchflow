@@ -142,7 +142,7 @@ class BatchManager:
                 jobs=self.jobs,
                 logger=self.logger
             )
-            self.prefetch_manager.start()
+            self.prefetch_manager.start(warmup_batches=10)
         else:
             self.prefetch_manager = None
 
