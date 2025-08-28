@@ -58,6 +58,7 @@ def gen_workload_level_report(exp_folder_path, global_resource_log = None):
             'total_data_fetch_time(s)': sum(job_metrics['fetch_time_s']),
             # 'average_data_fetch_time(s)': sum(job_metrics['fetch_time_s']) / len(job_metrics['fetch_time_s']),
             'total_transformation_time(s)': sum(job_metrics['transform_time_s']),
+            'total_cache_polling_time (s)': sum(job_metrics['cache_polling_time']),
             # 'average_transformation_time(s)': sum(job_metrics['transform_time_s']) / len(job_metrics['transform_time_s']),
             'total_grpc_overhead(s)': sum(job_metrics['grpc_overhead_s']),
             'total_cache_hits': sum(job_metrics['cache_hit']),
@@ -99,6 +100,7 @@ def gen_workload_level_report(exp_folder_path, global_resource_log = None):
     workload_summary['throughput(batches/s)'] = sum(job['throughput(batches/s)'] for job in job_summaries)
     workload_summary['max_cache_length'] = max(job['max_cache_length'] for job in job_summaries) if job_summaries else 0
     workload_summary['num_torch_workers'] = list(set(job['num_torch_workers'] for job in job_summaries))
+    workload_summary['total_cache_polling_time (s)'] = sum(job['total_cache_polling_time (s)'] for job in job_summaries)
 
 
     job_summary_file = os.path.join(exp_folder_path, f'{dataloader_name}_{dataset_name}_{workload_type}_job_summary.csv')

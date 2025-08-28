@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 import torch
 import torchvision.transforms as T
 import redis
@@ -33,6 +34,7 @@ class DataloadMetrics:
     total_time: float
     worker_id: Optional[int] = None
     cache_length: Optional[int] = None
+    cache_polling_time: float = 0.0  # Time spent polling the cache
     
 
     
@@ -98,48 +100,68 @@ class CoorDLDataset(torch.utils.data.Dataset):
             )
     
     
-    # --- cache ops ---
-    def get_cached_batch(
-        self, batch_key: str, *, max_retries: int = 1, retry_interval: float = 0.5
-    ) -> Optional[bytes]:
-        """Try to get a cached batch with a small number of retries."""
-        if not self.use_cache:
-            return None
-        self._ensure_cache()
-        attempt = 0
-        while attempt <= max_retries:
-            try:
-                cached = self.redis_client.get(batch_key)  # type: ignore[union-attr]
-                if cached:
-                    return cached
-            except Exception as e:
-                logger.debug(f"[RETRY {attempt}] Redis GET '{batch_key}' failed: {e}")
-            attempt += 1
-            time.sleep(retry_interval)
-        return None
     
-    def get_cached_batch_until(
-        self,
-        batch_key: str,
-        *,
-        timeout_s: Optional[float] = None,
-        poll_interval: float = 0.25,
-    ) -> Optional[bytes]:
-        """Wait until a batch appears in cache, up to timeout_s. None => wait forever."""
-        if not self.use_cache:
-            return None
-        self._ensure_cache()
-        deadline = None if timeout_s is None else (time.perf_counter() + timeout_s)
-        while True:
+    def get_cached_batch(
+        self, batch_key: str, max_retries: int = 0, retry_interval: float = 0.5
+    ) -> Tuple[float, Optional[bytes]]:
+        """
+        Try to get batch from cache, retrying if not found.
+        Returns (waiting_time, data) where waiting_time is how long we spent
+        waiting *after the first miss* until the batch was found.
+        """
+
+        if not getattr(self, "use_cache", True):
+            return 0.0, None
+
+        # --- First attempt ---
+        try:
+            self._ensure_cache()
+            cached = self.redis_client.get(batch_key)
+            if cached:
+                return 0.0, cached  # immediate hit, no waiting
+        except Exception as e:
+            logging.warning(f"[Attempt 0] Failed to get {batch_key}: {e}")
+
+        # --- Miss: now start waiting timer ---
+        start_wait = time.perf_counter()
+        for attempt in range(1, max_retries + 1):
             try:
-                cached = self.redis_client.get(batch_key)  # type: ignore[union-attr]
+                cached = self.redis_client.get(batch_key)
                 if cached:
-                    return cached
+                    waited = time.perf_counter() - start_wait
+                    return waited, cached
             except Exception as e:
-                logger.debug(f"Redis GET '{batch_key}' failed while waiting: {e}")
-            if deadline is not None and time.perf_counter() >= deadline:
-                return None
-            time.sleep(poll_interval)
+                logging.warning(f"[Attempt {attempt}] Failed to get {batch_key}: {e}")
+
+            if attempt < max_retries:
+                time.sleep(retry_interval)
+
+        waited = time.perf_counter() - start_wait
+        return waited, None
+
+    
+    # def get_cached_batch_until(
+    #     self,
+    #     batch_key: str,
+    #     *,
+    #     timeout_s: Optional[float] = None,
+    #     poll_interval: float = 0.25,
+    # ) -> Optional[bytes]:
+    #     """Wait until a batch appears in cache, up to timeout_s. None => wait forever."""
+    #     if not self.use_cache:
+    #         return None
+    #     self._ensure_cache()
+    #     deadline = None if timeout_s is None else (time.perf_counter() + timeout_s)
+    #     while True:
+    #         try:
+    #             cached = self.redis_client.get(batch_key)  # type: ignore[union-attr]
+    #             if cached:
+    #                 return cached
+    #         except Exception as e:
+    #             logger.debug(f"Redis GET '{batch_key}' failed while waiting: {e}")
+    #         if deadline is not None and time.perf_counter() >= deadline:
+    #             return None
+    #         time.sleep(poll_interval)
     
     def set_cached_batch_if_absent(
         self, batch_id: str, minibatch: bytes, max_retries: int = 0, retry_interval: float = 0.1
@@ -243,13 +265,15 @@ class CoorDLDataset(torch.utils.data.Dataset):
         iter_start = time.perf_counter()
         fetch_time = 0.0
         transform_time = 0.0
+        cache_polling_time = 0.0
         batch_inputs = batch_labels = None
         batch_id, batch_indices, is_batch_owner = batch_metadata
 
         # Try fetching batch from cache (quick attempt)
         fetch_start = time.perf_counter()
-        cached_batch = self.get_cached_batch(batch_id, max_retries=1, retry_interval=0.05)
-        fetch_time = time.perf_counter() - fetch_start
+        wait_time, cached_batch = self.get_cached_batch(batch_id, max_retries=0)
+        fetch_time += time.perf_counter() - fetch_start
+
         if cached_batch:
             cache_hit = True
             t0 = time.perf_counter()
@@ -258,18 +282,17 @@ class CoorDLDataset(torch.utils.data.Dataset):
         
         elif is_batch_owner or not self.synchronized_mode:
             # Owner (or unsynchronized mode) loads & transforms from S3
+            fetch_start = time.perf_counter()
             cache_hit = False
             sample_list = [self._classed_items[idx] for idx in batch_indices]
-
-            fetch_start = time.perf_counter()
             batch_samples = self.s3_loader.load_samples(sample_list)
-            fetch_time = time.perf_counter() - fetch_start
+            fetch_time += time.perf_counter() - fetch_start
 
             t0 = time.perf_counter()
-            max_workers = min(len(batch_samples), os.cpu_count() or 4)
-            with ThreadPoolExecutor(max_workers=max_workers) as ex:
-                transformed = list(ex.map(self.apply_transform, batch_samples))
-            batch_inputs, batch_labels = zip(*transformed)
+            with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as executor:
+                results = list(executor.map(self.apply_transform, batch_samples))
+
+            batch_inputs, batch_labels = zip(*results)
             batch_inputs = torch.stack(batch_inputs)
             batch_labels = torch.tensor(batch_labels, dtype=torch.long)
             transform_time = time.perf_counter() - t0
@@ -277,22 +300,22 @@ class CoorDLDataset(torch.utils.data.Dataset):
             # Cache if owner
             # if is_batch_owner and self.use_cache:
             if self.use_cache:
-                t_cache = time.perf_counter()
-                payload = self.serialize(batch_inputs, batch_labels)
-                self.set_cached_batch_if_absent(batch_id, payload, max_retries=2)
-               
-                transform_time += time.perf_counter() - t_cache
+                cache_start = time.perf_counter()
+                serialized_batch = self.serialize(batch_inputs, batch_labels)
+                self.set_cached_batch_if_absent(batch_id, serialized_batch, max_retries=2)
+                transform_time += time.perf_counter() - cache_start
         else:
+            fetch_start = time.perf_counter()
+
             # Non-owner waits for peer to cache
-            wait_start = time.perf_counter()
-            cached_batch = self.get_cached_batch_until(
-                batch_id, timeout_s=None, poll_interval=0.25
-            )
-            fetch_time = time.perf_counter() - wait_start
+            cache_polling_time, cached_batch = self.get_cached_batch(batch_id, max_retries=100000000, retry_interval=0.05)
+            fetch_time += time.perf_counter() - fetch_start
+
             if cached_batch is None:
                 raise TimeoutError(
                     f"Timed out waiting for batch '{batch_id}' to be cached by peer."
                 )
+            cache_polling_time = cache_polling_time
             cache_hit = True
             t0 = time.perf_counter()
             batch_inputs, batch_labels = self.deserialize(cached_batch)
@@ -309,5 +332,6 @@ class CoorDLDataset(torch.utils.data.Dataset):
             grpc_overhead=0.0,
             total_time=total_time,
             worker_id=worker_id,
-            cache_length=int(self.redis_client.dbsize()/2) if self.use_cache else 0
+            cache_length=int(self.redis_client.dbsize()/2) if self.use_cache else 0,
+            cache_polling_time=cache_polling_time
         )

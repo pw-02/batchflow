@@ -71,7 +71,7 @@ class CoorDLBatchSampler(BatchSampler):
         # yield (batch_id, indices, is_owner)
         for i, batch in enumerate(ordered):
             owner_job = (i // self.num_workers) % self.num_jobs
-            bid = self._make_batch_id(batch)
+            bid = self._make_batch_id(batch, i, self.epoch)
             yield bid, batch, (owner_job == self.job_idx)
 
     # ------- internals -------
@@ -105,16 +105,20 @@ class CoorDLBatchSampler(BatchSampler):
         self._all_batches = batches
 
     
-    def _make_batch_id(self, batch_indices: List[int]) -> str:
+    def _make_batch_id(self, batch_indices: List[int], idx, epoch) -> str:
         # Stable id from (salt, epoch, indices)
-        h = hashlib.sha1()
-        # h.update(self.batch_id_salt)
-        h.update(b"|ep|")
-        h.update(str(self.epoch).encode("utf-8"))
-        h.update(b"|idx|")
-        for idx in batch_indices:
-            h.update(idx.to_bytes(8, byteorder="little", signed=True))
-        return h.hexdigest()
+
+        batch_id = f"e{epoch}_b{idx}"
+        return batch_id
+
+        # h = hashlib.sha1()
+        # # h.update(self.batch_id_salt)
+        # h.update(b"|ep|")
+        # h.update(str(self.epoch).encode("utf-8"))
+        # h.update(b"|idx|")
+        # for idx in batch_indices:
+        #     h.update(idx.to_bytes(8, byteorder="little", signed=True))
+        # return h.hexdigest()
 
 
 # ---------------- example main ----------------

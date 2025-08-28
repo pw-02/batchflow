@@ -11,3 +11,6 @@ class DatasetConfig:
     shuffle: bool
     drop_last: bool
     pipeline:dict
+    max_sampling_lookahead: int = 0
+    consider_bottleneck_sensitivity: bool = False
+    use_dynamic_partition_scheduling: bool = False

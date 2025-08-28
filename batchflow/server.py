@@ -23,6 +23,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                  cache_host: str,
                  cache_port: int,
                  cache_policy: str,
+                 use_remote_prefetching: bool,
                  logger: logging.Logger): 
         self.logger = logger
         self.cache_host = cache_host
@@ -34,11 +35,10 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             dataset_cfg=dataset_cfg,
             cache_host=cache_host,
             cache_port=cache_port,
-            use_exclusive_batch_selection=True,
-            consider_bottleneck_sensitivity=True,
-            use_substitution=False,
-            use_remote_prefetching=True,
-            use_dynamic_partition_scheduling=False
+            max_sampling_lookahead=dataset_cfg.max_sampling_lookahead,
+            consider_bottleneck_sensitivity=dataset_cfg.consider_bottleneck_sensitivity,
+            use_remote_prefetching=use_remote_prefetching,
+            use_dynamic_partition_scheduling=dataset_cfg.use_dynamic_partition_scheduling
         )
         self.lock = Lock()
 
@@ -247,6 +247,7 @@ def serve(cfg: DictConfig):
     cache_host = cfg.get("cache_host", "localhost")
     cache_port = cfg.get("cache_port", 6379)
     cache_policy = cfg.get("cache_policy", "reuse_score")
+    use_remote_prefetching = cfg.get("use_remote_prefetching", False)
     # logger.info(f"Loaded Config:\n{OmegaConf.to_yaml(cfg, resolve=True)}")
     dataset_info = cfg.get("dataset", {})
     #create dataset config  
@@ -258,7 +259,10 @@ def serve(cfg: DictConfig):
         num_partitions=dataset_info.get("num_partitions"),
         shuffle=dataset_info.get("shuffle"),
         drop_last=dataset_info.get("drop_last"),
-        pipeline=dataset_info.get("pipeline",{})
+        pipeline=dataset_info.get("pipeline", {}),
+        max_sampling_lookahead=dataset_info.get("max_sampling_lookahead", 0),
+        consider_bottleneck_sensitivity=dataset_info.get("consider_bottleneck_sensitivity", False),
+        use_dynamic_partition_scheduling=dataset_info.get("use_dynamic_partition_scheduling", False)
     )
 
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=8))
@@ -268,6 +272,7 @@ def serve(cfg: DictConfig):
             cache_host=cache_host,
             cache_port=cache_port,
             cache_policy=cache_policy,
+            use_remote_prefetching=use_remote_prefetching,
             logger=logger
         ),
         server

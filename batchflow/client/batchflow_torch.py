@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 class DataloadMetrics:
     """Timing and cache statistics for a fetched batch."""
     batch_id: str
+    cache_polling_time: float #polling the cache because the batch wasn’t there yet
     fetch_time: float
     transform_time: float
     cache_hit: bool
@@ -90,42 +91,45 @@ class BatchFetcherTorch(BatchFetcherBase):
 
     def fetch_batch(self) -> Dict[str, Any]:
         """Fetch one batch (from cache or S3), apply transforms, and update cache if needed."""
-        iter_start = time.perf_counter()
+        cache_hit = False
+        fetch_time = 0.0
+        transform_time = 0.0
+        cache_polling_time = 0.0
+        grpc_overhead = 0.0
+        batch_is_cached = False
 
         # Metadata request
+        iter_start = time.perf_counter()
         next_batch_response = self.request_next_batch_metadata()
         batch_id = next_batch_response["batch_id"]
         sample_list = next_batch_response["samples"]
         cache_on_miss = next_batch_response["cache_on_miss"]
-        caache_status = next_batch_response.get("cache_status", "NOT_CACHED")
-        grpc_overhead = time.perf_counter() - iter_start
+        cache_status = next_batch_response.get("cache_status", "NOT_CACHED")
+        grpc_overhead += time.perf_counter() - iter_start
 
-        cache_hit = False
-        fetch_time = transform_time = 0.0
-        batch_is_cached = False
-
-        # Try cache first
         cached_batch = None
-        # logger.info(f"Cache status for batch '{batch_id}': {caache_status}")
-        # print(f"Cache status for batch '{batch_id}': {caache_status}")
-        if self.use_cache and caache_status != "NOT_CACHED":
-        # if self.use_cache:
-            fetch_start = time.perf_counter()
-            # cached_batch = self.get_cached_batch(batch_id, max_retries=200, retry_interval=0.1)
-            cached_batch = self.get_cached_batch(batch_id, max_retries=200, retry_interval=0.1)
-            fetch_time = time.perf_counter() - fetch_start
+        # Quick cache check (no wait)
+        fetch_start = time.perf_counter()
+        wait_time, cached_batch = self.get_cached_batch(batch_id, max_retries=0, retry_interval=0.05)
+        fetch_time += time.perf_counter() - fetch_start
 
+        if not cached_batch and cache_status != "NOT_CACHED":
+            fetch_start = time.perf_counter()
+            cache_polling_time, cached_batch = self.get_cached_batch(batch_id, max_retries=200, retry_interval=0.05)
+            fetch_time += time.perf_counter() - fetch_start
+        
+        # --- Step 3: Deserialize if cached, else fetch from S3 ---
         if cached_batch:
             cache_hit = True
             transform_start = time.perf_counter()
             batch_inputs, batch_labels = self.deserialize(cached_batch)
-            transform_time = time.perf_counter() - transform_start
+            transform_time += time.perf_counter() - transform_start
             batch_is_cached = True
         else:
             # Load from S3
             fetch_start = time.perf_counter()
             batch_samples = self.s3_loader.load_samples(sample_list)
-            fetch_time = time.perf_counter() - fetch_start
+            fetch_time += time.perf_counter() - fetch_start
 
             # Apply transforms in parallel
             transform_start = time.perf_counter()
@@ -134,7 +138,7 @@ class BatchFetcherTorch(BatchFetcherBase):
             batch_inputs, batch_labels = zip(*results)
             batch_inputs = torch.stack(batch_inputs)
             batch_labels = torch.tensor(batch_labels, dtype=torch.long)
-            transform_time = time.perf_counter() - transform_start
+            transform_time += time.perf_counter() - transform_start
 
             # Cache the batch if configured
             if cache_on_miss and self.use_cache:
@@ -144,7 +148,7 @@ class BatchFetcherTorch(BatchFetcherBase):
                 # optional: record cache_time separately
                 transform_time += time.perf_counter() - cache_start
 
-        # Notify consumption
+        #  --- Step 4: Notify server ---
         self.notify_batch_consumed(batch_id, batch_is_cached)
 
         return {
@@ -154,6 +158,7 @@ class BatchFetcherTorch(BatchFetcherBase):
             "cache_hit": cache_hit,
             "grpc_overhead": grpc_overhead,
             "fetch_time": fetch_time,
+            "cache_polling_time": cache_polling_time,
             "transform_time": transform_time,
             "batch_is_cached": batch_is_cached,
             "total_time": time.perf_counter() - iter_start,
@@ -208,6 +213,7 @@ class BatchFlowTorchDataset(IterableDataset):
                 grpc_overhead=batch["grpc_overhead"],
                 total_time=batch["total_time"],
                 batch_is_cached=batch["batch_is_cached"],
+                cache_polling_time=batch["cache_polling_time"],
                 worker_id=worker_info.id if worker_info else None,
                 cache_length=fetcher.get_cache_size(),
             )

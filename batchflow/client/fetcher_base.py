@@ -115,31 +115,44 @@ class BatchFetcherBase:
 
 
 
-    def get_cached_batch(self, batch_key: str, max_retries: int = 0, retry_interval: float = 0.5) -> Optional[bytes]:
+    def get_cached_batch(
+        self, batch_key: str, max_retries: int = 0, retry_interval: float = 0.5
+    ) -> Tuple[float, Optional[bytes]]:
+        """
+        Try to get batch from cache, retrying if not found.
+        Returns (waiting_time, data) where waiting_time is how long we spent
+        waiting *after the first miss* until the batch was found.
+        """
+
         if not getattr(self, "use_cache", True):
-            return None
-        
-        for attempt in range(max_retries + 1):
+            return 0.0, None
+
+        # --- First attempt ---
+        try:
+            cached = self.cache.get(batch_key)
+            if cached:
+                return 0.0, cached  # immediate hit, no waiting
+        except Exception as e:
+            logging.warning(f"[Attempt 0] Failed to get {batch_key}: {e}")
+
+        # --- Miss: now start waiting timer ---
+        start_wait = time.perf_counter()
+
+        for attempt in range(1, max_retries + 1):
             try:
                 cached = self.cache.get(batch_key)
                 if cached:
-                    # if logger:
-                    # print(f"Cache hit for batch '{batch_key}' after {attempt} retries.")
-                    return cached
+                    waited = time.perf_counter() - start_wait
+                    return waited, cached
             except Exception as e:
-                # if logger:
-                #     logger.warning(f"[Attempt {attempt}] Failed to get batch '{batch_key}' from cache: {e}", exc_info=True)
-                # else:
-                logger.info(f"[Attempt {attempt}] Failed to get batch '{batch_key}' from cache: {e}")
+                logging.warning(f"[Attempt {attempt}] Failed to get {batch_key}: {e}")
 
-            # only sleep if we are going to retry again
             if attempt < max_retries:
                 time.sleep(retry_interval)
 
-        # If we got here, all attempts failed
-        # if logger:
-        # print(f"Cache miss for batch '{batch_key}' after {max_retries} retries.")
-        return None
+        waited = time.perf_counter() - start_wait
+        return waited, None
+
 
 
     def set_cached_batch(self, batch_key: str, data: bytes, max_retries: int = 1) -> bool:

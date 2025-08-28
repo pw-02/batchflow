@@ -5,6 +5,9 @@ batch_size: 128
 num_partitions: 1
 shuffle: true
 drop_last: false
+max_sampling_lookahead: 4
+consider_bottleneck_sensitivity: false
+use_dynamic_partition_scheduling: false
 pipeline:
       resize: [32, 32]
       normalize:

@@ -224,6 +224,8 @@ def train_loop(
                 "timestamp_utc": datetime.now(timezone.utc).isoformat(),
                 "elapsed_time_s": elapsed,
                 "cache_length": getattr(meta, "cache_length", -1),
+                "cache_polling_time":  getattr(meta, "cache_polling_time", 0.0) #time spent polling th cache
+
             }
         )
 
@@ -236,10 +238,11 @@ def train_loop(
             f" fetch:{metrics['fetch_time_s']:.2f}s |"
             f" transform:{metrics['transform_time_s']:.2f}s |"
             f" gpu:{metrics['gpu_time_s']:.2f}s |"
-            f" iter:{metrics['iteration_time_s']:.2f}s |"
+            # f" iter:{metrics['iteration_time_s']:.2f}s |"
             f" delay:{metrics['wait_for_data_time_s']:.2f}s |"
             f" elapsed:{metrics['elapsed_time_s']:.2f}s |"
             f" hit:{metrics['cache_hit']} |"
+            f" poll:{metrics['cache_polling_time']:.2f}s |"
             f" batches/s:{(global_step_count - 1) / time_since_first_step if time_since_first_step > 0 else 0:.2f} |"
          )
         if bf_client:
