@@ -79,9 +79,8 @@ def run_disdldl_simulation(
                                                    batch_size=1, 
                                                    num_partitions=num_partitions),
         cache_policy='benefit_aware',  # benefit_aware, LRU
-         use_exclusive_batch_selection=True,
-        consider_bottleneck_sensitivity=True,
-        use_substitution=True,
+        max_sampling_lookahead=0,
+        consider_bottleneck_sensitivity=False,
         use_remote_prefetching=False,
         use_dynamic_partition_scheduling=False
         )
@@ -228,7 +227,7 @@ def run_disdldl_simulation(
 
 
 if __name__ == "__main__":
-    workload = 'shufflenet_v2_x2_0_hpo_20_jobs' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
+    workload = 'shufflenet_v2_x2_0_hpo_4_jobs' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 400
     num_partitions = 1

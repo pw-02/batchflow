@@ -3,7 +3,7 @@ path: s3://imagenet1k-sdl/train/
 type: image_folder
 batch_size: 128
 num_partitions: 1
-max_sampling_lookahead: 5
+max_sampling_lookahead: 0
 consider_bottleneck_sensitivity: false
 use_dynamic_partition_scheduling: false
 shuffle: false
