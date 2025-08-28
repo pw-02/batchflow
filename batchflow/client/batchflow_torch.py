@@ -108,10 +108,11 @@ class BatchFetcherTorch(BatchFetcherBase):
         cached_batch = None
         # logger.info(f"Cache status for batch '{batch_id}': {caache_status}")
         # print(f"Cache status for batch '{batch_id}': {caache_status}")
-        if self.use_cache and caache_status != "NOT_CACHED":
-        # if self.use_cache:
+        # if self.use_cache and caache_status != "NOT_CACHED":
+        if self.use_cache:
             fetch_start = time.perf_counter()
-            cached_batch = self.get_cached_batch(batch_id, max_retries=200, retry_interval=0.1)
+            # cached_batch = self.get_cached_batch(batch_id, max_retries=200, retry_interval=0.1)
+            cached_batch = self.get_cached_batch(batch_id, max_retries=0, retry_interval=0.1)
             fetch_time = time.perf_counter() - fetch_start
 
         if cached_batch:
