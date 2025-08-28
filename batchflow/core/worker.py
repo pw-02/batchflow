@@ -307,7 +307,7 @@ class BatchProducerWorker:
             
             if not response.batch_available:
                 self.logger.info("No work available. Sleeping...")
-                time.sleep(5)
+                time.sleep(1)
                 return
             
             batch_id = response.batch.batch_id
