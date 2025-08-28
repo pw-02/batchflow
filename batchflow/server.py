@@ -261,7 +261,7 @@ def serve(cfg: DictConfig):
         pipeline=dataset_info.get("pipeline",{})
     )
 
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=8))
     pb_grpc.add_BatchFlowServiceServicer_to_server(
         BatchFlowServicer(
             dataset_cfg=dataset_cfg,
