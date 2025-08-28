@@ -36,7 +36,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             cache_port=cache_port,
             use_exclusive_batch_selection=True,
             consider_bottleneck_sensitivity=True,
-            use_substitution=False,
+            use_substitution=True,
             use_remote_prefetching=True,
             use_dynamic_partition_scheduling=False
         )
