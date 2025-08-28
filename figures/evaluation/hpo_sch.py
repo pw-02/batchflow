@@ -21,12 +21,14 @@ matplotlib.rcParams.update({
 coordl_label = "ReCoorDL"
 pytorch_label = "PyTorch"
 batchflow_label = "BatchFlow"
+optimal_label = "Optimal"
 
 # Visual map
 visual_map_plot = {
     coordl_label: {"color": "#A3B6CE"},
     pytorch_label: {"color": "black"},
     batchflow_label: {"color": "#FFA500"},
+    optimal_label: {"color": "#0D3104", "linestyle": "--" },
 }
 
 # Data (batches/sec)
@@ -36,26 +38,31 @@ results = {
         pytorch_label: 5.22950617633674,
         coordl_label: 5.47057341,
         batchflow_label: 11.1675531469462,
+        optimal_label: 26.4090197059718,
     },
     "RN18": {     # ResNet18
         pytorch_label: 5.1498374071064,
         coordl_label: 5.564041477,
         batchflow_label: 10.41296778,
+        optimal_label: 25.1886380190516,
     },
-    "N50": {     # ResNet50
+    "RN50": {     # ResNet50
         pytorch_label: 4.881022409,
         coordl_label: 5.50445282792234,
         batchflow_label: 7.747311552,
+        optimal_label: 0,
     },
     "VGG16": {   # VGG16 (already short enough)
         pytorch_label: 4.480476243,
         coordl_label: 5.20779006302233,
         batchflow_label: 6.008905707,
+        optimal_label: 0,
     },
     "ShufNV2": {  # ShuffleNetV2
         pytorch_label: 5.20210089779218,
         coordl_label: 5.64693878717824,
         batchflow_label: 9.678306899,
+        optimal_label: 0,
     },
 }
 
