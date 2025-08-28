@@ -10,7 +10,7 @@ grpc_host: "172.31.34.165"
 cache_port: 6379
 cache_host: disdl.rdior4.ng.0001.usw2.cache.amazonaws.com #"127.0.0.1"
 cache_policy: "reuse_score"
-num_workers: 6
+num_workers: 4
 # Hydra output control
 hydra:
   run:
