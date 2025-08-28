@@ -389,7 +389,7 @@ class BatchManager:
         # Last resort: allow in-progress
         if next_batch is None:
             #just get next in the job pending batches that isnt in progress
-            next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
+            next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS})
 
         if not next_batch:
             self.logger.error(f"Job {job.job_id}: No suitable batch found in pending list despite having pending batches.")
