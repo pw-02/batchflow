@@ -39,7 +39,7 @@ results = {
         pytorch_label: 5.22950617633674,
         coordl_label: 5.47057341,
         batchflow_label: 11.1675531469462,
-        batchflow_prefetch_label: 20.1317475086077,
+        batchflow_prefetch_label: 221.5514226580045,
         optimal_label: 26.4090197059718,
     },
     "RN18": {     # ResNet18
