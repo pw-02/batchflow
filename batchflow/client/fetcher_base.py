@@ -124,7 +124,7 @@ class BatchFetcherBase:
                 cached = self.cache.get(batch_key)
                 if cached:
                     # if logger:
-                    print(f"Cache hit for batch '{batch_key}' after {attempt} retries.")
+                    # print(f"Cache hit for batch '{batch_key}' after {attempt} retries.")
                     return cached
             except Exception as e:
                 # if logger:
@@ -138,7 +138,7 @@ class BatchFetcherBase:
 
         # If we got here, all attempts failed
         # if logger:
-        print(f"Cache miss for batch '{batch_key}' after {max_retries} retries.")
+        # print(f"Cache miss for batch '{batch_key}' after {max_retries} retries.")
         return None
 
 
