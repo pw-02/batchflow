@@ -1,3 +1,4 @@
+import itertools
 import logging
 import threading
 import time
@@ -70,7 +71,9 @@ class PrefetchManager:
         for job in self.jobs.values():
             if job.is_active():
                 # Only consider the first `lookahead` pending batches
-                for batch in job.pending_batches[:lookahead]:
+                # for batch in job.pending_batches[:lookahead]:
+                for batch in itertools.islice(job.pending_batches, lookahead):
+
                     if batch.cache_status in {BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS}:
                         continue
                     if batch.batch_id in seen:
