@@ -56,13 +56,13 @@ results = {
         pytorch_label: 4.480476243,
         coordl_label: 5.20779006302233,
         batchflow_label: 6.008905707,
-        optimal_label: 0,
+        optimal_label: 6.58319302538718,
     },
     "ShufNV2": {  # ShuffleNetV2
         pytorch_label: 5.20210089779218,
         coordl_label: 5.64693878717824,
         batchflow_label: 9.678306899,
-        optimal_label: 0,
+        optimal_label: 25.5160864759889,
     },
 }
 
