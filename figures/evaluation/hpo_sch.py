@@ -21,7 +21,7 @@ matplotlib.rcParams.update({
 coordl_label = "ReCoorDL"
 pytorch_label = "PyTorch"
 batchflow_label = "BatchFlow"
-optimal_label = "Optimal"
+optimal_label = "Ideal"
 
 # Visual map
 visual_map_plot = {
@@ -50,7 +50,7 @@ results = {
         pytorch_label: 4.881022409,
         coordl_label: 5.50445282792234,
         batchflow_label: 7.747311552,
-        optimal_label: 0,
+        optimal_label: 11.3112652681111,
     },
     "VGG16": {   # VGG16 (already short enough)
         pytorch_label: 4.480476243,
