@@ -2,7 +2,7 @@
 
 defaults:
   - _self_
-  - dataset: cifar10       #cifar10, imagenet
+  - dataset: imagenet       #cifar10, imagenet
   - override hydra/hydra_logging: disabled
   - override hydra/job_logging: disabled
 grpc_port: 50051

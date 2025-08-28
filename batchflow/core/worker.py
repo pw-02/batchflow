@@ -318,7 +318,7 @@ class BatchProducerWorker:
             cache_host = response.cache_host
             cache_port = response.cache_port
 
-            self.logger.info(f"Work on batch {batch_id} with {len(samples)} samples.")
+            self.logger.info(f"Prefteching batch {batch_id} with {len(samples)} samples.")
 
             if self.cache_host != cache_host or self.cache_port != cache_port:
                 self.cache_host = cache_host
