@@ -9,7 +9,8 @@ from batchflow.core.utils import S3Url
 class Dataset:
     def __init__(self, name: str, path: str, batch_size: int, num_partitions: int = 1, 
                  shuffle: bool = False, drop_last: bool = False, logger: Optional[logging.Logger] = None,
-                 preprocessing_pipeline: Optional[List[Dict[str, Any]]] = None):
+                 preprocessing_pipeline: Optional[List[Dict[str, Any]]] = None,
+                 trim_to_batches: Optional[int] = 400):
         self.name = name
         self.path = path.rstrip('/') + '/' if path.startswith("s3://") else path
         self.using_s3 = self.path.startswith("s3://")
@@ -23,7 +24,39 @@ class Dataset:
         self._classed_items = self._build_classed_items()
         self.partitions = self._create_partitions()
         self.preprocessing_pipeline = preprocessing_pipeline or []
-    
+        if trim_to_batches is not None:
+            self.trim_to_batches(trim_to_batches)
+        pass
+
+    def trim_to_batches(self, n_batches: int):
+        """
+        Trim the dataset so it only contains enough samples for n_batches.
+
+        Args:
+            n_batches (int): Number of batches to keep. 
+                             Dataset is truncated to n_batches * batch_size samples.
+        """
+        max_samples = n_batches * self.batch_size
+        if max_samples > len(self._classed_items):
+            self.logger.warning(
+                f"Requested {n_batches} batches ({max_samples} samples), "
+                f"but dataset only has {len(self._classed_items)} samples. "
+                f"Keeping full dataset instead."
+            )
+            return
+
+        # Trim classed items
+        self._classed_items = self._classed_items[:max_samples]
+        self.num_samples = len(self._classed_items)
+
+        # Rebuild partitions
+        self.partitions = self._create_partitions()
+
+        self.logger.info(
+            f"Trimmed dataset to {n_batches} batches ({self.num_samples} samples)."
+        )
+
+
     def _load_samples(self) -> Dict[str, List[str]]:
         if self.using_s3:
             return self._get_samples_from_s3()

@@ -21,14 +21,14 @@ def main(model_name):
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "hpo"
     WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "batchflow"  # batchflow, coordl, torch, tensorsocket
+    DATALOADER = "coordl"  # batchflow, coordl, torch, tensorsocket
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 1
     DEFAULT_SEED = 42
     SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
     MODEL_NAME = model_name #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
     MODEL_GPU_TIME = 0.042516984
-    NUM_TORCH_WORKERS = 4
+    NUM_TORCH_WORKERS = 1
     # Define jobs with only differing params
     jobs = [
         {"job_id": 0, "gpu": 0, "learning_rate": 0.1, "model_name": MODEL_NAME, "sim_gpu_time": MODEL_GPU_TIME},

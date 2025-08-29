@@ -17,6 +17,12 @@ import threading
 import time
 from multiprocessing import Process
 
+def get_dataload_time(cache_hit: bool) -> float:
+    if cache_hit:
+        return 0.441883589
+    return 4.241130757
+
+
 class BatchScoreUpdater:
     def __init__(self, 
                  partition_epoch_batches: Dict[Tuple[int, int], List[Batch]],
@@ -370,11 +376,6 @@ class BatchManager:
              )
         
         if self.max_sampling_lookahead <=0:
-            #just take the next batch in order
-            # for batch in job.pending_batches:
-            #     if batch.batch_id not in job.in_progress_batches:
-            #         next_batch = batch
-            #         break
             next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS})
         
         else:
@@ -383,11 +384,13 @@ class BatchManager:
                 next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED})
 
             #first try to find already cached batch
-            next_batch = find_batch_with_status({BatchCacheStatus.CACHED})
-
+            if next_batch is None:
+                next_batch = find_batch_with_status({BatchCacheStatus.CACHED})
+                
             #if none cached but there is one already in progress use it
-            if next_batch is None and in_progress:
+            # if next_batch is None and in_progress:
                 # next_batch = in_progress[0]
+            if next_batch is None:
                 next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
 
             
@@ -396,22 +399,6 @@ class BatchManager:
                 next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS})
 
 
-
-        # # Otherwise or fallback: try cached (if substitution enabled)
-        # if next_batch is None and self.use_substitution:
-        #     next_batch = find_batch_with_status({BatchCacheStatus.CACHED})
-
-        #     # if next_batch is None and in_progress:
-        #     #     next_batch = in_progress[0]
-            
-        #     # Still nothing? Try in-progress if we’ve already categorized one
-        #     if next_batch is None:
-        #         next_batch = find_batch_with_status({BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED})
-
-        # # Last resort: allow in-progress
-        # if next_batch is None:
-        #     #just get next in the job pending batches that isnt in progress
-        #     next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS})
 
         if not next_batch:
             self.logger.error(f"Job {job.job_id}: No suitable batch found in pending list despite having pending batches.")
@@ -549,7 +536,7 @@ class BatchManager:
 
             job.in_progress_batches.add(next_batch.batch_id)  # Mark batch as in progress
             if is_for_sim:
-                return next_batch.batch_id, cache_on_miss
+                return next_batch.batch_id, cache_on_miss, current_cache_status
             return next_batch, cache_on_miss, current_cache_status
     
 

@@ -1,5 +1,15 @@
 
 
+def shufflenet_v2_x2_0_hpo(num_jobs: int):
+    return {
+        f'J{i}': {'gpu_time': 0.118386892, 'start_delay': 0} for i in range(1, num_jobs + 1)
+    }
+def vgg16_hpo(num_jobs: int):
+    return {
+        f'J{i}': {'gpu_time': 0.587271165, 'start_delay': 0} for i in range(1, num_jobs + 1)
+    }
+
+
 workloads = {
     'partitioning_test': {
         'FAST': {'gpu_time':0.1, 'start_delay': 0},

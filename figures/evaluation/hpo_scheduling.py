@@ -61,7 +61,8 @@ results = {
         pytorch_label: 5.20,
         coordl_label: 5.65,
         batchflow_label: 9.68,
-        optimal_label: 25.52,
+        # optimal_label: 25.52,
+        optimal_label: 8.137,
     },
 }
 

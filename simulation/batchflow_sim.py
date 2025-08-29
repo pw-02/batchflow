@@ -54,7 +54,7 @@ def run_disdldl_simulation(
     ]
     cache = SimulatedCache(cache_capacity, eviction_policy=cache_policy) if cache_capacity and cache_capacity > 0 else None
 
-    batchflow = BatchManager(
+    batchflow:BatchManager = BatchManager(
         logger=logger,
         dataset_cfg=None,
         cache_host=None,
@@ -86,7 +86,7 @@ def run_disdldl_simulation(
             job:Job = job
             if len(job.prepared_batches) < job.max_queue:
                 if batch_id is None:
-                     batch_id, should_cache = batchflow.assign_batch_to_job(job.id)
+                     batch_id, should_cache = batchflow.assign_next_batch_to_job(job.id)
                 
                 reporter.batch_started(job.id, batch_id, time_elapsed)               
                 is_cache_hit = cache.get_batch(batch_id) if cache else False

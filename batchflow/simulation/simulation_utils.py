@@ -47,10 +47,7 @@ def save_dict_list_to_csv(dict_list, output_file):
         for data in dict_list:
             writer.writerow(data)
 
-def get_dataload_time(cache_hit: bool) -> float:
-    if cache_hit:
-        return 2.896688613
-    return 2.836423608
+
 
 def get_data_fetch_time(cache_hit: bool) -> float:
     # return 0
@@ -63,9 +60,6 @@ def get_preprocessing_time(cache_hit: bool) -> float:
     if cache_hit:
         return 0.065703283
     return 1.167296445
-
-
-
 
 
 workloads = {
