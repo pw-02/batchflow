@@ -17,7 +17,7 @@ class PrefetchManager:
                  cache_manager: CacheManager,
                  jobs: Dict[str, DLTrainingJob],
                  logger: logging.Logger,
-                 interval: float = 0.1):
+                 interval: float = 0):
         
         self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = partition_epoch_batches
         self.batch_id_to_batch = batch_id_to_batch
@@ -60,7 +60,7 @@ class PrefetchManager:
                     if seeded >= count:
                         return
     
-    def refresh_prefetch_queue(self, lookahead: int = 50):
+    def refresh_prefetch_queue(self, lookahead: int = 100):
         """Recompute which batches should be prefetched, up to `lookahead` per job."""
         seen: Set[str] = set()
         candidates: List[Tuple[float, str, Batch]] = []
