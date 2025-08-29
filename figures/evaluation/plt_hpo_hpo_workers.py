@@ -1,0 +1,99 @@
+import matplotlib.pyplot as plt
+import numpy as np
+import matplotlib
+
+# --- Typography / style ---
+matplotlib.rcParams.update({
+    "text.usetex": False,
+    "font.family": "serif",
+    "font.serif": ["Linux Libertine", "Libertine", "Times"],
+    "axes.labelsize": 11,
+    "font.size": 11,
+    "legend.fontsize": 10,
+    "xtick.labelsize": 10,
+    "ytick.labelsize": 10,
+    "axes.linewidth": 1,
+    "xtick.direction": "in",
+    "ytick.direction": "in",
+})
+
+# Labels
+coordl_label = "ReCoorDL"
+pytorch_label = "Indep"
+batchflow_label = "BatchFlow"
+optimal_label = "Ideal"
+
+# Visual map
+visual_map_plot = {
+    coordl_label: {"color": "#A3B6CE", "hatch": ""},
+    pytorch_label: {"color": "black"},
+    batchflow_label: {"color": "#EB9B07", "hatch": ".."},
+    optimal_label: {"color": "#185508", "hatch": "//"},
+}
+
+# Data
+results = {
+    "MobNV3": {"Throughput": {
+        pytorch_label: 5.866762283,
+        coordl_label: 8.674217882,
+        batchflow_label: 29.52903939,
+        optimal_label: 26.4090197059718,
+    }},
+    "RN18": {"Throughput": {
+        pytorch_label: 5.882838473,
+        coordl_label: 9.111463893,
+        batchflow_label: 29.55293648,
+        optimal_label: 25.1886380190516,
+    }},
+    "RN50": {"Throughput": {
+        pytorch_label: 5.765160491,
+        coordl_label: 9.16005427,
+        batchflow_label: 11.34041034,
+        optimal_label: 11.3112652681111,
+    }},
+    "ShufNV2": {"Throughput": {
+        pytorch_label: 5.909713327,
+        coordl_label: 9.860837808,
+        batchflow_label: 27.4404514403475,
+        optimal_label: 25.5160864759889,
+    }},
+}
+
+# --- Extract data ---
+models = list(results.keys())
+systems = [pytorch_label, coordl_label, batchflow_label, optimal_label]
+
+throughput = {
+    system: [results[m]["Throughput"][system] for m in models]
+    for system in systems
+}
+
+# --- Plot ---
+x = np.arange(len(models))
+width = 0.2  # bar width
+
+fig, ax = plt.subplots(figsize=(4.3, 2.0))  # about 50% width in LaTeX
+
+for i, system in enumerate(systems):
+    ax.bar(
+        x + (i - len(systems)/2) * width + width/2,
+        throughput[system],
+        width=width,
+        label=system,
+        color=visual_map_plot[system].get("color", None),
+        edgecolor="black",
+        hatch=visual_map_plot[system].get("hatch", None),
+        linewidth=0.8,
+    )
+
+ax.set_ylabel("Throughput (batches/sec)")
+ax.set_xticks(x)
+ax.set_xticklabels(models, rotation=30, ha="right")
+ax.legend(loc="upper left", fontsize=9, ncol=2)
+ax.grid(axis="y", linestyle="--", alpha=0.6)
+ax.set_ylim(0, max(max(throughput[s]) for s in systems) * 1.3)
+ax.set_axisbelow(True)
+
+fig.tight_layout(pad=0.3)
+plt.savefig("figures/evaluation/throughput_halfrow.pdf", bbox_inches="tight", dpi=300, transparent=True)
+plt.show()
