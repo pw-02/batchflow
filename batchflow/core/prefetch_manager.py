@@ -17,7 +17,7 @@ class PrefetchManager:
                  cache_manager: CacheManager,
                  jobs: Dict[str, DLTrainingJob],
                  logger: logging.Logger,
-                 interval: float = 0):
+                 interval: float = 0.1):
         
         self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = partition_epoch_batches
         self.batch_id_to_batch = batch_id_to_batch
