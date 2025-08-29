@@ -30,7 +30,7 @@ def main(model_name):
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "hpo"
     WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "batchflow"  # batchflow, coordl, torch, tensorsocket
+    DATALOADER = "coordl"  # batchflow, coordl, torch, tensorsocket
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 1
     DEFAULT_SEED = 42
@@ -147,6 +147,6 @@ def main(model_name):
 
 
 if __name__ == "__main__":
-    # for model_name in ["mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"]:
-    #   main(model_name)
-    main("mobilenetv3_small_075")
+    for model_name in ["mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"]:
+      main(model_name)
+    # main("mobilenetv3_small_075")
