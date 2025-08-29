@@ -388,10 +388,10 @@ class BatchManager:
                 next_batch = find_batch_with_status({BatchCacheStatus.CACHED})
                 
             #if none cached but there is one already in progress use it
-            # if next_batch is None and in_progress:
-                # next_batch = in_progress[0]
-            if next_batch is None:
-                next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
+            if next_batch is None and in_progress:
+                next_batch = in_progress[0]
+            # if next_batch is None:
+            #     next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
 
             
             #just take any batch
