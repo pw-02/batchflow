@@ -10,7 +10,7 @@ grpc_host: 172.31.34.165 #"127.0.0.1"
 cache_port: 6379
 cache_host: disdl.rdior4.ng.0001.usw2.cache.amazonaws.com #127.0.0.1 #"127.0.0.1"
 cache_policy: "reuse_score"
-num_prefetch_workers: 3
+num_prefetch_workers: 2
 use_remote_prefetching: True
 # Hydra output control
 hydra:
