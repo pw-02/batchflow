@@ -149,4 +149,4 @@ def main(model_name):
 if __name__ == "__main__":
     # for model_name in ["mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"]:
     #   main(model_name)
-      main("shufflenet_v2_x2_0")
+      main("resnet50")
