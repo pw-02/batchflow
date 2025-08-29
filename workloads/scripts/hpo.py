@@ -4,6 +4,10 @@ import time
 import shlex
 import subprocess
 from datetime import datetime, timezone
+from lightning.pytorch.core.saving import save_hparams_to_yaml
+
+from omegaconf import DictConfig, OmegaConf
+import yaml
 
 from reporting.process_reports import gen_workload_level_report
 
@@ -13,6 +17,11 @@ MONITOR_INTERVAL = "3"  # seconds, as a string
 def utc_stamp():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
 
+def load_batchflow_cfg(config_path: str) -> DictConfig:
+        """Load a saved batchflow_config.yaml as a Hydra-style DictConfig."""
+        with open(config_path, "r") as f:
+            raw_cfg = yaml.safe_load(f)
+        return OmegaConf.create(raw_cfg)  # gives you a DictConfig
 
 def main(model_name):
     started = time.perf_counter()
@@ -28,7 +37,7 @@ def main(model_name):
     SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
     MODEL_NAME = model_name #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
     MODEL_GPU_TIME = 0.042516984
-    NUM_TORCH_WORKERS = 4
+    NUM_TORCH_WORKERS = 8
     # Define jobs with only differing params
     jobs = [
         {"job_id": 0, "gpu": 0, "learning_rate": 0.1, "model_name": MODEL_NAME, "sim_gpu_time": MODEL_GPU_TIME},
@@ -41,6 +50,12 @@ def main(model_name):
     start_timestamp = utc_stamp()
     base_log_dir = os.path.join(ROOT_LOG_DIR, WORKLOAD, WORKLOAD_TYPE, DATALOADER, MODEL_NAME, start_timestamp)
     os.makedirs(base_log_dir, exist_ok=True)
+
+    if DATALOADER == "batchflow":
+        bf_config = load_batchflow_cfg("batchflow/conf/config.yaml")
+        save_hparams_to_yaml(os.path.join(base_log_dir, "batchflowh.yaml"), bf_config)
+
+
 
     # Start resource logging/heartbeat processes ---
     python_cmd = sys.executable
@@ -128,6 +143,7 @@ def main(model_name):
     print("Generating Reports...")
     gen_workload_level_report(base_log_dir, global_resource_log)
     print("Reports generated successfully. Exiting...")
+
 
 
 if __name__ == "__main__":
