@@ -17,8 +17,8 @@ logger = logging.getLogger(__name__)
 
 def get_dataload_time(cache_hit: bool) -> float:
     if cache_hit:
-        return 0.441883589
-    return 4.241130757
+        return 3.750439546
+    return 3.650946107
 
 def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: int, start_delays=None):
     """Push initial load + train events for each job."""
@@ -257,17 +257,17 @@ def run_disdldl_simulation(
 
 
 if __name__ == "__main__":
-    workload = shufflenet_v2_x2_0_hpo(num_jobs=20)
+    workload = shufflenet_v2_x2_0_hpo(num_jobs=4)
     simulation_time_sec = None
     batches_per_epoch = 399
     num_partitions = 1
-    num_torch_workers = 4
+    num_torch_workers = 8
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
     cache_capacity = 20000
     queue_size = num_torch_workers * 20000
     cache_policy = "noevict"
-    lookahead = 20 * num_torch_workers
+    lookahead = 4 * 8
 
     reporter = SimulationReporter(
         system_name="batchflow",
@@ -290,5 +290,5 @@ if __name__ == "__main__":
         queue_size=queue_size,
         reporter=reporter,
         lookahead=lookahead,
-        simulate_ideal=False
+        simulate_ideal=True
     )

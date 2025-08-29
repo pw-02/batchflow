@@ -30,7 +30,7 @@ def main(model_name):
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "hpo"
     WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "coordl"  # batchflow, coordl, torch, tensorsocket
+    DATALOADER = "batchflow"  # batchflow, coordl, torch, tensorsocket
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 1
     DEFAULT_SEED = 42
