@@ -265,7 +265,7 @@ def serve(cfg: DictConfig):
         use_dynamic_partition_scheduling=dataset_info.get("use_dynamic_partition_scheduling", False)
     )
 
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=8))
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=16))
     pb_grpc.add_BatchFlowServiceServicer_to_server(
         BatchFlowServicer(
             dataset_cfg=dataset_cfg,
