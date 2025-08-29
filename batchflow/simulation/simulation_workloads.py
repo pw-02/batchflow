@@ -2,11 +2,23 @@
 
 def shufflenet_v2_x2_0_hpo(num_jobs: int):
     return {
-        f'J{i}': {'gpu_time': 0.118386892, 'start_delay': 0} for i in range(1, num_jobs + 1)
+        f'J{i}': {'gpu_time': 0.117858082, 'start_delay': 0} for i in range(1, num_jobs + 1)
     }
 def vgg16_hpo(num_jobs: int):
     return {
         f'J{i}': {'gpu_time': 0.587271165, 'start_delay': 0} for i in range(1, num_jobs + 1)
+    }
+def resnet50_hpo(num_jobs: int):
+    return {
+        f'J{i}': {'gpu_time': 0.33606359, 'start_delay': 0} for i in range(1, num_jobs + 1)
+    }
+def mobilenetv3_hpo(num_jobs: int):
+    return {
+        f'J{i}': {'gpu_time': 0.044528408, 'start_delay': 0} for i in range(1, num_jobs + 1)
+    }
+def resnet18_hpo(num_jobs: int):
+    return {
+        f'J{i}': {'gpu_time': 0.104419951, 'start_delay': 0} for i in range(1, num_jobs + 1)
     }
 
 
