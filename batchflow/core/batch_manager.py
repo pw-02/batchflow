@@ -1,10 +1,9 @@
-import heapq
 import logging
 import random
-import threading
-from typing import Dict, List, Optional, Tuple, Any, Deque, Set
-import numpy as np
 import redis
+import numpy as np
+from typing import Dict, List, Optional, Tuple, Any, Set
+
 from batchflow.core.cache_manager import CacheManager
 from batchflow.core.dataset import Dataset
 from batchflow.core.batch import Batch, BatchCacheStatus
@@ -13,84 +12,34 @@ from batchflow.core.args import DatasetConfig
 from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
 from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.core.prefetch_manager import PrefetchManager
-import threading
+from batchflow.core.utils import DebugLock
 import time
-from multiprocessing import Process
-
-def get_dataload_time(cache_hit: bool) -> float:
-    if cache_hit:
-        return 0.441883589
-    return 4.241130757
-
-
-class BatchScoreUpdater:
-    def __init__(self, 
-                 partition_epoch_batches: Dict[Tuple[int, int], List[Batch]],
-                 jobs: Dict[str, DLTrainingJob],
-                 cache_manager: CacheManager,
-                  interval: float = 5.0, 
-                  logger=None):
-        
-        self.partition_epoch_batches = partition_epoch_batches
-        self.jobs = jobs
-        self.cache_manager = cache_manager
-        self.interval = interval
-        self.logger = logger
-        self._stop_event = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-
-
-    def start(self):
-        self.logger.info("Starting batch score updater thread...")
-        self._thread.start()
-
-    def stop(self):
-        self.logger.info("Stopping batch score updater thread...")
-        self._stop_event.set()
-        self._thread.join()
-
-    def _run(self):
-            while not self._stop_event.is_set():
-                self.recompute_scores()
-                time.sleep(self.interval)
-
-    def recompute_scores(self):
-        active_partitions = set()
-        for job in self.jobs.values():
-            if job.status == JobStatus.ACTIVE and job.current_epoch_partition is not None:
-                active_partitions.add(job.current_epoch_partition)
-        
-        for epoch_partition in active_partitions:
-            batches = self.partition_epoch_batches.get(epoch_partition, [])
-            for batch in batches:
-                batch.compute_benefit_score()
-                if batch.cache_status == BatchCacheStatus.CACHED:
-                    self.cache_manager.mark_batch_access(batch.batch_id, benefit_score=batch.benefit_score, is_cached=True)
-                
-                # if batch.benefit_score <=0:
-                #     self.cache_manager.evict_if_cached(batch.batch_id)
-                    
 
 # -------- BATCH MANAGER ----------
 class BatchManager:
     def __init__(self, 
                  logger, 
-                 dataset_cfg: DatasetConfig, 
+                 dataset_cfg: Optional[DatasetConfig] = None, 
                  cache_host=None, 
                  cache_port=None, 
                  simulated_cache: SimulatedCache = None,
                  simulate_dataset: BatchFlowSimulatedDataset = None,
-                 cache_policy='benefit_aware',  # 'benefit_aware' or 'least_recently_used'
-                 max_sampling_lookahead = 5,
-                #  use_substitution=True,  # Allow jobs to substitute batches across epochs within a partition
-                 consider_bottleneck_sensitivity=True,  # Use data bottleneck sensitivity to prioritize batches
-                 use_remote_prefetching=False,  # Allow jobs to prefetch batches from a remote cache
-                 use_dynamic_partition_scheduling=True  # Dynamically assign jobs to best partition-epoch pair
-                ):
+                 cache_policy='benefit_aware',
+                 max_sampling_lookahead=0,
+                 consider_bottleneck_sensitivity=True,
+                 use_remote_prefetching=False,
+                 use_dynamic_partition_scheduling=True):
 
-        self.max_sampling_lookahead = max_sampling_lookahead
         self.logger: logging.Logger = logger
         self.jobs: Dict[str, DLTrainingJob] = {}
+        self.max_sampling_lookahead = max_sampling_lookahead
+        self.consider_bottleneck_sensitivity = consider_bottleneck_sensitivity
+        self.use_dynamic_partition_scheduling = use_dynamic_partition_scheduling
+        self.use_remote_prefetching = use_remote_prefetching
+        self.cache_host = cache_host
+        self.cache_port = cache_port
+
+        # Dataset setup
         if dataset_cfg is None and simulate_dataset is not None:
             self.dataset = simulate_dataset
             self.logger.info("Using provided simulation dataset.")
@@ -105,41 +54,33 @@ class BatchManager:
                 preprocessing_pipeline=dataset_cfg.pipeline,
                 logger=self.logger
             )
-        self.latest_epoch_id = 0
-        self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {} # (epoch, partition) -> list of Batch
-        self.batch_id_to_batch: Dict[str, Batch] = {}  # For fast lookup
-        self.cache_host = cache_host
-        self.cache_port = cache_port
-        self.cache_policy = cache_policy
-        self.use_remote_prefetching = use_remote_prefetching
-        # self.use_substitution = use_substitution
-        self.use_dynamic_partition_scheduling = use_dynamic_partition_scheduling
-        # self.enable_exclusive_batch_selection = enable_exclusive_batch_selection
-        self.consider_bottleneck_sensitivity = consider_bottleneck_sensitivity
-        self.base_cache = simulated_cache if simulated_cache is not None else None
-        if (self.cache_host is None or self.cache_port is None) and simulated_cache is not None:
-            # self.cache = simulated_cache
-            self.cache_manager = CacheManager(base_cache=simulated_cache, 
-                                              policy=self.cache_policy,
-                                              logger=self.logger)  # For simulated cache management
+
+        # Cache setup
+        if (cache_host is None or cache_port is None) and simulated_cache is not None:
+            self.cache_manager = CacheManager(
+                base_cache=simulated_cache,
+                policy=cache_policy,
+                logger=self.logger
+            )
         else:
             redis_client = redis.StrictRedis(host=cache_host, port=cache_port)
-            self.cache_manager = CacheManager(base_cache=redis_client, policy=self.cache_policy, logger=self.logger)  # For simulated cache management
+            self.cache_manager = CacheManager(
+                base_cache=redis_client,
+                policy=cache_policy,
+                logger=self.logger
+            )
 
-        self.global_lock = threading.Lock()
+        # State
+        self.latest_epoch_id = 0
+        self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {}
+        self.batch_id_to_batch: Dict[str, Batch] = {}
+        self.global_lock = DebugLock("BatchManager.global_lock", self.logger)
+
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name} at {self.dataset.path}")
-        # self.pending_evictions = set()  # batch_ids currently being evicted
-        self.score_updater = BatchScoreUpdater(
-            partition_epoch_batches=self.partition_epoch_batches,
-            jobs=self.jobs,
-            cache_manager=self.cache_manager,
-            logger=self.logger,
-            interval=1.0  # or however often you want
-        )
-        self.score_updater.start()
-        self._create_batches_for_epoch()  # Create initial epoch
+
+        # Prefetch manager if enabled
+        self.prefetch_manager = None
         if self.use_remote_prefetching:
-              # Initialize prefetch manager
             self.prefetch_manager = PrefetchManager(
                 partition_epoch_batches=self.partition_epoch_batches,
                 batch_id_to_batch=self.batch_id_to_batch,
@@ -148,16 +89,216 @@ class BatchManager:
                 logger=self.logger
             )
             self.prefetch_manager.start(warmup_batches=50)
-        else:
-            self.prefetch_manager = None
-
-    def stop(self):
-        self.score_updater.stop()
-        if self.prefetch_manager:
-            self.prefetch_manager.stop()
+        
+        # Create initial batches
+        self._sample_batches_for_epoch()
     
+    # -------- Dataset / Batch creation --------
+    def _sample_batches_for_epoch(self):
+        """Generate batches for a new epoch and register them."""
+        self.logger.info(f"Sampling batches for epoch {self.latest_epoch_id}")
+        epoch_batch_idx = 0
+        for partition_id, indices in enumerate(self.dataset.partitions):
+            indices = list(indices)
+            if self.dataset.shuffle:
+                random.shuffle(indices)
+
+            if self.dataset.drop_last:
+                num_batches = len(indices) // self.dataset.batch_size
+            else:
+                num_batches = (len(indices) + self.dataset.batch_size - 1) // self.dataset.batch_size
+
+            batches = []
+            for part_batch_idx in range(num_batches):
+                start = part_batch_idx * self.dataset.batch_size
+                batch_indices = indices[start:start + self.dataset.batch_size]
+                if not batch_indices:
+                    continue
+                if self.dataset.drop_last and len(batch_indices) < self.dataset.batch_size:
+                    continue
+
+                batch_id = f"e{self.latest_epoch_id}_p{partition_id}_b{epoch_batch_idx}"
+                samples = self.dataset.get_samples(batch_indices)
+                batch = Batch(batch_id, self.latest_epoch_id, partition_id, batch_indices, samples)
+
+                self.batch_id_to_batch[batch_id] = batch
+                batches.append(batch)
+                epoch_batch_idx += 1
+
+            self.partition_epoch_batches[(self.latest_epoch_id, partition_id)] = batches
+
+        self.latest_epoch_id += 1
+
+    # -------- Job Management --------
+    def register_job(self, job_id: Optional[str] = None) -> str:
+        """Register a new job with the manager."""
+        with self.global_lock:
+            if not job_id:
+                job_id = f"job_{len(self.jobs) + 1}"
+            self.jobs[job_id] = DLTrainingJob(job_id)
+            return job_id
+
+    def _select_next_partition_for_job(self, job: DLTrainingJob) -> Tuple[int, int]:
+        """Pick next partition for job (dynamic or static scheduling)."""
+        # Step 1: Identify unassigned partitions for the current epoch
+        unassigned_partitions = set(range(self.dataset.num_partitions)) - job.partitions_assigned_in_current_epoch
+
+         # Step 2: If all partitions used, reset for next epoch
+        if not unassigned_partitions:
+            job.partitions_assigned_in_current_epoch = set()
+            job.num_epochs_completed += 1
+            unassigned_partitions = set(range(self.dataset.num_partitions))
+
+        # Step 3: Collect candidate (epoch, partition) pairs
+        candidates = []
+        if self.use_dynamic_partition_scheduling:
+            # Dynamic scheduling: score all eligible partition-epoch pairs
+            for (epoch_id, partition_id) in self.partition_epoch_batches:
+                if partition_id in unassigned_partitions and (epoch_id, partition_id) not in job.epoch_partitions_consumed:
+                    candidates.append((epoch_id, partition_id))
+        else:
+            # Static scheduling: pick first unassigned partition
+            next_partition_id = sorted(unassigned_partitions)[0]
+            for (epoch_id, partition_id) in self.partition_epoch_batches:
+                if partition_id == next_partition_id and (epoch_id, partition_id) not in job.epoch_partitions_consumed:
+                    candidates.append((epoch_id, partition_id))
+        # Step 3.5: No candidates? Create more batches and retry
+        if not candidates:
+            self._sample_batches_for_epoch()
+            return self._select_next_partition_for_job(job)
+        
+        def score_partition(pair: Tuple[int, int], alpha: float = 0.5):
+            epoch_id, partition_id = pair
+            batches = self.partition_epoch_batches.get(pair, [])
+            cached_count = sum(1 for b in batches if b.cache_status == BatchCacheStatus.CACHED)
+            active_job_count = sum(
+                1 for other in self.jobs.values()
+                if other is not job and other.status == JobStatus.ACTIVE and other.current_epoch_partition == pair
+            )
+            return (cached_count + alpha * active_job_count, epoch_id)
+
+        return max(candidates, key=score_partition)
+
+    def _select_next_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
+        """Choose the next batch for a job with cache-aware prioritization."""
+        if not job.pending_batches or all(b.batch_id in job.currently_processing_batches for b in job.pending_batches):
+            if job.current_epoch_partition is not None:
+                job.mark_partition_consumed()
+
+            next_epoch_partition = self._select_next_partition_for_job(job)
+            job.set_current_epoch_partition(next_epoch_partition)
+            
+            for batch in self.partition_epoch_batches[next_epoch_partition]:
+                job.add_pending_batch(batch)
+
+         # --- Selection policy ---
+        sensitivity_threshold = (
+            self.get_sensitivity_threshold(top_percent=0.8, approach="percentile")
+            if self.consider_bottleneck_sensitivity else 0.0
+        )
+
+        if self.max_sampling_lookahead <= 0:
+            candidates = list(job.not_cached_batches) + list(job.cached_batches) + list(job.cache_in_progress_batches)
+        elif job.data_bottleneck_sensitivity_score < sensitivity_threshold:
+            candidates = list(job.not_cached_batches) + list(job.cached_batches) + list(job.cache_in_progress_batches)
+        else:
+            candidates = list(job.cached_batches) + list(job.not_cached_batches) + list(job.cache_in_progress_batches)
+
+        for candidate in candidates:
+            if candidate.batch_id not in job.currently_processing_batches:
+                job.currently_processing_batches.add(candidate.batch_id)
+                next_batch = candidate
+                break
+        if not next_batch:
+            self.logger.error(f"Job {job.job_id}: No suitable batch found despite having pending batches.")
+        return next_batch
 
 
+     # -------- Batch Operations --------
+    def assign_next_batch_to_job(self, job_id: str, is_for_sim=False):
+        """Assign the next batch and return (batch, cache_on_miss, status)."""
+        with self.global_lock:
+            job = self.jobs.get(job_id)
+            next_batch = self._select_next_batch_for_job(job)
+            if not next_batch:
+                return None, False, "NONE"
+
+            current_status = next_batch.cache_status.name
+            if next_batch.cache_status in {BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS}:
+                cache_on_miss = False
+            else:
+                next_batch.mark_caching_in_progress()
+                cache_on_miss = True
+
+            return (next_batch.batch_id if is_for_sim else next_batch), cache_on_miss, current_status
+    
+    def notify_batch_consumed(self, job_id: str, batch_id: str, batch_is_cached=False):
+        """Mark a batch as consumed by a job."""
+        job = self.jobs.get(job_id)
+        batch = self.batch_id_to_batch.get(batch_id)
+        if not job or not batch:
+            return
+    
+        job.mark_batch_consumed(batch)
+        self.cache_manager.mark_batch_access(batch_id, 
+                                                benefit_score=batch.benefit_score, 
+                                                is_cached=batch_is_cached)
+        if batch_is_cached:
+            batch.mark_cached()
+        else:
+            batch.mark_not_cached()
+
+
+
+
+    def handle_cache_eviction_request(self, job_id: str, incoming_batch_id: str):
+            """Request cache eviction to admit a new batch."""
+            job = self.jobs.get(job_id)
+            incoming_batch = self.batch_id_to_batch.get(incoming_batch_id)
+            if not job or not incoming_batch:
+                return False, None
+
+            incoming_score = incoming_batch.benefit_score_if_consumed_by_job(job)
+            self.cache_manager.notify_cache_full()
+            did_evict, evicted_batch_id = self.cache_manager.maybe_evict_one(incoming_score)
+            if did_evict:
+                evicted_batch = self.batch_id_to_batch.get(evicted_batch_id)
+                if evicted_batch:
+                    evicted_batch.mark_not_cached()
+            return did_evict, evicted_batch_id
+    
+    def get_sensitivity_threshold(self, top_percent=0.9, approach='percentile'):
+        scores = sorted([job.data_bottleneck_sensitivity_score for job in self.jobs.values()], reverse=True)
+        if not scores:
+            return 0.0
+
+        if approach == 'percentile':
+            cutoff_idx = max(1, int(len(scores) * top_percent))
+            return scores[cutoff_idx - 1]
+        elif approach == 'mean':
+            return float(np.mean(scores))
+        elif approach == 'median':
+            return float(np.median(scores))
+        elif approach == 'absolute':
+            return float(top_percent)
+        else:
+            raise ValueError(f"Unknown threshold approach: {approach}")
+
+    def report_training_metrics(self, job_id: str, wait_for_data_time: List[float], gpu_time: List[float]):
+        job = self.jobs.get(job_id)
+        if not job:
+            self.logger.warning(f"Job {job_id} not found when updating performance.")
+            return
+        job.update_performance(wait_times=wait_for_data_time, gpu_times=gpu_time)
+        self.logger.debug(f"Updated performance for job {job_id}: "
+                          f"data bottleneck score={job.data_bottleneck_sensitivity_score:.3f}")
+
+    def print_job_data_bottleneck_scores(self):
+        for job in self.jobs.values():
+            if job.status == JobStatus.ACTIVE:
+                self.logger.info(f"Job {job.job_id} - Data Bottleneck Sensitivity Score: "
+                                 f"{job.data_bottleneck_sensitivity_score:.3f}")
+    
     def get_dataset_info(self) -> Dict[str, Any]:
         """Return dataset information as a dictionary."""
         return {
@@ -174,441 +315,46 @@ class BatchManager:
             'preprocessing_pipeline': self.dataset.preprocessing_pipeline
         }
 
-    def _create_batches_for_epoch(self):
-            self.logger.debug(
-                f"Creating batches for epoch {self.latest_epoch_id} (shuffle={self.dataset.shuffle}, drop_last={self.dataset.drop_last})"
-            )
-            epoch_batch_idx = 0
-            for partition_id, indices in enumerate(self.dataset.partitions):
-                indices = list(indices)  # Make a copy for shuffling
-                if self.dataset.shuffle:
-                    random.shuffle(indices)
-                if self.dataset.drop_last:
-                    num_batches = len(indices) // self.dataset.batch_size
-                else:
-                    num_batches = (len(indices) + self.dataset.batch_size - 1) // self.dataset.batch_size
-
-                batches = []
-                for part_batch_idx in range(num_batches):
-                    start = part_batch_idx * self.dataset.batch_size
-                    batch_indices = indices[start : start + self.dataset.batch_size]
-                    if not batch_indices:
-                        continue
-                    # If drop_last, skip small final batch
-                    if self.dataset.drop_last and len(batch_indices) < self.dataset.batch_size:
-                        continue
-
-                    batch_id = f"e{self.latest_epoch_id}_p{partition_id}_b{epoch_batch_idx}"
-                    samples = self.dataset.get_samples(batch_indices)
-                    batch = Batch(batch_id, self.latest_epoch_id, partition_id, batch_indices, samples)
-                    batches.append(batch)
-                    self.batch_id_to_batch[batch_id] = batch
-                    epoch_batch_idx += 1
-                self.partition_epoch_batches[(self.latest_epoch_id, partition_id)] = batches
-            self.latest_epoch_id += 1
-
-    
-
-    def _select_next_partition_for_job(self, job: DLTrainingJob) -> Optional[Tuple[int, int]]:
-        # Step 1: Identify unassigned partitions for the current epoch
-        unassigned_partitions = set(range(self.dataset.num_partitions)) - job.partitions_assigned_in_current_epoch
-
-        # Step 2: If all partitions used, reset for next epoch
-        if not unassigned_partitions:
-            job.partitions_assigned_in_current_epoch = set()
-            job.num_epochs_completed += 1
-            unassigned_partitions = set(range(self.dataset.num_partitions))
-
-        # Step 3: Collect candidate (epoch, partition) pairs
-        candidates = []
-        if  self.use_dynamic_partition_scheduling:
-            # Dynamic scheduling: score all eligible partition-epoch pairs
-            for (epoch_id, partition_id) in self.partition_epoch_batches:
-                if partition_id in unassigned_partitions and (epoch_id, partition_id) not in job.epoch_partitions_consumed:
-                    candidates.append((epoch_id, partition_id))
-        else:
-             # Static scheduling: pick first unassigned partition
-            next_partition_id = sorted(unassigned_partitions)[0]
-            for (epoch_id, partition_id) in self.partition_epoch_batches:
-                if partition_id == next_partition_id and (epoch_id, partition_id) not in job.epoch_partitions_consumed:
-                    candidates.append((epoch_id, partition_id))
-
-         # Step 3.5: No candidates? Create more batches and retry
-        if not candidates:
-            self.logger.debug(f"Job {job.job_id}: No more partitions available. Sampling more batches.")
-            self._create_batches_for_epoch()
-            return self._select_next_partition_for_job(job)  # MUST return
-
-
-        # Step 4: Define scoring function
-        def score_partition(pair: Tuple[int, int], alpha: float = 0.5) -> float:
-            epoch_id, partition_id = pair
-            batches = self.partition_epoch_batches.get(pair, [])
-            if not batches:
-                return float('-inf')
-
-            cached_count = sum(1 for b in batches if b.cache_status == BatchCacheStatus.CACHED)
-            active_job_count = sum(
-                1 for other in self.jobs.values()
-                if other is not job and
-                other.status == JobStatus.ACTIVE and
-                other.current_epoch_partition == pair
-            )
-            # sensitivity = job.data_bottleneck_sensitivity_score or 1.0
-            sensitivity = 1.0
-            score = sensitivity * (cached_count + alpha * active_job_count)
-            return score, epoch_id  # Tie-breaker: favor later epochs
-
-        # Step 5: Select best-scoring partition
-        next_partition = max(candidates, key=score_partition)
-        return next_partition
-    
-    def assign_batch_to_worker(self, worker_id: str):
-        with self.global_lock:
-            return self.prefetch_manager.assign_batch_to_worker(worker_id)
-    
-    def notify_batch_is_cached(self, batch_id: str, is_cached: bool) -> bool:
-        with self.global_lock:
-            batch = self.batch_id_to_batch.get(batch_id)
-            if batch is None:
-                self.logger.error(f"Batch {batch_id} not found in batch manager.")
-                return False
-            
-            if not is_cached:
-                batch.mark_not_cached()
-                self.cache_manager.mark_batch_access(batch_id, benefit_score=batch.benefit_score, is_cached=False)
-            else:
-                batch.mark_cached()
-                self.cache_manager.mark_batch_access(batch_id, benefit_score=batch.benefit_score, is_cached=True)
-
-
-    def register_job(self, job_id:Optional[str] = None) -> str:
-        if not job_id:
-            # Generate a new job ID if not provided
-            job_id = f"job_{len(self.jobs) + 1}"
-        self.jobs[job_id] = DLTrainingJob(job_id)
-        return job_id
-
-    def get_sensitivity_threshold(self, top_percent=0.9, approach='percentile'):
-        scores = sorted([job.data_bottleneck_sensitivity_score for job in self.jobs.values()], reverse=True)
-        threshold = None
-
-        if approach == 'percentile':
-            cutoff_idx = int(len(scores) * top_percent)
-            if cutoff_idx == 0:
-                cutoff_idx = 1
-            threshold = scores[cutoff_idx - 1]
-        elif approach == 'mean':
-            threshold = float(np.mean(scores))
-        elif approach == 'median':
-            threshold = float(np.median(scores))
-        elif approach == 'absolute':
-            threshold = float(top_percent)
-        else:
-            raise ValueError(f"Unknown threshold approach: {approach}")
-
-        # Clamp between 0.05 and 0.95 for safety
-        # threshold = max(min(threshold, 0.95), 0.05)
-
-        # Log the threshold and how many jobs are above/below
-        above = sum(s >= threshold for s in scores)
-        below = len(scores) - above
-        self.logger.debug(f"Sensitivity threshold: {threshold:.3f} | Approach: {approach} | Above: {above}, Below: {below}")
-        return threshold
-    
-    def _select_next_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
-        """Select the next batch for a job, with cache-aware substitution and bottleneck sensitivity."""
-
-        # --- Step 1: Ensure job has pending batches ---
-        if not job.pending_batches or all(b.batch_id in job.in_progress_batches for b in job.pending_batches):
-            # Mark previous partition consumed
-            if job.current_epoch_partition is not None:
-                self.logger.debug(
-                    f"Job {job.job_id}: Finished (epoch {job.current_epoch_partition[0]}, "
-                    f"partition {job.current_epoch_partition[1]})"
-                )
-                job.mark_partition_consumed()
-
-            # Assign a new partition
-            next_epoch_partition = self._select_next_partition_for_job(job)
-            job.set_current_epoch_partition(next_epoch_partition)
-            self.logger.info(
-                f"Job {job.job_id}: Assigned (epoch {job.current_epoch_partition[0]}, "
-                f"partition {job.current_epoch_partition[1]})"
-            )
-            for batch in self.partition_epoch_batches[next_epoch_partition]:
-                job.pending_batches.append(batch)
-                batch.add_waiting_job(job)
-
-        # --- Step 2: Batch categorization helper ---
-        cached, not_cached, in_progress = [], [], []
-
-        def find_batch_with_status(statuses: Set[BatchCacheStatus]) -> Optional[Batch]:
-            # Fast-path: reuse already seen
-            if BatchCacheStatus.CACHED in statuses and cached:
-                return cached[0]
-            if BatchCacheStatus.NOT_CACHED in statuses and not_cached:
-                return not_cached[0]
-            if BatchCacheStatus.IN_PROGRESS in statuses and in_progress:
-                return in_progress[0]
-
-            # Otherwise scan with lookahead
-            for i, batch in enumerate(job.pending_batches):
-                if batch.batch_id in job.in_progress_batches:
-                    continue
-                if batch.cache_status in statuses:
-                    return batch
-                if batch.cache_status == BatchCacheStatus.CACHED:
-                    cached.append(batch)
-                elif batch.cache_status == BatchCacheStatus.NOT_CACHED:
-                    not_cached.append(batch)
-                elif batch.cache_status == BatchCacheStatus.IN_PROGRESS:
-                    in_progress.append(batch)
-                if i + 1 >= self.max_sampling_lookahead:
-                    self.logger.debug(f"Reached lookahead limit of {self.max_sampling_lookahead} batches for job {job.job_id}.")
-                    break
-            return None
-
-        # --- Step 3: Selection policy ---
-        next_batch = None
-        sensitivity_threshold = (self.get_sensitivity_threshold(top_percent=0.8, approach="percentile")
-                                 if self.consider_bottleneck_sensitivity else 0.0
-             )
-        
-        if self.max_sampling_lookahead <=0:
-            next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS})
-        
-        else:
-            # Non-bottlenecked jobs prefer NOT_CACHED first
-            if job.data_bottleneck_sensitivity_score < sensitivity_threshold:
-                next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED})
-
-            #first try to find already cached batch
-            if next_batch is None:
-                next_batch = find_batch_with_status({BatchCacheStatus.CACHED})
-                
-            #if none cached but there is one already in progress use it
-            if next_batch is None and in_progress:
-                next_batch = in_progress[0]
-            # if next_batch is None:
-            #     next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED})
-
-            
-            #just take any batch
-            if next_batch is None:
-                next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS})
 
 
 
-        if not next_batch:
-            self.logger.error(f"Job {job.job_id}: No suitable batch found in pending list despite having pending batches.")
-            return None
 
-        return next_batch
-    
-    # def _select_next_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
-    #     """Select the next batch for a job, with cache-aware substitution and bottleneck sensitivity."""
-
-    #     # --- Step 1: Ensure job has pending batches ---
-    #     if not job.pending_batches or all(b.batch_id in job.in_progress_batches for b in job.pending_batches):
-    #         # Mark previous partition consumed
-    #         if job.current_epoch_partition is not None:
-    #             self.logger.debug(
-    #                 f"Job {job.job_id}: Finished (epoch {job.current_epoch_partition[0]}, "
-    #                 f"partition {job.current_epoch_partition[1]})"
-    #             )
-    #             job.mark_partition_consumed()
-
-    #         # Assign a new partition
-    #         next_epoch_partition = self._select_next_partition_for_job(job)
-    #         job.set_current_epoch_partition(next_epoch_partition)
-    #         self.logger.info(
-    #             f"Job {job.job_id}: Assigned (epoch {job.current_epoch_partition[0]}, "
-    #             f"partition {job.current_epoch_partition[1]})"
-    #         )
-    #         for batch in self.partition_epoch_batches[next_epoch_partition]:
-    #             job.pending_batches.append(batch)
-    #             batch.add_waiting_job(job)
-
-    #     # --- Step 2: Batch categorization helper ---
-    #     cached, not_cached, in_progress = [], [], []
-
-    #     def find_batch_with_status(statuses: Set[BatchCacheStatus]) -> Optional[Batch]:
-    #         # Fast-path: reuse already seen
-    #         if BatchCacheStatus.CACHED in statuses and cached:
-    #             return cached[0]
-    #         if BatchCacheStatus.NOT_CACHED in statuses and not_cached:
-    #             return not_cached[0]
-    #         if BatchCacheStatus.IN_PROGRESS in statuses and in_progress:
-    #             return in_progress[0]
-
-    #         # Otherwise scan with lookahead
-    #         for i, batch in enumerate(job.pending_batches):
-    #             if batch.batch_id in job.in_progress_batches:
-    #                 continue
-    #             if batch.cache_status in statuses:
-    #                 return batch
-    #             if batch.cache_status == BatchCacheStatus.CACHED:
-    #                 cached.append(batch)
-    #             elif batch.cache_status == BatchCacheStatus.NOT_CACHED:
-    #                 not_cached.append(batch)
-    #             elif batch.cache_status == BatchCacheStatus.IN_PROGRESS:
-    #                 in_progress.append(batch)
-    #             if i + 1 >= self.lookahead_limit:
-    #                 self.logger.debug(f"Reached lookahead limit of {self.lookahead_limit} batches for job {job.job_id}.")
-    #                 break
-    #         return None
-
-    #     # --- Step 3: Selection policy ---
-    #     next_batch = None
-    #     sensitivity_threshold = (
-    #         self.get_sensitivity_threshold(top_percent=0.8, approach="percentile")
-    #         if self.consider_bottleneck_sensitivity else 0.0
-    #     )
-
-    #     # Non-bottlenecked jobs prefer NOT_CACHED first
-    #     if job.data_bottleneck_sensitivity_score < sensitivity_threshold:
-    #         next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED})
-
-    #     # Otherwise or fallback: try cached (if substitution enabled)
-    #     if next_batch is None and self.use_substitution:
-    #         next_batch = find_batch_with_status({BatchCacheStatus.CACHED})
-
-    #         # if next_batch is None and in_progress:
-    #         #     next_batch = in_progress[0]
-            
-    #         # Still nothing? Try in-progress if we’ve already categorized one
-    #         if next_batch is None:
-    #             next_batch = find_batch_with_status({BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED})
-
-    #     # Last resort: allow in-progress
-    #     if next_batch is None:
-    #         #just get next in the job pending batches that isnt in progress
-    #         next_batch = find_batch_with_status({BatchCacheStatus.NOT_CACHED, BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS})
-
-    #     if not next_batch:
-    #         self.logger.error(f"Job {job.job_id}: No suitable batch found in pending list despite having pending batches.")
-    #         return None
-
-
-    def handle_cache_eviction_request(self, job_id: str, incoming_batch_id: str) -> Tuple[bool, Optional[str]]:
-        """Handle evicting a batch so that a new batch can be cached by a job."""
-        with self.global_lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                self.logger.error(f"Job {job_id} not found.")
-                return False, None
-        
-            incoming_batch = self.batch_id_to_batch.get(incoming_batch_id)
-            if incoming_batch is None:
-                self.logger.error(f"Batch {incoming_batch_id} not found.")
-                return False, None # No eviction done
-
-            incoming_score = incoming_batch.benefit_score_if_consumed_by_job(job)
-            self.cache_manager.notify_cache_full()  # Ensure capacity is known
-            did_evict, evicted_batch_id = self.cache_manager.maybe_evict_one(incoming_score)
-            if did_evict:
-                #update cache status of evicted batch
-                self.batch_id_to_batch.get(evicted_batch_id).mark_not_cached()
-                self.logger.debug(f"Evicted batch {evicted_batch_id} to admit batch {incoming_batch_id}.")
-            return did_evict, evicted_batch_id
-
-    def assign_next_batch_to_job(self, job_id: str, is_for_sim=False) -> Tuple[Batch, bool]:
-        """Assign the next batch to job and tell if it should be cached after creation.
-           Returns batch_id, cache_on_miss tuple."""
-        
-        with self.global_lock:
-            job = self.jobs[job_id]
-            if job is None:
-                self.logger.error(f"Job {job_id} not found.")
-                return None, False
-
-            next_batch: Batch = self._select_next_batch_for_job(job)
-            current_cache_status = next_batch.cache_status.name
-            
-            if next_batch.cache_status in {BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS}:
-                cache_on_miss = False
-            # elif next_batch.predicted_benefit_score_after_consuming(job.data_bottleneck_sensitivity_score) <= 0:
-            #     cache_on_miss = False
-            else:
-                next_batch.mark_caching_in_progress()
-                cache_on_miss = True
-
-            job.in_progress_batches.add(next_batch.batch_id)  # Mark batch as in progress
-            if is_for_sim:
-                return next_batch.batch_id, cache_on_miss, current_cache_status
-            return next_batch, cache_on_miss, current_cache_status
-    
-
-    def notify_batch_consumed(self, job_id: str, batch_id: str, batch_is_cached: bool = False):
-        """Called by jobs when they finish loading a batch."""
-        with self.global_lock:
-
-            job = self.jobs.get(job_id)
-            if job is None:
-                self.logger.error(f"Job {job_id} not found.")
-                return
-
-            consumed_batch = self.batch_id_to_batch.get(batch_id)
-            job.mark_batch_consumed(consumed_batch)
-            consumed_batch.remove_waiting_job(job)  # Remove job from waiting list and recompute benefit score
-            self.logger.debug(f"Job {job_id} consumed batch {batch_id}. "f"Benefit score updated to {consumed_batch.benefit_score:.3f}")
-            self.cache_manager.mark_batch_access(batch_id, 
-                                                benefit_score=consumed_batch.benefit_score, 
-                                                is_cached=batch_is_cached)
-            if batch_is_cached:
-                consumed_batch.mark_cached()
-            else:
-                consumed_batch.mark_not_cached()
-            
-            # if len(consumed_batch.waiting_jobs) == 0:
-            #     self.cache_manager.evict_if_cached(consumed_batch.batch_id)
-
-
-
-    def report_training_metrics(self, job_id: str, wait_for_data_time: List[float], gpu_time: List[float]):
-        """Update job performance metrics."""
-        with self.global_lock:
-            if job_id not in self.jobs:
-                self.logger.warning(f"Job {job_id} not found when updating performance.")
-                return
-            job = self.jobs[job_id]
-            job.update_performance(wait_times=wait_for_data_time, gpu_times=gpu_time)
-            self.logger.debug(f"Updated performance for job {job_id}: data bottleneck score={job.data_bottleneck_sensitivity_score:.3f}, ")
-
-
-
-    def print_job_data_bottleneck_scores(self):
-        """Print data bottleneck sensitivity scores for all active jobs."""
-        with self.global_lock:
-            for job in self.jobs.values():
-                if job.status == JobStatus.ACTIVE:
-                    self.logger.info(f"Job {job.job_id} - Data Bottleneck Sensitivity Score: {job.data_bottleneck_sensitivity_score:.3f}")
-
-# ----------- EXAMPLE USAGE ------------
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     logger = logging.getLogger("batch-manager")
-    cache_host = "localhost"  # Change as needed
-    cache_port = 6379  # Default Redis port
+    cache_host = "localhost"
+    cache_port = 6379
     dataset_cfg = DatasetConfig(
         name="cifar10",
-        type='image_folder',
-        path="s3://sdl-cifar10/train",  # change as needed
+        type="image_folder",
+        path="s3://sdl-cifar10/train",
         batch_size=128,
         num_partitions=2,
         shuffle=True,
         drop_last=False,
-        pipeline={'resize': [32, 32], 
-                  'normalize': {'mean': [0.4914, 0.4822, 0.4465], 'std': [0.247, 0.2435, 0.2616]}, 
-                  'augmentations': ['RandomHorizontalFlip', 'RandomCrop']})
+        pipeline={
+            "resize": [32, 32],
+            "normalize": {"mean": [0.4914, 0.4822, 0.4465], "std": [0.247, 0.2435, 0.2616]},
+            "augmentations": ["RandomHorizontalFlip", "RandomCrop"],
+        },
+    )
+
+    manager = BatchManager(logger, dataset_cfg, cache_host, cache_port)
+
+    # Register a job
+    job_id = manager.register_job("jobA")
+
     seen_in_epoch = set()
-    manager = BatchManager(logger,dataset_cfg, cache_host, cache_port, use_cache=False, sim_dataset=False) 
-    sample_count =0
+    sample_count = 0
     for step in range(391):
-        batchA, should_cache = manager.assign_batch_to_job("jobA")
-        sample_count += len(batchA.sample_indices) if batchA else 0
+        batchA, should_cache, status = manager.assign_next_batch_to_job(job_id)
+        if not batchA:
+            break
+        sample_count += len(batchA.sample_indices)
         seen_in_epoch.update(batchA.sample_indices)
-        print(f"Step {step}: jobA batch: {batchA.batch_id if batchA else 'None'}. Batch size: {len(batchA.sample_indices) if batchA else 0}. Total samples: {sample_count}")
-  
+        print(
+            f"Step {step}: {job_id} batch {batchA.batch_id} "
+            f"(status={status}, cache_on_miss={should_cache}) | "
+            f"Batch size: {len(batchA.sample_indices)}, Total samples: {sample_count}"
+        )

@@ -1,5 +1,4 @@
-# --- Job Class ---
-from pyparsing import deque
+from collections import deque
 
 class SimulatedDLTJob:
     def __init__(
@@ -17,11 +16,20 @@ class SimulatedDLTJob:
         self.prepared_batches = deque()
         self.num_workers = num_workers
         self.max_queue = max_queue
+
+        # --- Metrics ---
         self.total_runtime = 0.0
-        self.data_wait_time = 0.0
         self.cache_hit_count = 0
         self.cache_miss_count = 0
         self.last_gpu_end_time = 0.0
+        self.data_wait_time = 0.0
+        self.cache_poll_time = 0.0
+        self.dataload_time = 0.0   # ⬅ total dataloading time
+        self.compute_time = 0.0    # ⬅ total compute time
+        # --- Internal bookkeeping ---
+        self._batch_request_time = {}  # ⬅ batch_id → time job first requested it
+
+
 
     def __lt__(self, other):
         return self.gpu_time_per_batch < other.gpu_time_per_batch

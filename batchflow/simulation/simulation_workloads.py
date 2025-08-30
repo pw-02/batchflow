@@ -21,6 +21,14 @@ def resnet18_hpo(num_jobs: int):
         f'J{i}': {'gpu_time': 0.104419951, 'start_delay': 0} for i in range(1, num_jobs + 1)
     }
 
+def cnn_nas():
+    return {
+        'MOBILENET': {'gpu_time': 0.044663904, 'start_delay': 0},
+        'RESNET18': {'gpu_time': 0.104419951, 'start_delay': 0},
+        'RESNET50': {'gpu_time': 0.33606359, 'start_delay': 0},
+        'VGG16': {'gpu_time': 0.587271165, 'start_delay': 0},
+    }
+
 
 workloads = {
     'partitioning_test': {

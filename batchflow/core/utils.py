@@ -7,6 +7,42 @@ import logging
 import sys
 
 
+import threading, time, logging
+
+import logging
+logger = logging.getLogger("simulation")  # same name, same handlers
+
+
+class DebugLock:
+    def __init__(self, name="global_lock", logger=None):
+        self._lock = threading.Lock()
+        self._name = name
+        self.logger: logging.Logger = logger
+        #test logger is working
+        self.logger.debug(f"[{self._name}] initialized")
+
+    def acquire(self, *args, **kwargs):
+        self.logger.debug(f"[{self._name}] waiting by {threading.current_thread().name}")
+        start = time.time()
+        got = self._lock.acquire(*args, **kwargs)
+        dur = time.time() - start
+        if got:
+            self.logger.debug(f"[{self._name}] acquired by {threading.current_thread().name} after {dur:.6f}s wait")
+        return got
+
+    def release(self):
+        self.logger.debug(f"[{self._name}] released by {threading.current_thread().name}")
+        return self._lock.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.release()
+
+
+
 class S3Url(object):
     def __init__(self, url):
         self._parsed = urlparse(url, allow_fragments=False)

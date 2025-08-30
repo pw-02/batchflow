@@ -381,8 +381,9 @@ def main(cfg: DictConfig):
     )
 
     logger = logging.getLogger("worker")
-    num_workers = cfg.get("num_workers", 4)  # add this to config
-
+    num_workers = cfg.get("num_prefetch_workers", None)  # add this to config
+    if num_workers is None or num_workers < 1:
+        raise ValueError("num_prefetch_workers must be set to a positive integer in the config.")
     procs = []
     for i in range(num_workers):
         p = Process(target=run_worker, args=(cfg, i))

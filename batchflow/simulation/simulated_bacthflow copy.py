@@ -1,73 +1,71 @@
 import heapq
 import logging
-from typing import Dict, List
+import time
+from typing import Dict, List, Optional
 
-import numpy as np
 from batchflow.core.batch_manager import BatchManager
 from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
 from batchflow.simulation.simulated_cache import SimulatedCache
-from batchflow.simulation.simulated_dlt_job import SimulatedDLTJob as Job 
-from batchflow.simulation.simulation_reporter import SimulationReporter
-from batchflow.simulation.simulation_workloads import workloads
-from batchflow.simulation.simulation_utils import (
-    get_data_fetch_time,
-    get_preprocessing_time,
-    setup_logging,
-    get_dataload_time
-)
+from batchflow.simulation.simulated_dlt_job import SimulatedDLTJob as Job
+from batchflow.simulation.simulation_workloads import *
+from batchflow.simulation.simulation_utils import setup_logging
 
-# --- Logging Setup (to both file and console) ---
+# --- Logging Setup ---
 setup_logging()
 logger = logging.getLogger(__name__)
 
 
-def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: int, start_delays=None):
-    event_id = event_id_start
-    if start_delays is None:
-        start_delays = [0 for _ in jobs]
-    for job, delay in zip(jobs, start_delays):
-        for worker_idx in range(job.num_workers):
-            heapq.heappush(event_queue, (delay, "worker_load_batch", event_id, (job, None, worker_idx)))
-            event_id += 1
-        heapq.heappush(event_queue, (delay, "train_batch", event_id, (job,)))
-        event_id += 1
-    return event_id
+def get_dataload_time(cache_hit: bool) -> float:
+    """Return simulated dataload time depending on cache hit."""
+    return 0.616472761 if cache_hit else 5.599184783
 
 
 def try_cache_with_eviction(batch_manager: BatchManager, cache: SimulatedCache, job_id, batch_id, max_retries=3):
-    """Try to cache, and if full, request eviction and retry."""
-    for attempt in range(max_retries):
-        did_cached, evicted_id = cache.put_batch(batch_id)
-        if did_cached:
+    """Attempt to insert batch into cache. If full, request eviction."""
+    for _ in range(max_retries):
+        did_cache, evicted_id = cache.put_batch(batch_id)
+        if did_cache:
             return True
-        # Cache is full, request eviction
         evict_ok, evicted_id = batch_manager.handle_cache_eviction_request(job_id, batch_id)
         if evicted_id:
-            pass
+            logger.debug(f"Evicted {evicted_id} to insert {batch_id}")
         if not evict_ok:
-            # Could not evict, bail early
             break
     return False
 
 
+def schedule_initial_events(jobs: List[Job], event_queue: List, event_id_start: int, start_delays=None):
+    """Push initial load + train events for each job."""
+    event_id = event_id_start
+    if start_delays is None:
+        start_delays = [0] * len(jobs)
+
+    for job, delay in zip(jobs, start_delays):
+        # Schedule initial worker loads
+        for worker_idx in range(job.num_workers):
+            heapq.heappush(event_queue, (delay, "worker_load_batch", event_id, (job, None, None, worker_idx)))
+            event_id += 1
+        # Schedule first training step
+        heapq.heappush(event_queue, (delay, "train_batch", event_id, (job,)))
+        event_id += 1
+
+    return event_id
+
+
+# ---------------- Simulation ----------------
 def run_disdldl_simulation(
     workload: str,
     batches_per_epoch: int,
     epochs_per_job: int,
     num_partitions: int,
     num_torch_workers: int,
-    hourly_compute_cost: float,
     cache_capacity: int,
-    simulation_time_sec: int = None,
-    queue_size: int = 1,
-    # cache_policy = 'noevict',  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
-    reporter: SimulationReporter = None
+    simulation_time_sec: Optional[int] = None,
+    lookahead: int = 0,
+    simulate_ideal: bool = False
 ):
-    
+    # --- Setup ---
     cache = SimulatedCache(cache_capacity) if cache_capacity and cache_capacity > 0 else None
-
-    # batch_access_counter_tracker
-    batch_access_counter = {}
 
     batchflow = BatchManager(
         logger=logger,
@@ -75,187 +73,194 @@ def run_disdldl_simulation(
         cache_host=None,
         cache_port=None,
         simulated_cache=cache,
-        simulate_dataset=BatchFlowSimulatedDataset(samples_per_class=batches_per_epoch,
-                                                   batch_size=1, 
-                                                   num_partitions=num_partitions),
-        cache_policy='benefit_aware',  # benefit_aware, LRU
-        max_sampling_lookahead=0,
-        consider_bottleneck_sensitivity=False,
-        use_remote_prefetching=False,
-        use_dynamic_partition_scheduling=False
-        )
-    
+        simulate_dataset=BatchFlowSimulatedDataset(
+            samples_per_class=batches_per_epoch,
+            batch_size=1,
+            num_partitions=num_partitions,
+        ),
+        cache_policy="benefit_aware",
+        max_sampling_lookahead=lookahead,
+    )
+
+    # Job setup
     batches_per_job = batches_per_epoch * epochs_per_job
-    job_configs:Dict = workloads[workload]
+    if isinstance(workload, str):
+        job_configs: Dict = workloads[workload]
+    elif callable(workload):
+        job_configs = workload()
+    elif isinstance(workload, dict):
+        job_configs = workload
+    else:
+        raise ValueError(f"Invalid workload type: {type(workload)}")
+
     jobs: List[Job] = []
     start_delays = []
     for model_name, config in job_configs.items():
-        gpu_time = config['gpu_time']
-        start_delay = config.get('start_delay', 0.0)
-        jobs.append(Job(
-            id=model_name,
-            gpu_time_per_batch=gpu_time,
-            batches_per_job=batches_per_job,
-            num_workers=num_torch_workers,
-            max_queue=queue_size,
-        ))
+        jobs.append(
+            Job(
+                id=model_name,
+                gpu_time_per_batch=config["gpu_time"],
+                batches_per_job=batches_per_job,
+                num_workers=num_torch_workers,
+                max_queue=num_torch_workers * 2,
+            )
+        )
         batchflow.register_job(model_name)
-        start_delays.append(start_delay)
-    
+        start_delays.append(config.get("start_delay", 0.0))
+
+    # Initial events
     event_queue = []
     event_id = schedule_initial_events(jobs, event_queue, 0, start_delays=start_delays)
 
+    batch_access_counter = {}
     time_elapsed = 0.0
 
+    # Timing accumulators
+    timings = {
+        "heap_pop": 0.0,
+        "worker_load": 0.0,
+        "batch_ready": 0.0,
+        "train_batch": 0.0,
+    }
+
+    # ---------------- Main Event Loop ----------------
     while event_queue:
+        t0 = time.perf_counter()
         time_elapsed, event_type, eid, payload = heapq.heappop(event_queue)
-        # Early stop if time or all jobs done
-        if simulation_time_sec is not None and time_elapsed > simulation_time_sec:
-            logger.info(f"Simulation stopped at {time_elapsed:.2f}s due to time limit.")
+        timings["heap_pop"] += time.perf_counter() - t0
+
+        # Stop conditions
+        if simulation_time_sec and time_elapsed > simulation_time_sec:
+            logger.info(f"Stopped at {time_elapsed:.2f}s due to time limit.")
             break
-        if batches_per_job and all(job.num_batches_processed >= batches_per_job for job in jobs):
-            logger.info(f"Simulation stopped at {time_elapsed:.2f}s as all jobs reached their batch limit.")
+        if all(job.is_complete for job in jobs):
+            logger.info(f"Stopped at {time_elapsed:.2f}s, all jobs finished.")
             break
 
         if event_type == "worker_load_batch":
-            job, batch_id, worker_idx = payload
-            job:Job = job
+            t1 = time.perf_counter()
+            job, batch_id, batch_cache_status, worker_idx = payload
+            job: Job = job
+            if not job.is_complete and job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
+                if len(job.prepared_batches) < job.max_queue:
+                    if batch_id is None:
+                        batch_id, should_cache, batch_cache_status = batchflow.assign_next_batch_to_job(job.id, is_for_sim=True)
+                        job._batch_request_time[batch_id] = time_elapsed
 
-            if len(job.prepared_batches) < job.max_queue:
-                if batch_id is None:
-                     batch_id, should_cache = batchflow.assign_next_batch_to_job(job.id, is_for_sim=True)
-                
-                reporter.batch_started(job.id, batch_id, time_elapsed)               
-                
-                is_cache_hit = cache.get_batch(batch_id) if cache else False
-                logger.debug(f"{job.id}: Worker {worker_idx} loading batch {batch_id} at {time_elapsed:.2f}s (cache hit: {is_cache_hit})")
-                # dataload_time = get_data_fetch_time(is_cache_hit) + get_preprocessing_time(is_cache_hit)
-                dataload_time = get_dataload_time(is_cache_hit)
-                
-                job.cache_hit_count += 1 if is_cache_hit else 0
-                
-                heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, should_cache, worker_idx)))
-                event_id += 1
-                reporter.batch_loaded(job.id, batch_id, is_cache_hit, time_elapsed + dataload_time)
-            else:
-                logger.debug(f"{job.id}: Worker {worker_idx} queue full (len={len(job.prepared_batches)}/{job.max_queue}) at {time_elapsed:.2f}s, retrying soon")
-                heapq.heappush(event_queue, (time_elapsed + 0.1, "worker_load_batch", event_id, (job, batch_id, worker_idx)))
-                event_id += 1
+                    is_cache_hit = True if simulate_ideal else (cache.get_batch(batch_id) if cache else False)
+
+                    if not is_cache_hit and batch_cache_status != "NOT_CACHED":
+                        poll_interval = 0.05
+                        job.cache_poll_time += poll_interval
+                        heapq.heappush(
+                            event_queue,
+                            (time_elapsed + poll_interval, "worker_load_batch", event_id, (job, batch_id, batch_cache_status, worker_idx)),
+                        )
+                        event_id += 1
+                    else:
+                        dataload_time = get_dataload_time(is_cache_hit)
+                        if is_cache_hit:
+                            job.cache_hit_count += 1
+                        else:
+                            job.cache_miss_count += 1
+                        heapq.heappush(
+                            event_queue,
+                            (time_elapsed + dataload_time, "batch_ready", event_id, (job, batch_id, should_cache, worker_idx)),
+                        )
+                        event_id += 1
+            timings["worker_load"] += time.perf_counter() - t1
 
         elif event_type == "batch_ready":
+            t2 = time.perf_counter()
             job, batch_id, should_cache, worker_idx = payload
-            logger.debug(f"{job.id}: Worker {worker_idx}  batch {batch_id} ready at {time_elapsed:.2f}s ")
-            job.prepared_batches.append((batch_id, time_elapsed))
-            
-            if should_cache:
-                # cache.put_batch(batch_id)  # Add to cache
-                try_cache_with_eviction(batchflow, cache, job.id, batch_id, max_retries=3)
-
-                # logger.debug(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
-
-            batchflow.notify_batch_consumed(job.id, batch_id, cache.exists(batch_id) if cache else False)
-
-            # Worker loads next batch if total batches won't exceed
-            if job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
-                heapq.heappush(event_queue, (time_elapsed, "worker_load_batch", event_id, (job, None, worker_idx)))
-                event_id += 1
+            if not job.is_complete:
+                request_time = job._batch_request_time.pop(batch_id, time_elapsed)
+                elapsed = time_elapsed - request_time
+                job.dataload_time += elapsed
+                job.prepared_batches.append((batch_id, time_elapsed))
+                if should_cache:
+                    try_cache_with_eviction(batchflow, cache, job.id, batch_id)
+                batchflow.notify_batch_consumed(job.id, batch_id, cache.exists(batch_id) if cache else False)
+                if job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
+                    heapq.heappush(event_queue, (time_elapsed, "worker_load_batch", event_id, (job, None, None, worker_idx)))
+                    event_id += 1
+            timings["batch_ready"] += time.perf_counter() - t2
 
         elif event_type == "train_batch":
+            t3 = time.perf_counter()
             job, = payload
-            
-            if job.prepared_batches and job.num_batches_processed < job.batches_per_job:
-                batch_id, batch_loaded_time = job.prepared_batches.popleft()
-                gpu_start_time = max(job.last_gpu_end_time, batch_loaded_time)
-                gpu_idle_time = max(0, batch_loaded_time - job.last_gpu_end_time)
-                gpu_end_time = gpu_start_time + job.gpu_time_per_batch
-                job.data_wait_time += gpu_idle_time if job.num_batches_processed > 0 else 0
-                reporter.batch_processed(job.id, batch_id, gpu_start_time, gpu_end_time, gpu_idle_time, len(cache) if cache else 0)
+            if not job.is_complete:
+                if job.prepared_batches:
+                    batch_id, batch_loaded_time = job.prepared_batches.popleft()
+                    gpu_start = max(job.last_gpu_end_time, batch_loaded_time)
+                    gpu_idle = max(0, batch_loaded_time - job.last_gpu_end_time)
+                    gpu_end = gpu_start + job.gpu_time_per_batch
+                    job.data_wait_time += gpu_idle
+                    job.last_gpu_end_time = gpu_end
+                    job.num_batches_processed += 1
+                    job.total_runtime = gpu_end
+                    job.compute_time += job.gpu_time_per_batch
+                    batch_access_counter[batch_id] = batch_access_counter.get(batch_id, 0) + 1
+                    batchflow.report_training_metrics(job.id, [gpu_idle], [job.gpu_time_per_batch])
+                    if not job.is_complete:
+                        heapq.heappush(event_queue, (gpu_end, "train_batch", event_id, (job,)))
+                        event_id += 1
+                else:
+                    heapq.heappush(event_queue, (time_elapsed + 0.01, "train_batch", event_id, (job,)))
+                    event_id += 1
+            timings["train_batch"] += time.perf_counter() - t3
 
-                # Update batch access counter
-                if batch_id not in batch_access_counter:
-                    batch_access_counter[batch_id] = 0
-                batch_access_counter[batch_id] += 1
-
-                if batch_access_counter[batch_id] == len(job_configs):
-                    cache.remove_batch(batch_id)
-
-                batchflow.report_training_metrics(
-                    job_id=job.id,
-                    wait_for_data_time=[gpu_idle_time],
-                    gpu_time=[job.gpu_time_per_batch]
-                )
-                job.last_gpu_end_time = gpu_end_time
-                job.num_batches_processed += 1
-                job.total_runtime = gpu_end_time
-                
-                heapq.heappush(event_queue, (gpu_end_time, "train_batch", event_id, (job,)))
-                event_id += 1
-                logger.debug(
-                    f"{job.id}: Finished processing batch {batch_id} at {gpu_end_time:.2f}s (processed {job.num_batches_processed}/{job.batches_per_job})"
-                )
-            else:
-                heapq.heappush(event_queue, (time_elapsed + 0.01, "train_batch", event_id, (job,)))
-                event_id += 1
-
-
+    # ---------------- Summary ----------------
     print("\n=== Simulation Summary ===")
-    aggregate_throughput = 0.0
+    total_throughput = 0.0
     system_total_time = max((job.total_runtime for job in jobs), default=0)
-    max_cache_size= cache.max_size_used
+    max_cache_size = getattr(cache, "max_size_used", len(cache) if cache else 0)
+
     for job in jobs:
-        job.cache_miss_count = job.num_batches_processed - job.cache_hit_count
-        throughput = job.num_batches_processed / job.total_runtime if job.total_runtime > 0 else 0
-        aggregate_throughput += throughput
-        print(
-            f"Job {job.id} | Batches: {job.num_batches_processed} | "
-            f"Total time: {job.total_runtime:.2f}s | "
-            f"Throughput: {throughput:.3f} batches/sec | "
-            f"Cache hits: {job.cache_hit_count} | Misses: { job.num_batches_processed - job.cache_hit_count} | "
-            f"Data wait: {job.data_wait_time:.2f}s"
-        )
-   
-    print(
-        "\n=== System Summary ===\n"
-        f"Aggregate throughput: {aggregate_throughput:.3f} batches/sec | "
-        f"Max cache size: {max_cache_size} | "
-        f"Batches processed: {sum(job.num_batches_processed for job in jobs)} | "
-        f"Cache hits: {sum(job.cache_hit_count for job in jobs)} | "
-        f"\n----------------------------------------------\n"
-    )
-    # batchflow.print_job_data_bottleneck_scores()
-    reporter.finalize_job_reports()
+        th = job.num_batches_processed / job.total_runtime if job.total_runtime > 0 else 0
+        total_throughput += th
+        print(f"Job {job.id} | Batches: {job.num_batches_processed} | "
+              f"Time: {job.total_runtime:.2f}s | Thput: {th:.3f}/s | "
+              f"Hits: {job.cache_hit_count} | Misses: {job.cache_miss_count} | "
+              f"Wait: {job.data_wait_time:.2f}s | "
+              f"Cache Poll: {job.cache_poll_time:.2f}s")
+
+    print("\n=== System Summary ===")
+    print(f"Throughput: {total_throughput:.3f}/s | "
+          f"Batches: {sum(job.num_batches_processed for job in jobs)} | "
+          f"Hits/Misses: {sum(j.cache_hit_count for j in jobs)}, {sum(j.cache_miss_count for j in jobs)} | "
+          f"Stall: {sum(j.data_wait_time for j in jobs):.2f}s | "
+          f"Cache Poll: {sum(j.cache_poll_time for j in jobs):.2f}s | "
+          f"Max Cache: {max_cache_size} | "
+          f"Hit Rate: {(sum(j.cache_hit_count for j in jobs) / max(1,sum(j.num_batches_processed for j in jobs))*100):.2f}%")
+
+    # ---------------- Timing Report ----------------
+    print("\n=== Timing Profile ===")
+    total_time = sum(timings.values())
+    for k, v in timings.items():
+        pct = (v / total_time * 100) if total_time > 0 else 0
+        print(f"{k:12s}: {v:.4f}s ({pct:.1f}%)")
 
 
 if __name__ == "__main__":
-    workload = 'shufflenet_v2_x2_0_hpo_4_jobs' #imagenet_128_mobilenet, 'partitioning_test', 'imagenet_128_nas', 'imagenet_128_nas_cache'
-    simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
+    workload = cnn_nas()
+    simulation_time_sec = None
     batches_per_epoch = 400
     num_partitions = 1
     num_torch_workers = 4
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
-    cache_capacity = 20000  # Set to e.g. np.inf for unlimited
-    queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
-    cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
-
-    reporter = SimulationReporter(
-        system_name='batchflow',
-        workload=workload,
-        cache_capacity=cache_capacity,
-        epochs_per_job=epochs_per_job,
-        batches_per_epoch=batches_per_epoch,
-        num_torch_workers=num_torch_workers
-    )
+    cache_capacity = 20000
+    cache_policy = "noevict"
+    lookahead = 0
     run_disdldl_simulation(
         workload=workload,
         batches_per_epoch=batches_per_epoch,
         epochs_per_job=epochs_per_job,
         num_partitions=num_partitions,
         num_torch_workers=num_torch_workers,
-        hourly_compute_cost=hourly_ec2_cost,
         cache_capacity=cache_capacity,
         simulation_time_sec=simulation_time_sec,
-        queue_size=queue_size,
-        # cache_policy=cache_policy,
-        reporter=reporter
+        lookahead=lookahead,
+        simulate_ideal=False
     )

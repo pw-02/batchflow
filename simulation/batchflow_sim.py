@@ -59,8 +59,7 @@ def run_disdldl_simulation(
         dataset_cfg=None,
         cache_host=None,
         cache_port=None,
-        use_cache=cache is not None,
-        sim_cache=cache,
+        simulated_cache=cache,
         sim_dataset=BatchFlowSimulatedDataset(
             samples_per_class=batches_per_epoch,
             batch_size=1, # Each batch is a single sample for simulation
