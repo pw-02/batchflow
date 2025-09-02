@@ -35,6 +35,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             dataset_cfg=dataset_cfg,
             cache_host=cache_host,
             cache_port=cache_port,
+            cache_policy=cache_policy,
             max_sampling_lookahead=dataset_cfg.max_sampling_lookahead,
             consider_bottleneck_sensitivity=dataset_cfg.consider_bottleneck_sensitivity,
             use_remote_prefetching=use_remote_prefetching,
@@ -56,7 +57,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         
     def GetDatasetInfo(self, request, context):
         try:
-            dataset_info = self.batch_manager.get_dataset_info()
+            dataset_info = self.batch_manager.dataset.get_details()
             if not dataset_info:
                 msg = "Dataset information is not available."
                 self.logger.warning(msg)
@@ -64,11 +65,12 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             return pb.DatasetInfo(
                 name=dataset_info["name"],
                 location=dataset_info["path"],
+                pipeline_json = json.dumps(OmegaConf.to_container(dataset_info["preprocessing_pipeline"], resolve=True)),
+                use_compression=dataset_info["use_compression"],
                 num_samples=dataset_info["num_samples"],
                 num_batches=dataset_info["num_batches"],
-                cache_host=dataset_info["cache_host"],
-                cache_port=dataset_info["cache_port"],
-                pipeline_json = json.dumps(OmegaConf.to_container(dataset_info["preprocessing_pipeline"], resolve=True))
+                cache_host=dataset_info[self.cache_host],
+                cache_port=dataset_info[self.cache_port],
             )
         except Exception as e:
             self.logger.error(f"Error retrieving dataset info: {e}", exc_info=True)
@@ -260,9 +262,11 @@ def serve(cfg: DictConfig):
         shuffle=dataset_info.get("shuffle"),
         drop_last=dataset_info.get("drop_last"),
         pipeline=dataset_info.get("pipeline", {}),
+        trim_to_batches=dataset_info.get("trim_to_batches", None),
         max_sampling_lookahead=dataset_info.get("max_sampling_lookahead", 0),
         consider_bottleneck_sensitivity=dataset_info.get("consider_bottleneck_sensitivity", False),
-        use_dynamic_partition_scheduling=dataset_info.get("use_dynamic_partition_scheduling", False)
+        use_dynamic_partition_scheduling=dataset_info.get("use_dynamic_partition_scheduling", False),
+        use_compression=dataset_info.get("use_compression", True)
     )
 
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=16))

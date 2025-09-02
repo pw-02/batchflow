@@ -57,6 +57,7 @@ class BatchFlowClient:
         batches_per_epoch = dataset_info.num_batches
         transform_dict = json.loads(dataset_info.pipeline_json)
         dataset_path = dataset_info.location
+        use_compression = dataset_info.use_compression
 
         torch_dataset = BatchFlowTorchDataset(
             job_id=self.job_id,
@@ -65,6 +66,7 @@ class BatchFlowClient:
             grpc_port=self.grpc_port,
             cache_host=cache_host,
             cache_port=cache_port,
+            use_compression=use_compression,
             transform_dict=transform_dict,
             batches_per_epoch=batches_per_epoch
         )

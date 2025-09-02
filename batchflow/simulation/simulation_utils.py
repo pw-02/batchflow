@@ -9,36 +9,6 @@ import csv
 # --- Logging Setup ---
 import logging, sys
 
-def setup_logger(name: str,
-                 log_file: str = "simulation.log",
-                 level=logging.INFO) -> logging.Logger:
-    """
-    Configure a logger with both console + file output.
-    Console shows INFO+, file stores DEBUG+.
-    """
-    logger = logging.getLogger(name)
-    logger.setLevel(level)
-    logger.propagate = False  # prevent double logging to root
-
-    if not logger.hasHandlers():
-        formatter = logging.Formatter(
-            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-        )
-
-        # Console handler (INFO+)
-        ch = logging.StreamHandler(sys.stdout)
-        ch.setLevel(level)
-        ch.setFormatter(formatter)
-        logger.addHandler(ch)
-
-        # File handler (DEBUG+)
-        if log_file:
-            fh = logging.FileHandler(log_file, mode="w", encoding="utf-8")
-            fh.setLevel(level)
-            fh.setFormatter(formatter)
-            logger.addHandler(fh)
-
-    return logger
 
 # Creat
 

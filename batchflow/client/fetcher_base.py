@@ -19,6 +19,7 @@ class BatchFetcherBase:
     def __init__(self, 
                  job_id, 
                  dataset_path,
+                 use_compression,
                  grpc_host, 
                  grpc_port,
                  cache_host, 
@@ -29,7 +30,7 @@ class BatchFetcherBase:
         self.grpc_port = grpc_port
         self.cache_host = cache_host
         self.cache_port = cache_port
-        self.use_compression = True
+        self.use_compression = use_compression
         self.use_cache = bool(cache_host and cache_port)
         self.s3_client = None
         # logger = logging.getLogger(__name__)
@@ -236,16 +237,3 @@ class BatchFetcherBase:
 
     def fetch_batch(self) -> dict:
         raise NotImplementedError("Subclasses must implement fetch_batch()")
-    
-    def get_dataset_info(self) -> dict:
-        """Fetch dataset information from the server."""
-        request = mbaas_pb2.DatasetInfoRequest(job_id=self.job_id)
-        response = self._stub.GetDatasetInfo(request)
-        return {
-            "dataset_name": response.dataset_name,
-            "dataset_path": response.path,
-            "num_samples": response.num_samples,
-            "num_classes": response.num_classes,
-            "batch_size": response.batch_size,
-            "num_partitions": response.num_partitions,
-        }

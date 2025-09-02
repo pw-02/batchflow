@@ -31,11 +31,13 @@ class DataloadMetrics:
 class BatchFetcherTorch(BatchFetcherBase):
     """Fetcher that retrieves, transforms, and caches batches for PyTorch training."""
 
-    def __init__(self, *args, transform: Optional[Dict[str, Any]] = None, **kwargs):
+    def __init__(self, *args, transform: Optional[Dict[str, Any]] = None,
+                 use_compression: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
         self.transform = (
             self.build_transforms_from_dict(transform) if transform else (lambda x: x)
         )
+        self.use_compression = use_compression
 
     def deserialize(self, data: bytes) -> Tuple[torch.Tensor, torch.Tensor]:
         """Decompress and load a batch from bytes."""
@@ -176,6 +178,7 @@ class BatchFlowTorchDataset(IterableDataset):
         grpc_port: int,
         cache_host: str,
         cache_port: int,
+        use_compression: bool,
         transform_dict: Optional[Dict[str, Any]],
         batches_per_epoch: int,
     ):
@@ -184,6 +187,7 @@ class BatchFlowTorchDataset(IterableDataset):
         self.fetcher_args = {
             "job_id": job_id,
             "dataset_path": dataset_path,
+            "use_compression": use_compression,
             "grpc_host": grpc_host,
             "grpc_port": grpc_port,
             "cache_host": cache_host,
@@ -192,8 +196,9 @@ class BatchFlowTorchDataset(IterableDataset):
 
     def __iter__(self) -> Iterator[Tuple[Tuple[torch.Tensor, torch.Tensor], DataloadMetrics]]:
         worker_info = get_worker_info()
-        fetcher = BatchFetcherTorch(**self.fetcher_args, transform=self.transform_dict)
-        
+        fetcher = BatchFetcherTorch(**self.fetcher_args, transform=self.transform_dict,
+                                    use_compression=self.use_compression)
+
         if worker_info is None:
             start, end = 0, self.batches_per_epoch
         else:

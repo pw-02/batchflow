@@ -64,35 +64,36 @@ class S3Url(object):
 
 
 
-
-def setup_logger(name, log_file=None, level=logging.INFO):
-    """Set up a logger that logs to both console and file (if given)."""
+def setup_logger(name: str,
+                 log_file: str = "batchflow.log",
+                 level=logging.INFO) -> logging.Logger:
+    """
+    Configure a logger with both console + file output.
+    Console shows INFO+, file stores DEBUG+.
+    """
     logger = logging.getLogger(name)
     logger.setLevel(level)
-    logger.propagate = False
-    # logger.propagate = False  
-    # Prevent duplicated logs if called multiple times
+    logger.propagate = False  # prevent double logging to root
+
     if not logger.hasHandlers():
         formatter = logging.Formatter(
             "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
         )
 
-        # Console handler
+        # Console handler (INFO+)
         ch = logging.StreamHandler(sys.stdout)
+        ch.setLevel(level)
         ch.setFormatter(formatter)
-        ch.stream.reconfigure(encoding='utf-8')  # Python 3.7+
-
         logger.addHandler(ch)
 
-        # File handler
+        # File handler (DEBUG+)
         if log_file:
-            fh = logging.FileHandler(log_file)
+            fh = logging.FileHandler(log_file, mode="w", encoding="utf-8")
+            fh.setLevel(level)
             fh.setFormatter(formatter)
             logger.addHandler(fh)
 
     return logger
-
-
 
 
 

@@ -106,6 +106,7 @@ message DatasetInfo {
   string cache_host = 5;    // Dataset cache host
   int32  cache_port = 6;    // Dataset cache port
   string pipeline_json = 7; // JSON-encoded preprocessing pipeline
+  bool   use_compression = 8; // Whether batches are compressed
 }
 
 // -----------------------------------------------------------------------------

@@ -4,10 +4,13 @@ type: image_folder
 batch_size: 128
 num_partitions: 1
 max_sampling_lookahead: 44
+trim_to_batches: 400 #Trim the dataset so it only contains enough samples for n_batches.
 consider_bottleneck_sensitivity: false
 use_dynamic_partition_scheduling: false
 shuffle: false
 drop_last: false
+
+use_compression: true
 pipeline:
   resize: [256, 256]
   crop: [224, 224]

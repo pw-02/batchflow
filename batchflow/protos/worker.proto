@@ -1,0 +1,76 @@
+/*
+python -m grpc_tools.protoc -Ibatchflow/protos --python_out=batchflow/protos --grpc_python_out=batchflow/protos batchflow/protos/worker.proto
+
+*/
+syntax = "proto3";
+
+package batchflow;
+
+// ---------- Data Types ----------
+
+message Sample {
+  string uri = 1;   // path to sample (e.g. S3, file://, gs://)
+  string label = 2; // label for the sample
+}
+
+enum CacheStatus {
+  UNKNOWN = 0;
+  NOT_CACHED = 1;
+  CACHED = 2;
+  IN_PROGRESS = 3;
+}
+
+// Represents a logical batch (metadata, not raw tensor yet)
+message Batch {
+  string batch_id = 1;
+  repeated Sample samples = 2;
+  string transform_pipeline = 3;
+  CacheStatus cache_status = 4;
+}
+
+// ---------- Build Batch RPC ----------
+
+// Control plane → Worker: request to build/cache a batch
+message BuildBatchRequest {
+  Batch batch = 1;
+  string dataset_prefix = 3;     // renamed from dataset_path
+  bool use_compression = 6;    // Whether worker should compress batch
+}
+
+// Worker → Control plane: acknowledgment of build/cache
+message BuildBatchResponse {
+  string batch_id = 1;
+  CacheStatus cache_status = 2;   // CACHED, NOT_CACHED, IN_PROGRESS
+  bool success = 3;
+  string error_message = 4;
+  int64 build_time_ms = 5;        // Time spent building (optional metric)
+}
+
+// ---------- Stream Batch RPC ----------
+
+// Trainer → Worker: request a batch (for consumption)
+message BatchRequest {
+  Batch batch = 1;        // Which batch to stream
+  string transform_pipeline = 2; // So trainer can request w/ transforms
+  string dataset_prefix = 3;     // Root dataset
+  string job_id = 4;             // Requesting trainer ID (for logging/metrics)
+  bool   use_compression = 5;    // Compression preference
+}
+
+// Worker → Trainer: stream of serialized (inputs, labels) blob chunks
+message BatchData {
+  bytes tensor_chunk = 1;   // Chunk of serialized torch.save() blob (inputs, labels)
+  int64 chunk_index = 2;    // Chunk order
+  bool last_chunk = 3;      // True if final chunk
+  string compression = 4;   // "none" or "lz4"
+}
+
+// ---------- Worker Service ----------
+
+service WorkerService {
+  // Control plane assigns batch to worker
+  rpc BuildAndCache(BuildBatchRequest) returns (BuildBatchResponse);
+
+  // Trainer requests a batch from worker (streamed in chunks)
+  rpc StreamBatch(BatchRequest) returns (stream BatchData);
+}

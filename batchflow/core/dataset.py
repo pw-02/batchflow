@@ -8,9 +8,12 @@ from batchflow.core.utils import S3Url
 
 class Dataset:
     def __init__(self, name: str, path: str, batch_size: int, num_partitions: int = 1, 
-                 shuffle: bool = False, drop_last: bool = False, logger: Optional[logging.Logger] = None,
+                 shuffle: bool = False, drop_last: bool = False, 
+                 use_compression: bool = True,
                  preprocessing_pipeline: Optional[List[Dict[str, Any]]] = None,
-                 trim_to_batches: Optional[int] = 400):
+                 trim_to_batches: Optional[int] = 400,
+                 logger: Optional[logging.Logger] = None):
+        
         self.name = name
         self.path = path.rstrip('/') + '/' if path.startswith("s3://") else path
         self.using_s3 = self.path.startswith("s3://")
@@ -24,6 +27,7 @@ class Dataset:
         self._classed_items = self._build_classed_items()
         self.partitions = self._create_partitions()
         self.preprocessing_pipeline = preprocessing_pipeline or []
+        self.use_compression = use_compression
         if trim_to_batches is not None:
             self.trim_to_batches(trim_to_batches)
         pass
@@ -143,3 +147,18 @@ class Dataset:
             return self.num_samples // self.batch_size
         else:
             return (self.num_samples + self.batch_size - 1) // self.batch_size
+
+
+    def get_details(self):
+        return {
+            "name": self.name,
+            "path": self.path,
+            "batch_size": self.batch_size,
+            "num_partitions": self.num_partitions,
+            "shuffle": self.shuffle,
+            "drop_last": self.drop_last,
+            "num_samples": self.num_samples,
+            "num_batches": self.calc_num_batches_per_epoch(),
+            "preprocessing_pipeline": self.preprocessing_pipeline,
+            "use_compression": self.use_compression
+        }

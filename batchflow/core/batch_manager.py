@@ -42,7 +42,7 @@ class BatchManager:
         # Dataset setup
         if dataset_cfg is None and simulate_dataset is not None:
             self.dataset = simulate_dataset
-            self.logger.info("Using provided simulation dataset.")
+            self.logger.info("Using simulated dataset")
         else:
             self.dataset = Dataset(
                 name=dataset_cfg.name,
@@ -52,23 +52,24 @@ class BatchManager:
                 shuffle=dataset_cfg.shuffle,
                 drop_last=dataset_cfg.drop_last,
                 preprocessing_pipeline=dataset_cfg.pipeline,
+                trim_to_batches=dataset_cfg.trim_to_batches,
+                use_compression=dataset_cfg.use_compression,
                 logger=self.logger
             )
 
+        self.use_cache = False
         # Cache setup
         if (cache_host is None or cache_port is None) and simulated_cache is not None:
-            self.cache_manager = CacheManager(
-                base_cache=simulated_cache,
-                policy=cache_policy,
-                logger=self.logger
-            )
-        else:
+            self.use_cache = True
+            self.cache_manager = CacheManager(base_cache=simulated_cache,
+                                              policy=cache_policy,
+                                              logger=self.logger)
+        elif cache_host and cache_port:
+            self.use_cache = True
             redis_client = redis.StrictRedis(host=cache_host, port=cache_port)
-            self.cache_manager = CacheManager(
-                base_cache=redis_client,
-                policy=cache_policy,
-                logger=self.logger
-            )
+            self.cache_manager = CacheManager(base_cache=redis_client,
+                                              policy=cache_policy,
+                                              logger=self.logger)
 
         # State
         self.latest_epoch_id = 0
@@ -76,7 +77,7 @@ class BatchManager:
         self.batch_id_to_batch: Dict[str, Batch] = {}
         self.global_lock = DebugLock("BatchManager.global_lock", self.logger)
 
-        self.logger.info(f"BatchManager initialized with dataset {self.dataset.name} at {self.dataset.path}")
+        self.logger.info(f"BatchManager initialized with dataset {self.dataset.name}({self.dataset.path})")
 
         # Prefetch manager if enabled
         self.prefetch_manager = None
@@ -299,21 +300,21 @@ class BatchManager:
                 self.logger.info(f"Job {job.job_id} - Data Bottleneck Sensitivity Score: "
                                  f"{job.data_bottleneck_sensitivity_score:.3f}")
     
-    def get_dataset_info(self) -> Dict[str, Any]:
-        """Return dataset information as a dictionary."""
-        return {
-            'name': self.dataset.name,
-            'path': self.dataset.path,
-            'batch_size': self.dataset.batch_size,
-            'num_partitions': self.dataset.num_partitions,
-            'shuffle': self.dataset.shuffle,
-            'drop_last': self.dataset.drop_last,
-            'num_samples': self.dataset.num_samples,
-            'num_batches': self.dataset.calc_num_batches_per_epoch(),
-            'cache_host': self.cache_host,
-            'cache_port': self.cache_port,
-            'preprocessing_pipeline': self.dataset.preprocessing_pipeline
-        }
+    # def get_dataset_info(self) -> Dict[str, Any]:
+    #     """Return dataset information as a dictionary."""
+    #     return {
+    #         'name': self.dataset.name,
+    #         'path': self.dataset.path,
+    #         'batch_size': self.dataset.batch_size,
+    #         'num_partitions': self.dataset.num_partitions,
+    #         'shuffle': self.dataset.shuffle,
+    #         'drop_last': self.dataset.drop_last,
+    #         'num_samples': self.dataset.num_samples,
+    #         'num_batches': self.dataset.calc_num_batches_per_epoch(),
+    #         'cache_host': self.cache_host,
+    #         'cache_port': self.cache_port,
+    #         'preprocessing_pipeline': self.dataset.preprocessing_pipeline
+    #     }
 
 
 
