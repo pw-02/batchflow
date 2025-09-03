@@ -8,7 +8,9 @@ drop_last: false
 max_sampling_lookahead: 6
 consider_bottleneck_sensitivity: false
 use_dynamic_partition_scheduling: false
-pipeline:
+use_prefetching: true
+
+transform_pipeline:
       resize: [32, 32]
       normalize:
         mean: [0.4914, 0.4822, 0.4465]

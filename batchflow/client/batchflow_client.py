@@ -8,16 +8,16 @@ from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 
 class BatchFlowClient:
     def __init__(self, 
-                 grpc_host: str = "localhost", 
-                 grpc_port: int = 50051):
+                 dispatcher_host: str = "localhost", 
+                 dispatcher_port: int = 50051):
     
         """
         Initialize the gRPC channel and stub.
         """
-        self.grpc_host = grpc_host
-        self.grpc_port = grpc_port
-        self.channel = grpc.insecure_channel(f"{grpc_host}:{grpc_port}")
-        self.stub = mbaas_pb2_grpc.BatchFlowServiceStub(self.channel)
+        self.dispatcher_host = dispatcher_host
+        self.dispatcher_port = dispatcher_port
+        self.channel = grpc.insecure_channel(f"{dispatcher_host}:{dispatcher_port}")
+        self.dispatcher_stub = mbaas_pb2_grpc.BatchFlowServiceStub(self.channel)
         self.job_id = None
         self.register_job()
 
@@ -25,7 +25,7 @@ class BatchFlowClient:
         """
         Registers a job with the service. Stores job_id internally.
         """
-        response = self.stub.RegisterJob(Empty())
+        response = self.dispatcher_stub.RegisterJob(Empty())
         self.job_id = response.job_id
 
 
@@ -37,7 +37,7 @@ class BatchFlowClient:
             raise RuntimeError("Job ID not set. Call register_job first.")
 
         request = mbaas_pb2.EndJobRequest(job_id=self.job_id)
-        self.stub.EndJob(request)
+        self.dispatcher_stub.EndJob(request)
 
     def close(self):
         """
@@ -46,7 +46,7 @@ class BatchFlowClient:
         self.channel.close()
     
     def get_dataset_info(self):
-        response = self.stub.GetDatasetInfo(Empty())
+        response = self.dispatcher_stub.GetDatasetInfo(Empty())
         return response
 
     def make_torch_dataset(self, use_cache):
@@ -90,5 +90,4 @@ class BatchFlowClient:
             gpu_processing_time=gpu_processing_time,
             wait_for_data_time=wait_for_data_time
         )
-        self.stub.ReportTrainingMetrics(request)
-        
+        self.dispatcher_stub.ReportTrainingMetrics(request)

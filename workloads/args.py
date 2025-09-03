@@ -7,8 +7,8 @@ class BatchFlowConfig:
     name: str
     cache_host:str
     cache_port:int
-    grpc_host:str
-    grpc_port:int
+    dispatcher_host:str
+    dispatcher_port:int
     ssl_enabled:bool
     use_compression:bool
     num_workers:int

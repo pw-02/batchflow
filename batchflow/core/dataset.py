@@ -4,13 +4,14 @@ import random
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any, Deque, Set
 import boto3
+from omegaconf import OmegaConf
 from batchflow.core.utils import S3Url
 
 class Dataset:
     def __init__(self, name: str, path: str, batch_size: int, num_partitions: int = 1, 
                  shuffle: bool = False, drop_last: bool = False, 
                  use_compression: bool = True,
-                 preprocessing_pipeline: Optional[List[Dict[str, Any]]] = None,
+                 transform_pipeline: Optional[List[Dict[str, Any]]] = None,
                  trim_to_batches: Optional[int] = 400,
                  logger: Optional[logging.Logger] = None):
         
@@ -26,7 +27,8 @@ class Dataset:
         self.num_samples = sum(len(v) for v in self.samples.values())
         self._classed_items = self._build_classed_items()
         self.partitions = self._create_partitions()
-        self.preprocessing_pipeline = preprocessing_pipeline or []
+        self.transform_pipeline = transform_pipeline or []
+        self.transform_pipeline_json = self._transform_pipeline_json()
         self.use_compression = use_compression
         if trim_to_batches is not None:
             self.trim_to_batches(trim_to_batches)
@@ -148,6 +150,8 @@ class Dataset:
         else:
             return (self.num_samples + self.batch_size - 1) // self.batch_size
 
+    def _transform_pipeline_json(self):
+        return json.dumps(OmegaConf.to_container(self.transform_pipeline, resolve=True))
 
     def get_details(self):
         return {
@@ -159,6 +163,6 @@ class Dataset:
             "drop_last": self.drop_last,
             "num_samples": self.num_samples,
             "num_batches": self.calc_num_batches_per_epoch(),
-            "preprocessing_pipeline": self.preprocessing_pipeline,
+            "transform_pipeline": self._transform_pipeline_json(),
             "use_compression": self.use_compression
         }

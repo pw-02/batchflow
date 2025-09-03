@@ -1,8 +1,10 @@
 /*
 python -m grpc_tools.protoc -Ibatchflow/protos --python_out=batchflow/protos --grpc_python_out=batchflow/protos batchflow/protos/worker.proto
+import "google/protobuf/empty.proto";
 
 */
 syntax = "proto3";
+import "google/protobuf/any.proto";
 
 package batchflow;
 
@@ -28,13 +30,39 @@ message Batch {
   CacheStatus cache_status = 4;
 }
 
-// ---------- Build Batch RPC ----------
+// ---------- Prefetch RPC ----------
+// Dispatcher → Worker
+message PrefetchBatchRequest {
+  Batch batch = 1;
+  string dataset_prefix = 2;
+  bool use_compression = 3;
+}
 
-// Control plane → Worker: request to build/cache a batch
+// Worker → Dispatcher (sync path)
+message PrefetchBatchResponse {
+  string worker_id = 1;
+  string batch_id = 2;
+  CacheStatus cache_status = 3;
+  float prefetch_time_ms = 4;
+}
+
+// Worker → Dispatcher (async ack)
+message PrefetchBatchAck {
+  string worker_id = 1;
+  string batch_id = 2;
+  bool accepted = 3;
+}
+
+
+// ---------- Build & Stream ----------
 message BuildBatchRequest {
   Batch batch = 1;
+  string job_id = 2;
   string dataset_prefix = 3;     // renamed from dataset_path
-  bool use_compression = 6;    // Whether worker should compress batch
+  bool use_compression = 4;      // Whether worker should compress batch
+  bool cache_on_miss = 5;        // Whether to cache the batch if not found
+  string cache_host = 6;         // Hostname of the cache server
+  int32 cache_port = 7;          // Port of the cache server
 }
 
 // Worker → Control plane: acknowledgment of build/cache
@@ -50,11 +78,11 @@ message BuildBatchResponse {
 
 // Trainer → Worker: request a batch (for consumption)
 message BatchRequest {
-  Batch batch = 1;        // Which batch to stream
-  string transform_pipeline = 2; // So trainer can request w/ transforms
-  string dataset_prefix = 3;     // Root dataset
-  string job_id = 4;             // Requesting trainer ID (for logging/metrics)
-  bool   use_compression = 5;    // Compression preference
+  Batch batch = 1;                // Which batch to stream
+  string transform_pipeline = 2;  // So trainer can request w/ transforms
+  string dataset_prefix = 3;      // Root dataset
+  string job_id = 4;              // Requesting trainer ID (for logging/metrics)
+  bool use_compression = 5;       // Compression preference
 }
 
 // Worker → Trainer: stream of serialized (inputs, labels) blob chunks
@@ -65,12 +93,16 @@ message BatchData {
   string compression = 4;   // "none" or "lz4"
 }
 
+
+
 // ---------- Worker Service ----------
 
 service WorkerService {
-  // Control plane assigns batch to worker
+  // Sync mode: return PrefetchBatchResponse
+  // Async mode: return PrefetchBatchAck (and later call dispatcher PrefetchBatchResult)
+  rpc PrefetchBatch(PrefetchBatchRequest) returns (google.protobuf.Any);
+
   rpc BuildAndCache(BuildBatchRequest) returns (BuildBatchResponse);
 
-  // Trainer requests a batch from worker (streamed in chunks)
   rpc StreamBatch(BatchRequest) returns (stream BatchData);
 }

@@ -3,6 +3,7 @@
 import grpc
 import warnings
 
+from google.protobuf import any_pb2 as google_dot_protobuf_dot_any__pb2
 from batchflow.protos import worker_pb2 as worker__pb2
 
 GRPC_GENERATED_VERSION = '1.70.0'
@@ -36,6 +37,11 @@ class WorkerServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
+        self.PrefetchBatch = channel.unary_unary(
+                '/batchflow.WorkerService/PrefetchBatch',
+                request_serializer=worker__pb2.PrefetchBatchRequest.SerializeToString,
+                response_deserializer=google_dot_protobuf_dot_any__pb2.Any.FromString,
+                _registered_method=True)
         self.BuildAndCache = channel.unary_unary(
                 '/batchflow.WorkerService/BuildAndCache',
                 request_serializer=worker__pb2.BuildBatchRequest.SerializeToString,
@@ -52,6 +58,15 @@ class WorkerServiceServicer(object):
     """---------- Worker Service ----------
 
     """
+
+    def PrefetchBatch(self, request, context):
+        """Dispatcher → Worker
+        - Sync mode: returns PrefetchBatchResponse
+        - Async mode: returns PrefetchBatchAck, later worker calls PrefetchBatchResult (dispatcher proto)
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def BuildAndCache(self, request, context):
         """Control plane assigns batch to worker
@@ -70,6 +85,11 @@ class WorkerServiceServicer(object):
 
 def add_WorkerServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'PrefetchBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.PrefetchBatch,
+                    request_deserializer=worker__pb2.PrefetchBatchRequest.FromString,
+                    response_serializer=google_dot_protobuf_dot_any__pb2.Any.SerializeToString,
+            ),
             'BuildAndCache': grpc.unary_unary_rpc_method_handler(
                     servicer.BuildAndCache,
                     request_deserializer=worker__pb2.BuildBatchRequest.FromString,
@@ -92,6 +112,33 @@ class WorkerService(object):
     """---------- Worker Service ----------
 
     """
+
+    @staticmethod
+    def PrefetchBatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.WorkerService/PrefetchBatch',
+            worker__pb2.PrefetchBatchRequest.SerializeToString,
+            google_dot_protobuf_dot_any__pb2.Any.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def BuildAndCache(request,

@@ -40,48 +40,33 @@ class Batch:
         self.last_accessed: Optional[float] = None
 
         # Fine-grained lock
-        self.lock = threading.Lock()
 
     # --- Cache status transitions ---
     def mark_not_cached(self):
-        with self.lock:
-            self.cache_status = BatchCacheStatus.NOT_CACHED
-            self.cache_status_changed_at = time.time()
-            for job in list(self.waiting_jobs):
-                with job.lock:
-                    job.move_batch_to_queue(self, target="not_cached")
+        self.cache_status = BatchCacheStatus.NOT_CACHED
+        self.cache_status_changed_at = time.time()
+
 
     def mark_cached(self):
-        with self.lock:
-            self.cache_status = BatchCacheStatus.CACHED
-            self.cache_status_changed_at = time.time()
-            for job in list(self.waiting_jobs):
-                with job.lock:
-                    job.move_batch_to_queue(self, target="cached")
+        self.cache_status = BatchCacheStatus.CACHED
+        self.cache_status_changed_at = time.time()
+    
 
     def mark_caching_in_progress(self):
-        with self.lock:
-            self.cache_status = BatchCacheStatus.IN_PROGRESS
-            self.cache_status_changed_at = time.time()
-            for job in list(self.waiting_jobs):
-                with job.lock:
-                    job.move_batch_to_queue(self, target="in_progress")
+        self.cache_status = BatchCacheStatus.IN_PROGRESS
+        self.cache_status_changed_at = time.time()
+
 
     def mark_accessed(self):
-        with self.lock:
-            self.last_accessed = time.time()
+        self.last_accessed = time.time()
 
     # --- Waiting job management ---
     def add_waiting_job(self, job: DLTrainingJob):
-        with self.lock:
-            self.waiting_jobs.add(job)
-        with job.lock:
-            job.enqueue_batch(self)
+        self.waiting_jobs.add(job)
         self.compute_benefit_score()
 
     def remove_waiting_job(self, job: DLTrainingJob):
-        with self.lock:
-            self.waiting_jobs.discard(job)
+        self.waiting_jobs.discard(job)
         self.compute_benefit_score()
 
     # --- Benefit scoring ---
@@ -89,13 +74,11 @@ class Batch:
         return sum(job.data_bottleneck_sensitivity_score for job in jobs_to_include)
 
     def compute_benefit_score(self) -> float:
-        with self.lock:
-            self.benefit_score = self._compute_benefit_score_from_jobs(self.waiting_jobs)
-            return self.benefit_score
+        self.benefit_score = self._compute_benefit_score_from_jobs(self.waiting_jobs)
+        return self.benefit_score
 
     def benefit_score_if_consumed_by_job(self, job: DLTrainingJob) -> float:
-        with self.lock:
-            return self._compute_benefit_score_from_jobs(self.waiting_jobs - {job})
+        return self._compute_benefit_score_from_jobs(self.waiting_jobs - {job})
 
     # --- Eviction helpers ---
     def age(self) -> float:

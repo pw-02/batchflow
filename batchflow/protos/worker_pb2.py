@@ -22,29 +22,36 @@ _runtime_version.ValidateProtobufRuntimeVersion(
 _sym_db = _symbol_database.Default()
 
 
+from google.protobuf import any_pb2 as google_dot_protobuf_dot_any__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cworker.proto\x12\tbatchflow\"$\n\x06Sample\x12\x0b\n\x03uri\x18\x01 \x01(\t\x12\r\n\x05label\x18\x02 \x01(\t\"\x87\x01\n\x05\x42\x61tch\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12\"\n\x07samples\x18\x02 \x03(\x0b\x32\x11.batchflow.Sample\x12\x1a\n\x12transform_pipeline\x18\x03 \x01(\t\x12,\n\x0c\x63\x61\x63he_status\x18\x04 \x01(\x0e\x32\x16.batchflow.CacheStatus\"e\n\x11\x42uildBatchRequest\x12\x1f\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x10.batchflow.Batch\x12\x16\n\x0e\x64\x61taset_prefix\x18\x03 \x01(\t\x12\x17\n\x0fuse_compression\x18\x06 \x01(\x08\"\x93\x01\n\x12\x42uildBatchResponse\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12,\n\x0c\x63\x61\x63he_status\x18\x02 \x01(\x0e\x32\x16.batchflow.CacheStatus\x12\x0f\n\x07success\x18\x03 \x01(\x08\x12\x15\n\rerror_message\x18\x04 \x01(\t\x12\x15\n\rbuild_time_ms\x18\x05 \x01(\x03\"\x8c\x01\n\x0c\x42\x61tchRequest\x12\x1f\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x10.batchflow.Batch\x12\x1a\n\x12transform_pipeline\x18\x02 \x01(\t\x12\x16\n\x0e\x64\x61taset_prefix\x18\x03 \x01(\t\x12\x0e\n\x06job_id\x18\x04 \x01(\t\x12\x17\n\x0fuse_compression\x18\x05 \x01(\x08\"_\n\tBatchData\x12\x14\n\x0ctensor_chunk\x18\x01 \x01(\x0c\x12\x13\n\x0b\x63hunk_index\x18\x02 \x01(\x03\x12\x12\n\nlast_chunk\x18\x03 \x01(\x08\x12\x13\n\x0b\x63ompression\x18\x04 \x01(\t*G\n\x0b\x43\x61\x63heStatus\x12\x0b\n\x07UNKNOWN\x10\x00\x12\x0e\n\nNOT_CACHED\x10\x01\x12\n\n\x06\x43\x41\x43HED\x10\x02\x12\x0f\n\x0bIN_PROGRESS\x10\x03\x32\x9d\x01\n\rWorkerService\x12L\n\rBuildAndCache\x12\x1c.batchflow.BuildBatchRequest\x1a\x1d.batchflow.BuildBatchResponse\x12>\n\x0bStreamBatch\x12\x17.batchflow.BatchRequest\x1a\x14.batchflow.BatchData0\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cworker.proto\x12\tbatchflow\x1a\x19google/protobuf/any.proto\"$\n\x06Sample\x12\x0b\n\x03uri\x18\x01 \x01(\t\x12\r\n\x05label\x18\x02 \x01(\t\"\x87\x01\n\x05\x42\x61tch\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12\"\n\x07samples\x18\x02 \x03(\x0b\x32\x11.batchflow.Sample\x12\x1a\n\x12transform_pipeline\x18\x03 \x01(\t\x12,\n\x0c\x63\x61\x63he_status\x18\x04 \x01(\x0e\x32\x16.batchflow.CacheStatus\"\xb4\x01\n\x11\x42uildBatchRequest\x12\x1f\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x10.batchflow.Batch\x12\x0e\n\x06job_id\x18\x02 \x01(\t\x12\x16\n\x0e\x64\x61taset_prefix\x18\x03 \x01(\t\x12\x17\n\x0fuse_compression\x18\x04 \x01(\x08\x12\x15\n\rcache_on_miss\x18\x05 \x01(\x08\x12\x12\n\ncache_host\x18\x06 \x01(\t\x12\x12\n\ncache_port\x18\x07 \x01(\x05\"\x93\x01\n\x12\x42uildBatchResponse\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12,\n\x0c\x63\x61\x63he_status\x18\x02 \x01(\x0e\x32\x16.batchflow.CacheStatus\x12\x0f\n\x07success\x18\x03 \x01(\x08\x12\x15\n\rerror_message\x18\x04 \x01(\t\x12\x15\n\rbuild_time_ms\x18\x05 \x01(\x03\"\x8c\x01\n\x0c\x42\x61tchRequest\x12\x1f\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x10.batchflow.Batch\x12\x1a\n\x12transform_pipeline\x18\x02 \x01(\t\x12\x16\n\x0e\x64\x61taset_prefix\x18\x03 \x01(\t\x12\x0e\n\x06job_id\x18\x04 \x01(\t\x12\x17\n\x0fuse_compression\x18\x05 \x01(\x08\"_\n\tBatchData\x12\x14\n\x0ctensor_chunk\x18\x01 \x01(\x0c\x12\x13\n\x0b\x63hunk_index\x18\x02 \x01(\x03\x12\x12\n\nlast_chunk\x18\x03 \x01(\x08\x12\x13\n\x0b\x63ompression\x18\x04 \x01(\t\"h\n\x14PrefetchBatchRequest\x12\x1f\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x10.batchflow.Batch\x12\x16\n\x0e\x64\x61taset_prefix\x18\x02 \x01(\t\x12\x17\n\x0fuse_compression\x18\x03 \x01(\x08\"\x84\x01\n\x15PrefetchBatchResponse\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12,\n\x0c\x63\x61\x63he_status\x18\x03 \x01(\x0e\x32\x16.batchflow.CacheStatus\x12\x18\n\x10prefetch_time_ms\x18\x04 \x01(\x02\"I\n\x10PrefetchBatchAck\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12\x10\n\x08\x61\x63\x63\x65pted\x18\x03 \x01(\x08*G\n\x0b\x43\x61\x63heStatus\x12\x0b\n\x07UNKNOWN\x10\x00\x12\x0e\n\nNOT_CACHED\x10\x01\x12\n\n\x06\x43\x41\x43HED\x10\x02\x12\x0f\n\x0bIN_PROGRESS\x10\x03\x32\xe5\x01\n\rWorkerService\x12\x46\n\rPrefetchBatch\x12\x1f.batchflow.PrefetchBatchRequest\x1a\x14.google.protobuf.Any\x12L\n\rBuildAndCache\x12\x1c.batchflow.BuildBatchRequest\x1a\x1d.batchflow.BuildBatchResponse\x12>\n\x0bStreamBatch\x12\x17.batchflow.BatchRequest\x1a\x14.batchflow.BatchData0\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'worker_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_CACHESTATUS']._serialized_start=696
-  _globals['_CACHESTATUS']._serialized_end=767
-  _globals['_SAMPLE']._serialized_start=27
-  _globals['_SAMPLE']._serialized_end=63
-  _globals['_BATCH']._serialized_start=66
-  _globals['_BATCH']._serialized_end=201
-  _globals['_BUILDBATCHREQUEST']._serialized_start=203
-  _globals['_BUILDBATCHREQUEST']._serialized_end=304
-  _globals['_BUILDBATCHRESPONSE']._serialized_start=307
-  _globals['_BUILDBATCHRESPONSE']._serialized_end=454
-  _globals['_BATCHREQUEST']._serialized_start=457
-  _globals['_BATCHREQUEST']._serialized_end=597
-  _globals['_BATCHDATA']._serialized_start=599
-  _globals['_BATCHDATA']._serialized_end=694
-  _globals['_WORKERSERVICE']._serialized_start=770
-  _globals['_WORKERSERVICE']._serialized_end=927
+  _globals['_CACHESTATUS']._serialized_start=1119
+  _globals['_CACHESTATUS']._serialized_end=1190
+  _globals['_SAMPLE']._serialized_start=54
+  _globals['_SAMPLE']._serialized_end=90
+  _globals['_BATCH']._serialized_start=93
+  _globals['_BATCH']._serialized_end=228
+  _globals['_BUILDBATCHREQUEST']._serialized_start=231
+  _globals['_BUILDBATCHREQUEST']._serialized_end=411
+  _globals['_BUILDBATCHRESPONSE']._serialized_start=414
+  _globals['_BUILDBATCHRESPONSE']._serialized_end=561
+  _globals['_BATCHREQUEST']._serialized_start=564
+  _globals['_BATCHREQUEST']._serialized_end=704
+  _globals['_BATCHDATA']._serialized_start=706
+  _globals['_BATCHDATA']._serialized_end=801
+  _globals['_PREFETCHBATCHREQUEST']._serialized_start=803
+  _globals['_PREFETCHBATCHREQUEST']._serialized_end=907
+  _globals['_PREFETCHBATCHRESPONSE']._serialized_start=910
+  _globals['_PREFETCHBATCHRESPONSE']._serialized_end=1042
+  _globals['_PREFETCHBATCHACK']._serialized_start=1044
+  _globals['_PREFETCHBATCHACK']._serialized_end=1117
+  _globals['_WORKERSERVICE']._serialized_start=1193
+  _globals['_WORKERSERVICE']._serialized_end=1422
 # @@protoc_insertion_point(module_scope)

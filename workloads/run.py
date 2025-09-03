@@ -19,7 +19,12 @@ from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
-from batchflow.client.batchflow_torch import BatchFlowTorchDataset
+
+from batchflow.client.batchflow_torch_dataset import BatchFlowTorchDataset
+from batchflow.protos import batchflow_pb2 as mbaas_pb2
+from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
+
+# from batchflow.client.batchflow_torch import BatchFlowTorchDataset
 from batchflow.client.batchflow_client import BatchFlowClient
 from baselines.coordl.coordl_dataset import CoorDLDataset
 from baselines.coordl.coordl_sampler import CoorDLBatchSampler
@@ -47,8 +52,6 @@ def setup_logging(log_file: str = "train.log", level=logging.INFO):
         ]
     )
     return logging.getLogger("trainer")
-
-
 
 
 def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CSVLogger):
@@ -80,10 +83,10 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
     try:
         if config.dataloader.name == "batchflow":
             bf_client = BatchFlowClient(
-                grpc_host=config.dataloader.grpc_host,
-                grpc_port=config.dataloader.grpc_port,
+                dispatcher_host=config.dataloader.dispatcher_host,
+                dispatcher_port=config.dataloader.dispatcher_port,
             )
-            train_dataloader = setup_batchflow_dataloader(config, fabric, bf_client)
+            train_dataloader = setup_batchflow_dataloader(config, bf_client, logger)
         elif config.dataloader.name == "coordl":
             train_dataloader = setup_coordl_dataloader(config, fabric)
         elif config.dataloader.name == "torch":
@@ -377,12 +380,21 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
     return train_dataloader
 
 
-def setup_batchflow_dataloader(config: FullConfig, fabric: Fabric, bf_job:BatchFlowClient):
+def setup_batchflow_dataloader(config: FullConfig, bf_job:BatchFlowClient, logger=None):
+
+    train_dataset = BatchFlowTorchDataset(
+        dispatcher_stub=bf_job.dispatcher_stub,
+        job_id=bf_job.job_id,
+        dispatcher_host=bf_job.dispatcher_host,
+        dispatcher_port=bf_job.dispatcher_port,
+        batches_per_epoch=bf_job.get_dataset_info().num_batches,
+        logger=logger
+    )
 
     # job_id = bf_client.new_job(config.dataset_name)
-    train_dataset: BatchFlowTorchDataset = bf_job.make_torch_dataset(
-        config.job.dataset_name
-    )
+    # train_dataset: BatchFlowTorchDataset = bf_job.make_torch_dataset(
+    #     config.job.dataset_name
+    # )
     # bf = BatchFlowClient("service_address")
     # ds = bf.make_torch_dataset()
 
@@ -406,7 +418,7 @@ def setup_batchflow_dataloader(config: FullConfig, fabric: Fabric, bf_job:BatchF
     train_dataloader = DataLoader(
         train_dataset,
         batch_size=None,  # batchflowDataset yields full batches
-        num_workers=config.dataloader.num_workers,
+        num_workers=0,
         pin_memory=config.accelerator != "cpu"
         # persistent_workers=True if config.dataloader.num_workers > 0 else False,
     )
@@ -450,8 +462,8 @@ def main(cfg: DictConfig):
             name=cfg.dataloader.name,
             cache_host=cfg.dataloader.cache_host,
             cache_port=cfg.dataloader.cache_port,
-            grpc_host=cfg.dataloader.grpc_host,
-            grpc_port=cfg.dataloader.grpc_port,
+            dispatcher_host=cfg.dataloader.dispatcher_host,
+            dispatcher_port=cfg.dataloader.dispatcher_port,
             ssl_enabled=cfg.dataloader.ssl_enabled,
             use_compression=cfg.dataloader.use_compression,
             num_workers=cfg.dataloader.num_torch_workers

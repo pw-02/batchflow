@@ -9,40 +9,56 @@ from batchflow.protos import batchflow_pb2 as pb
 from batchflow.protos import batchflow_pb2_grpc as pb_grpc
 import os
 from threading import Lock
-from batchflow.core.args import DatasetConfig
+from batchflow.core.args import CacheConfig, DatasetConfig
 from batchflow.core.batch_manager import BatchManager
 from batchflow.core.batch import Batch, BatchCacheStatus
 import json
 from batchflow.core.utils import setup_logger
 from google.protobuf import empty_pb2
-
+import time
+from batchflow.protos import worker_pb2
 # ------------- Batch Manager Service -------------
 class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def __init__(self, 
                  dataset_cfg: DatasetConfig,
-                 cache_host: str,
-                 cache_port: int,
-                 cache_policy: str,
-                 use_remote_prefetching: bool,
+                 cache_cfg: CacheConfig,
                  logger: logging.Logger): 
+        
         self.logger = logger
-        self.cache_host = cache_host
-        self.cache_port = cache_port
-        self.cache_policy = cache_policy
+        self.cache_cfg = cache_cfg
+    
+        # NEW: dynamic worker registry
+        self.worker_registry = {}
 
         self.batch_manager = BatchManager(
             logger=logger,
             dataset_cfg=dataset_cfg,
-            cache_host=cache_host,
-            cache_port=cache_port,
-            cache_policy=cache_policy,
-            max_sampling_lookahead=dataset_cfg.max_sampling_lookahead,
-            consider_bottleneck_sensitivity=dataset_cfg.consider_bottleneck_sensitivity,
-            use_remote_prefetching=use_remote_prefetching,
-            use_dynamic_partition_scheduling=dataset_cfg.use_dynamic_partition_scheduling
+            cache_cfg=cache_cfg,
         )
         self.lock = Lock()
+        
+    def WorkerHeartbeat(self, request, context):
+        try:
+            self.logger.info(
+                f"[Dispatcher] Heartbeat from {request.worker_address} "
+                f"({request.num_workers} workers)"
+            )
 
+            # update worker registry
+            self.worker_registry[request.worker_address] = {
+                "num_workers": request.num_workers,
+                "last_seen": int(time.time() * 1000),
+            }
+
+            # Tell batch manager to refresh WorkerClients from registry
+            self.batch_manager.update_workers(self.worker_registry)
+            return empty_pb2.Empty()
+
+        except Exception as e:
+            self.logger.error(f"Error handling worker heartbeat: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return empty_pb2.Empty()
 
     def RegisterJob(self, request, context):
         with self.lock:
@@ -65,12 +81,11 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             return pb.DatasetInfo(
                 name=dataset_info["name"],
                 location=dataset_info["path"],
-                pipeline_json = json.dumps(OmegaConf.to_container(dataset_info["preprocessing_pipeline"], resolve=True)),
-                use_compression=dataset_info["use_compression"],
                 num_samples=dataset_info["num_samples"],
                 num_batches=dataset_info["num_batches"],
-                cache_host=dataset_info[self.cache_host],
-                cache_port=dataset_info[self.cache_port],
+                transform_pipeline=dataset_info["transform_pipeline"],
+                use_compression=dataset_info["use_compression"],
+
             )
         except Exception as e:
             self.logger.error(f"Error retrieving dataset info: {e}", exc_info=True)
@@ -116,34 +131,30 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def GetNextBatch(self, request, context):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
-            next_batch, cache_on_miss, current_cache_status = self.batch_manager.assign_next_batch_to_job(request.job_id)
-            if next_batch:
+            next_batch_id, worker_address = self.batch_manager.assign_next_batch_to_job(request.job_id)
+            if next_batch_id:
                 # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
                 return pb.NextBatchResponse(
-                    batch=pb.Batch(
-                        batch_id=next_batch.batch_id,
-                        samples=json.dumps(next_batch.samples),  # If using JSON string; else use proper type
-                        cache_status=current_cache_status  # Convert enum to string
-                    ),
-                    # is_cached=next_batch.cache_status == BatchCacheStatus.CACHED
-                    cache_on_miss=cache_on_miss,
+                    batch_id=next_batch_id,
+                    worker_address=worker_address,
                     error_message=""
                 )
             else:
                 # No batch could be assigned
                 self.logger.warning(f"No batch available for job {request.job_id}")
                 return pb.NextBatchResponse(
-                    batch=None,
-                    cache_on_miss=False,
-                    error_message="No batch available for the requested job.")
+                    batch_id="",
+                    worker_address="",
+                    error_message="No batch available for the requested job."
+                )
 
         except Exception as e:
             self.logger.error(f"Error in GetNextBatch for job {request.job_id}: {e}", exc_info=True)
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
             return pb.NextBatchResponse(
-                batch=None,
-                cache_on_miss=False,
+                batch_id="",
+                worker_address="",
                 error_message=str(e)
             )
     
@@ -189,7 +200,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                         samples=json.dumps(batch.samples),
                         cache_status=batch.cache_status.name  # Convert enum to string
                     ),
-                pipeline_json=json.dumps(OmegaConf.to_container(self.batch_manager.dataset.preprocessing_pipeline,resolve=True)),
+                transform_pipeline=json.dumps(OmegaConf.to_container(self.batch_manager.dataset.transform_pipeline, resolve=True)),
                 dataset_path=self.batch_manager.dataset.path,
                 cache_host=self.batch_manager.cache_host,
                 cache_port=self.batch_manager.cache_port,
@@ -202,31 +213,39 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_details(str(e))
             return pb.WorkerRequestBatchResponse(
                 batch_available=False)
-        
+    
 
-    def NotifyBatchIsCached(self, request, context):
-        """Worker reports whether a batch was successfully cached."""
+    def PrefetchBatchResult(self, request, context):
+        """Dispatcher receives prefetch completion report from a worker."""
+        worker_address = request.worker_id
+        batch_id = request.batch_id
+        cache_status = request.cache_status
+
         try:
-            self.logger.debug(
-                f"Worker reported batch {request.batch_id} cached={request.is_cached}"
+            status_str = worker_pb2.CacheStatus.Name(cache_status)
+            self.logger.info(
+                f"[Dispatcher] Worker {worker_address} reported prefetch result "
+                f"for batch {batch_id}: {status_str}"
             )
-            self.batch_manager.notify_batch_is_cached(
-                batch_id=request.batch_id, is_cached=request.is_cached
+
+            # Update internal batch manager state
+            self.batch_manager.notify_is_batched_cached(
+                batch_id=batch_id,
+                is_cached=status_str == 'CACHED',
+                worker_address=worker_address
             )
+
             return empty_pb2.Empty()
+
         except Exception as e:
-            self.logger.error(f"Error handling NotifyBatchIsCached: {e}", exc_info=True)
+            self.logger.error(f"[Dispatcher] Error handling PrefetchBatchResult: {e}", exc_info=True)
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
             return empty_pb2.Empty()
 
+
         
     
-
-
-
-  
-
 
 def load_all_datasets():
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -244,15 +263,19 @@ def serve(cfg: DictConfig):
     logger = setup_logger(name="disdl", log_file="disdl.log")
     logger.info("Starting Batch Flow Service")
 
-    grpc_port = cfg.get("grpc_port", 50051)
-    grpc_host = cfg.get("grpc_host", "localhost")
-    cache_host = cfg.get("cache_host", "localhost")
-    cache_port = cfg.get("cache_port", 6379)
-    cache_policy = cfg.get("cache_policy", "reuse_score")
-    use_remote_prefetching = cfg.get("use_remote_prefetching", False)
-    # logger.info(f"Loaded Config:\n{OmegaConf.to_yaml(cfg, resolve=True)}")
-    dataset_info = cfg.get("dataset", {})
-    #create dataset config  
+    # Dispatcher settings
+    grpc_host = cfg.dispatcher.host
+    grpc_port = cfg.dispatcher.port
+
+    # Cache settings
+    cache_cfg = CacheConfig(
+        use_cache=cfg.cache.use_cache,
+        cache_host=cfg.cache.host,
+        cache_port=cfg.cache.port,
+        cache_policy=cfg.cache.policy
+    )
+    # Dataset settings
+    dataset_info = cfg.dataset
     dataset_cfg = DatasetConfig(
         name=dataset_info.get("name"),
         path=dataset_info.get("path"),
@@ -261,22 +284,20 @@ def serve(cfg: DictConfig):
         num_partitions=dataset_info.get("num_partitions"),
         shuffle=dataset_info.get("shuffle"),
         drop_last=dataset_info.get("drop_last"),
-        pipeline=dataset_info.get("pipeline", {}),
+        transform_pipeline=dataset_info.get("transform_pipeline", {}),
         trim_to_batches=dataset_info.get("trim_to_batches", None),
         max_sampling_lookahead=dataset_info.get("max_sampling_lookahead", 0),
         consider_bottleneck_sensitivity=dataset_info.get("consider_bottleneck_sensitivity", False),
         use_dynamic_partition_scheduling=dataset_info.get("use_dynamic_partition_scheduling", False),
-        use_compression=dataset_info.get("use_compression", True)
+        use_compression=dataset_info.get("use_compression", True),
+        use_prefetching=dataset_info.get("use_prefetching", False)
     )
 
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=16))
     pb_grpc.add_BatchFlowServiceServicer_to_server(
         BatchFlowServicer(
             dataset_cfg=dataset_cfg,
-            cache_host=cache_host,
-            cache_port=cache_port,
-            cache_policy=cache_policy,
-            use_remote_prefetching=use_remote_prefetching,
+            cache_cfg=cache_cfg,
             logger=logger
         ),
         server

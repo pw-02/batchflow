@@ -78,14 +78,14 @@ class BatchFlowServiceStub(object):
                 request_serializer=batchflow__pb2.EvictBatchRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.EvictBatchResponse.FromString,
                 _registered_method=True)
-        self.WorkerRequestBatch = channel.unary_unary(
-                '/batchflowservice.BatchFlowService/WorkerRequestBatch',
-                request_serializer=batchflow__pb2.WorkerRequestBatchRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.WorkerRequestBatchResponse.FromString,
+        self.WorkerHeartbeat = channel.unary_unary(
+                '/batchflowservice.BatchFlowService/WorkerHeartbeat',
+                request_serializer=batchflow__pb2.WorkerHeartbeatRequest.SerializeToString,
+                response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
                 _registered_method=True)
-        self.NotifyBatchIsCached = channel.unary_unary(
-                '/batchflowservice.BatchFlowService/NotifyBatchIsCached',
-                request_serializer=batchflow__pb2.NotifyBatchIsCachedRequest.SerializeToString,
+        self.PrefetchBatchResult = channel.unary_unary(
+                '/batchflowservice.BatchFlowService/PrefetchBatchResult',
+                request_serializer=batchflow__pb2.PrefetchBatchResultRequest.SerializeToString,
                 response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
                 _registered_method=True)
 
@@ -152,16 +152,14 @@ class BatchFlowServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def WorkerRequestBatch(self, request, context):
-        """Worker asks coordinator for the next batch job
-        """
+    def WorkerHeartbeat(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def NotifyBatchIsCached(self, request, context):
-        """Worker reports back after caching a batch
-        """
+    def PrefetchBatchResult(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -209,14 +207,14 @@ def add_BatchFlowServiceServicer_to_server(servicer, server):
                     request_deserializer=batchflow__pb2.EvictBatchRequest.FromString,
                     response_serializer=batchflow__pb2.EvictBatchResponse.SerializeToString,
             ),
-            'WorkerRequestBatch': grpc.unary_unary_rpc_method_handler(
-                    servicer.WorkerRequestBatch,
-                    request_deserializer=batchflow__pb2.WorkerRequestBatchRequest.FromString,
-                    response_serializer=batchflow__pb2.WorkerRequestBatchResponse.SerializeToString,
+            'WorkerHeartbeat': grpc.unary_unary_rpc_method_handler(
+                    servicer.WorkerHeartbeat,
+                    request_deserializer=batchflow__pb2.WorkerHeartbeatRequest.FromString,
+                    response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
             ),
-            'NotifyBatchIsCached': grpc.unary_unary_rpc_method_handler(
-                    servicer.NotifyBatchIsCached,
-                    request_deserializer=batchflow__pb2.NotifyBatchIsCachedRequest.FromString,
+            'PrefetchBatchResult': grpc.unary_unary_rpc_method_handler(
+                    servicer.PrefetchBatchResult,
+                    request_deserializer=batchflow__pb2.PrefetchBatchResultRequest.FromString,
                     response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
             ),
     }
@@ -450,7 +448,7 @@ class BatchFlowService(object):
             _registered_method=True)
 
     @staticmethod
-    def WorkerRequestBatch(request,
+    def WorkerHeartbeat(request,
             target,
             options=(),
             channel_credentials=None,
@@ -463,9 +461,9 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflowservice.BatchFlowService/WorkerRequestBatch',
-            batchflow__pb2.WorkerRequestBatchRequest.SerializeToString,
-            batchflow__pb2.WorkerRequestBatchResponse.FromString,
+            '/batchflowservice.BatchFlowService/WorkerHeartbeat',
+            batchflow__pb2.WorkerHeartbeatRequest.SerializeToString,
+            google_dot_protobuf_dot_empty__pb2.Empty.FromString,
             options,
             channel_credentials,
             insecure,
@@ -477,7 +475,7 @@ class BatchFlowService(object):
             _registered_method=True)
 
     @staticmethod
-    def NotifyBatchIsCached(request,
+    def PrefetchBatchResult(request,
             target,
             options=(),
             channel_credentials=None,
@@ -490,8 +488,8 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflowservice.BatchFlowService/NotifyBatchIsCached',
-            batchflow__pb2.NotifyBatchIsCachedRequest.SerializeToString,
+            '/batchflowservice.BatchFlowService/PrefetchBatchResult',
+            batchflow__pb2.PrefetchBatchResultRequest.SerializeToString,
             google_dot_protobuf_dot_empty__pb2.Empty.FromString,
             options,
             channel_credentials,
