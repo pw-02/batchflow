@@ -246,7 +246,8 @@ def train_loop(
             f" elapsed:{metrics['elapsed_time_s']:.2f}s |"
             f" hit:{metrics['cache_hit']} |"
             f" poll:{metrics['cache_polling_time']:.2f}s |"
-            f" batches/s:{(global_step_count - 1) / time_since_first_step if time_since_first_step > 0 else 0:.2f} |"
+            f" grpc:{metrics['grpc_overhead_s']:.2f}s |"
+            # f" batches/s:{(global_step_count - 1) / time_since_first_step if time_since_first_step > 0 else 0:.2f} |"
          )
         if bf_client:
             bf_client.report_training_metrics(
@@ -383,10 +384,9 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
 def setup_batchflow_dataloader(config: FullConfig, bf_job:BatchFlowClient, logger=None):
 
     train_dataset = BatchFlowTorchDataset(
-        dispatcher_stub=bf_job.dispatcher_stub,
-        job_id=bf_job.job_id,
         dispatcher_host=bf_job.dispatcher_host,
         dispatcher_port=bf_job.dispatcher_port,
+        job_id=bf_job.job_id,
         batches_per_epoch=bf_job.get_dataset_info().num_batches,
         logger=logger
     )
@@ -418,7 +418,7 @@ def setup_batchflow_dataloader(config: FullConfig, bf_job:BatchFlowClient, logge
     train_dataloader = DataLoader(
         train_dataset,
         batch_size=None,  # batchflowDataset yields full batches
-        num_workers=0,
+        num_workers=1,
         pin_memory=config.accelerator != "cpu"
         # persistent_workers=True if config.dataloader.num_workers > 0 else False,
     )

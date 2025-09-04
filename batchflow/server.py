@@ -93,28 +93,38 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return pb.DatasetInfo(name="", location="", num_samples=0, num_batches=0, cache_host="", cache_port=0, preprocesing_pipeline="")
         
-    
+
+        
+    # Normal path: trainer consumed the batch successfully
     def NotifyBatchConsumed(self, request, context):
-        try:
-            self.batch_manager.notify_batch_consumed(
-                job_id=request.job_id,
-                batch_id=request.batch_id,
-                batch_is_cached=request.is_cached,
-            )
-            return empty_pb2.Empty()
-        except Exception as e:
-            self.logger.error(f"Error notifying batch consumed: {e}", exc_info=True)
-            context.set_details(str(e))
-            context.set_code(grpc.StatusCode.INTERNAL)
-            return empty_pb2.Empty()
+        job_id = request.job_id
+        batch_id = request.batch_id
+        worker_address = request.worker_address
+
+        self.logger.info(f"[Job {job_id}] Batch {batch_id} consumed by trainer (worker={worker_address})")
+        # Mark batch as consumed in job manager
+        self.batch_manager.mark_batch_consumed_by_job(job_id, batch_id)
+        return empty_pb2.Empty() 
+    
+     # Error path: trainer couldn’t consume assigned batch
+    def ReportBatchUnavailable(self, request, context):
+        job_id = request.job_id
+        batch_id = request.batch_id
+        worker_address = request.worker_address
+        reason = request.reason
+
+        self.logger.warning(
+            f"[Job {job_id}] Batch {batch_id} reported unavailable from worker {worker_address}: {reason}")
+
+        # Dispatcher strategy: requeue the batch or drop it
+        # Example 1: Requeue for retry
+        self.batch_manager.mark_consumption_failed_for_job(job_id, batch_id)
+
+        return empty_pb2.Empty()
+
 
     def ReportTrainingMetrics(self, request, context):
         try:
-            # metrics = request.metrics
-            # if not metrics:
-            #     self.logger.warning("Received empty training metrics.")
-            #     return empty_pb2.Empty()
-            
             self.batch_manager.report_training_metrics(
                 job_id=request.job_id,
                 wait_for_data_time=[request.wait_for_data_time],
@@ -131,12 +141,15 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def GetNextBatch(self, request, context):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
-            next_batch_id, worker_address = self.batch_manager.assign_next_batch_to_job(request.job_id)
+            next_batch_id, worker_address, cache_status = self.batch_manager.assign_next_batch_to_job(request.job_id)
             if next_batch_id:
                 # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
                 return pb.NextBatchResponse(
                     batch_id=next_batch_id,
                     worker_address=worker_address,
+                    cache_status=cache_status.name,
+                    redis_host=self.cache_cfg.cache_host or "",
+                    redis_port=str(self.cache_cfg.cache_port) or "",
                     error_message=""
                 )
             else:
@@ -145,6 +158,9 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                 return pb.NextBatchResponse(
                     batch_id="",
                     worker_address="",
+                    cache_status="",
+                    redis_host=self.cache_cfg.cache_host or "",
+                    redis_port=str(self.cache_cfg.cache_port) or "",
                     error_message="No batch available for the requested job."
                 )
 
@@ -155,6 +171,9 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             return pb.NextBatchResponse(
                 batch_id="",
                 worker_address="",
+                cache_status="",
+                redis_host=self.cache_cfg.cache_host,
+                redis_port=str(self.cache_cfg.cache_port),
                 error_message=str(e)
             )
     
@@ -243,6 +262,28 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return empty_pb2.Empty()
 
+    def PrepareBatchForJobResult(self, request, context):
+        worker_address = request.worker_id
+        batch_id = request.batch_id
+        cache_status = request.cache_status
+
+        try:
+            status_str = worker_pb2.CacheStatus.Name(cache_status)
+        
+            # Update internal batch manager state
+            self.batch_manager.notify_is_batched_cached(
+                batch_id=batch_id,
+                is_cached=status_str == 'CACHED',
+                worker_address=worker_address
+            )
+            return empty_pb2.Empty()
+        except Exception as e:
+            self.logger.error(f"[Dispatcher] Error handling PrepareBatchForJobResult: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return empty_pb2.Empty()
+
+
 
         
     
@@ -266,6 +307,7 @@ def serve(cfg: DictConfig):
     # Dispatcher settings
     grpc_host = cfg.dispatcher.host
     grpc_port = cfg.dispatcher.port
+    max_threads = cfg.dispatcher.max_threads
 
     # Cache settings
     cache_cfg = CacheConfig(
@@ -293,7 +335,7 @@ def serve(cfg: DictConfig):
         use_prefetching=dataset_info.get("use_prefetching", False)
     )
 
-    server = grpc.server(futures.ThreadPoolExecutor(max_workers=16))
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=max_threads))
     pb_grpc.add_BatchFlowServiceServicer_to_server(
         BatchFlowServicer(
             dataset_cfg=dataset_cfg,

@@ -3,7 +3,6 @@
 import grpc
 import warnings
 
-from google.protobuf import any_pb2 as google_dot_protobuf_dot_any__pb2
 from batchflow.protos import worker_pb2 as worker__pb2
 
 GRPC_GENERATED_VERSION = '1.70.0'
@@ -37,18 +36,28 @@ class WorkerServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
-        self.PrefetchBatch = channel.unary_unary(
-                '/batchflow.WorkerService/PrefetchBatch',
+        self.PrefetchBatchSync = channel.unary_unary(
+                '/batchflow.worker.WorkerService/PrefetchBatchSync',
                 request_serializer=worker__pb2.PrefetchBatchRequest.SerializeToString,
-                response_deserializer=google_dot_protobuf_dot_any__pb2.Any.FromString,
+                response_deserializer=worker__pb2.BatchBuildResponse.FromString,
                 _registered_method=True)
-        self.BuildAndCache = channel.unary_unary(
-                '/batchflow.WorkerService/BuildAndCache',
-                request_serializer=worker__pb2.BuildBatchRequest.SerializeToString,
-                response_deserializer=worker__pb2.BuildBatchResponse.FromString,
+        self.PrefetchBatchAsync = channel.unary_unary(
+                '/batchflow.worker.WorkerService/PrefetchBatchAsync',
+                request_serializer=worker__pb2.PrefetchBatchRequest.SerializeToString,
+                response_deserializer=worker__pb2.BatchBuildAck.FromString,
+                _registered_method=True)
+        self.PrepareBatchForJobSync = channel.unary_unary(
+                '/batchflow.worker.WorkerService/PrepareBatchForJobSync',
+                request_serializer=worker__pb2.PrepareBatchForJobRequest.SerializeToString,
+                response_deserializer=worker__pb2.BatchBuildResponse.FromString,
+                _registered_method=True)
+        self.PrepareBatchForJobAsync = channel.unary_unary(
+                '/batchflow.worker.WorkerService/PrepareBatchForJobAsync',
+                request_serializer=worker__pb2.PrepareBatchForJobRequest.SerializeToString,
+                response_deserializer=worker__pb2.BatchBuildAck.FromString,
                 _registered_method=True)
         self.StreamBatch = channel.unary_stream(
-                '/batchflow.WorkerService/StreamBatch',
+                '/batchflow.worker.WorkerService/StreamBatch',
                 request_serializer=worker__pb2.BatchRequest.SerializeToString,
                 response_deserializer=worker__pb2.BatchData.FromString,
                 _registered_method=True)
@@ -59,24 +68,34 @@ class WorkerServiceServicer(object):
 
     """
 
-    def PrefetchBatch(self, request, context):
-        """Dispatcher → Worker
-        - Sync mode: returns PrefetchBatchResponse
-        - Async mode: returns PrefetchBatchAck, later worker calls PrefetchBatchResult (dispatcher proto)
+    def PrefetchBatchSync(self, request, context):
+        """Prefetch — sync vs async
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def BuildAndCache(self, request, context):
-        """Control plane assigns batch to worker
+    def PrefetchBatchAsync(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PrepareBatchForJobSync(self, request, context):
+        """PrepareBatchForJob — sync vs async
         """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def PrepareBatchForJobAsync(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def StreamBatch(self, request, context):
-        """Trainer requests a batch from worker (streamed in chunks)
+        """Trainer → Worker: stream batch data
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -85,15 +104,25 @@ class WorkerServiceServicer(object):
 
 def add_WorkerServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
-            'PrefetchBatch': grpc.unary_unary_rpc_method_handler(
-                    servicer.PrefetchBatch,
+            'PrefetchBatchSync': grpc.unary_unary_rpc_method_handler(
+                    servicer.PrefetchBatchSync,
                     request_deserializer=worker__pb2.PrefetchBatchRequest.FromString,
-                    response_serializer=google_dot_protobuf_dot_any__pb2.Any.SerializeToString,
+                    response_serializer=worker__pb2.BatchBuildResponse.SerializeToString,
             ),
-            'BuildAndCache': grpc.unary_unary_rpc_method_handler(
-                    servicer.BuildAndCache,
-                    request_deserializer=worker__pb2.BuildBatchRequest.FromString,
-                    response_serializer=worker__pb2.BuildBatchResponse.SerializeToString,
+            'PrefetchBatchAsync': grpc.unary_unary_rpc_method_handler(
+                    servicer.PrefetchBatchAsync,
+                    request_deserializer=worker__pb2.PrefetchBatchRequest.FromString,
+                    response_serializer=worker__pb2.BatchBuildAck.SerializeToString,
+            ),
+            'PrepareBatchForJobSync': grpc.unary_unary_rpc_method_handler(
+                    servicer.PrepareBatchForJobSync,
+                    request_deserializer=worker__pb2.PrepareBatchForJobRequest.FromString,
+                    response_serializer=worker__pb2.BatchBuildResponse.SerializeToString,
+            ),
+            'PrepareBatchForJobAsync': grpc.unary_unary_rpc_method_handler(
+                    servicer.PrepareBatchForJobAsync,
+                    request_deserializer=worker__pb2.PrepareBatchForJobRequest.FromString,
+                    response_serializer=worker__pb2.BatchBuildAck.SerializeToString,
             ),
             'StreamBatch': grpc.unary_stream_rpc_method_handler(
                     servicer.StreamBatch,
@@ -102,9 +131,9 @@ def add_WorkerServiceServicer_to_server(servicer, server):
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'batchflow.WorkerService', rpc_method_handlers)
+            'batchflow.worker.WorkerService', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('batchflow.WorkerService', rpc_method_handlers)
+    server.add_registered_method_handlers('batchflow.worker.WorkerService', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
@@ -114,7 +143,7 @@ class WorkerService(object):
     """
 
     @staticmethod
-    def PrefetchBatch(request,
+    def PrefetchBatchSync(request,
             target,
             options=(),
             channel_credentials=None,
@@ -127,9 +156,9 @@ class WorkerService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.WorkerService/PrefetchBatch',
+            '/batchflow.worker.WorkerService/PrefetchBatchSync',
             worker__pb2.PrefetchBatchRequest.SerializeToString,
-            google_dot_protobuf_dot_any__pb2.Any.FromString,
+            worker__pb2.BatchBuildResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -141,7 +170,7 @@ class WorkerService(object):
             _registered_method=True)
 
     @staticmethod
-    def BuildAndCache(request,
+    def PrefetchBatchAsync(request,
             target,
             options=(),
             channel_credentials=None,
@@ -154,9 +183,63 @@ class WorkerService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.WorkerService/BuildAndCache',
-            worker__pb2.BuildBatchRequest.SerializeToString,
-            worker__pb2.BuildBatchResponse.FromString,
+            '/batchflow.worker.WorkerService/PrefetchBatchAsync',
+            worker__pb2.PrefetchBatchRequest.SerializeToString,
+            worker__pb2.BatchBuildAck.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PrepareBatchForJobSync(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.worker.WorkerService/PrepareBatchForJobSync',
+            worker__pb2.PrepareBatchForJobRequest.SerializeToString,
+            worker__pb2.BatchBuildResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def PrepareBatchForJobAsync(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.worker.WorkerService/PrepareBatchForJobAsync',
+            worker__pb2.PrepareBatchForJobRequest.SerializeToString,
+            worker__pb2.BatchBuildAck.FromString,
             options,
             channel_credentials,
             insecure,
@@ -181,7 +264,7 @@ class WorkerService(object):
         return grpc.experimental.unary_stream(
             request,
             target,
-            '/batchflow.WorkerService/StreamBatch',
+            '/batchflow.worker.WorkerService/StreamBatch',
             worker__pb2.BatchRequest.SerializeToString,
             worker__pb2.BatchData.FromString,
             options,

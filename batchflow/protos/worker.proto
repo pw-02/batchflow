@@ -1,12 +1,10 @@
 /*
 python -m grpc_tools.protoc -Ibatchflow/protos --python_out=batchflow/protos --grpc_python_out=batchflow/protos batchflow/protos/worker.proto
 import "google/protobuf/empty.proto";
-
 */
 syntax = "proto3";
-import "google/protobuf/any.proto";
 
-package batchflow;
+package batchflow.worker;
 
 // ---------- Data Types ----------
 
@@ -22,7 +20,6 @@ enum CacheStatus {
   IN_PROGRESS = 3;
 }
 
-// Represents a logical batch (metadata, not raw tensor yet)
 message Batch {
   string batch_id = 1;
   repeated Sample samples = 2;
@@ -30,79 +27,65 @@ message Batch {
   CacheStatus cache_status = 4;
 }
 
-// ---------- Prefetch RPC ----------
-// Dispatcher → Worker
+// ---------- Prefetch (sync + async) ----------
+
 message PrefetchBatchRequest {
   Batch batch = 1;
   string dataset_prefix = 2;
   bool use_compression = 3;
 }
 
-// Worker → Dispatcher (sync path)
-message PrefetchBatchResponse {
+message BatchBuildResponse {
   string worker_id = 1;
   string batch_id = 2;
   CacheStatus cache_status = 3;
-  float prefetch_time_ms = 4;
+  float build_time = 4;
 }
 
-// Worker → Dispatcher (async ack)
-message PrefetchBatchAck {
+message BatchBuildAck {
   string worker_id = 1;
   string batch_id = 2;
   bool accepted = 3;
 }
 
+// ---------- PrepareBatchForJob (sync + async) ----------
 
-// ---------- Build & Stream ----------
-message BuildBatchRequest {
+message PrepareBatchForJobRequest {
   Batch batch = 1;
   string job_id = 2;
-  string dataset_prefix = 3;     // renamed from dataset_path
-  bool use_compression = 4;      // Whether worker should compress batch
-  bool cache_on_miss = 5;        // Whether to cache the batch if not found
-  string cache_host = 6;         // Hostname of the cache server
-  int32 cache_port = 7;          // Port of the cache server
-}
-
-// Worker → Control plane: acknowledgment of build/cache
-message BuildBatchResponse {
-  string batch_id = 1;
-  CacheStatus cache_status = 2;   // CACHED, NOT_CACHED, IN_PROGRESS
-  bool success = 3;
-  string error_message = 4;
-  int64 build_time_ms = 5;        // Time spent building (optional metric)
+  string dataset_prefix = 3;
+  bool use_compression = 4;
+  bool cache_on_miss = 5;
 }
 
 // ---------- Stream Batch RPC ----------
 
-// Trainer → Worker: request a batch (for consumption)
 message BatchRequest {
-  Batch batch = 1;                // Which batch to stream
-  string transform_pipeline = 2;  // So trainer can request w/ transforms
-  string dataset_prefix = 3;      // Root dataset
-  string job_id = 4;              // Requesting trainer ID (for logging/metrics)
-  bool use_compression = 5;       // Compression preference
+  Batch batch = 1;
+  string transform_pipeline = 2;
+  string dataset_prefix = 3;
+  string job_id = 4;
+  bool use_compression = 5;
 }
 
-// Worker → Trainer: stream of serialized (inputs, labels) blob chunks
 message BatchData {
-  bytes tensor_chunk = 1;   // Chunk of serialized torch.save() blob (inputs, labels)
-  int64 chunk_index = 2;    // Chunk order
-  bool last_chunk = 3;      // True if final chunk
-  string compression = 4;   // "none" or "lz4"
+  bytes tensor_chunk = 1;
+  int64 chunk_index = 2;
+  bool last_chunk = 3;
+  string compression = 4;
 }
-
-
 
 // ---------- Worker Service ----------
 
 service WorkerService {
-  // Sync mode: return PrefetchBatchResponse
-  // Async mode: return PrefetchBatchAck (and later call dispatcher PrefetchBatchResult)
-  rpc PrefetchBatch(PrefetchBatchRequest) returns (google.protobuf.Any);
+  // Prefetch — sync vs async
+  rpc PrefetchBatchSync(PrefetchBatchRequest) returns (BatchBuildResponse);
+  rpc PrefetchBatchAsync(PrefetchBatchRequest) returns (BatchBuildAck);
 
-  rpc BuildAndCache(BuildBatchRequest) returns (BuildBatchResponse);
+  // PrepareBatchForJob — sync vs async
+  rpc PrepareBatchForJobSync(PrepareBatchForJobRequest) returns (BatchBuildResponse);
+  rpc PrepareBatchForJobAsync(PrepareBatchForJobRequest) returns (BatchBuildAck);
 
+  // Trainer → Worker: stream batch data
   rpc StreamBatch(BatchRequest) returns (stream BatchData);
 }

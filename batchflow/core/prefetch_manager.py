@@ -24,11 +24,15 @@ class PrefetchManager:
                  jobs: Dict[str, DLTrainingJob],
                  logger: logging.Logger,
                  interval: float = 0.1,
-                 lookahead: int = 8):
+                 lookahead: int = 8,
+                 mode: str = "async"):
         """
-        PrefetchManager dispatches prefetch requests to workers asynchronously.
-        Supports both synchronous workers (blocking PrefetchBatch)
-        and asynchronous workers (return Ack now, report result later).
+        PrefetchManager dispatches prefetch requests to workers.
+
+        Args:
+            mode: "sync" → call PrefetchBatchSync, wait for PrefetchBatchResponse
+                  "async" → call PrefetchBatchAsync, return Ack now and expect
+                            PrefetchBatchResult callback later.
         """
         self.partition_epoch_batches = partition_epoch_batches
         self.batch_id_to_batch = batch_id_to_batch
@@ -39,6 +43,8 @@ class PrefetchManager:
         self.dataset = dataset
         self.interval = interval
         self.lookahead = lookahead
+        self.mode = mode.lower()
+        assert self.mode in ("sync", "async"), "mode must be 'sync' or 'async'"
 
         self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -47,12 +53,12 @@ class PrefetchManager:
         self._prefetch_times: Deque[float] = deque(maxlen=50)
 
         # ThreadPool handles actual prefetch calls
-        self.executor = ThreadPoolExecutor(max_workers=4)
+        self.executor = ThreadPoolExecutor(max_workers=8)
 
     # ---------------- Lifecycle ----------------
     def start(self, warmup_batches: int = 0):
         self._warmup_batches = warmup_batches
-        self.logger.info("Starting PrefetchManager thread...")
+        self.logger.info(f"Starting PrefetchManager in {self.mode.upper()} mode...")
         self._thread.start()
 
     def stop(self):
@@ -74,82 +80,81 @@ class PrefetchManager:
     def _dispatch_prefetch(self):
         """Try to push batches into free worker slots."""
         for worker_id, client in self.worker_clients.items():
-            while client.has_capacity():
+            while client.has_capacity(for_training=True):
+                client.assign_slot()
                 batch = self._select_next_batch()
                 if not batch:
+                    client.release_slot()
                     return
                 if not self.should_admit(batch):
-                    self.logger.debug(
+                    self.logger.info(
                         f"[Prefetch] Skipping {batch.batch_id} (low score={batch.benefit_score:.3f})"
                     )
                     return
 
-                if client.assign_slot():
-                    batch.mark_caching_in_progress()
-                    self.logger.debug(
-                        f"[Prefetch] Assigning {batch.batch_id} → {worker_id} "
-                        f"(score={batch.benefit_score:.3f})"
-                    )
+                batch.mark_caching_in_progress()
+                self.logger.info(
+                    f"[Prefetch] Assigning {batch.batch_id} → {worker_id} "
+                    f"(score={batch.benefit_score:.3f})"
+                )
+                # Submit async prefetch to threadpool
+                if self.mode == "async":
                     self._do_prefetch(client, worker_id, batch)
-                    # Submit async prefetch to threadpool
-                    # self.executor.submit(self._do_prefetch, client, worker_id, batch)
+                else:
+                    self.executor.submit(self._do_prefetch, client, worker_id, batch)
 
     # ---------------- Prefetch Execution ----------------
     def _do_prefetch(self, client: WorkerClient, worker_id: str, batch: Batch):
-        """
-        Execute a single prefetch request asynchronously.
-        Supports:
-          - PrefetchBatchResponse (sync workers)
-          - PrefetchBatchAck (async workers, result comes later via PrefetchBatchResult RPC).
-        """
         start_time = time.perf_counter()
         try:
-            resp_any = client.prefetch_batch(
-                batch=batch,
-                dataset_prefix=self.dataset.path,
-                transform_pipeline=self.dataset.transform_pipeline_json,
-                use_compression=self.dataset.use_compression,
-            )
-
-            # --- Case 1: Worker in SYNC mode ---
-            if resp_any.Is(worker_pb2.PrefetchBatchResponse.DESCRIPTOR):
-                resp = worker_pb2.PrefetchBatchResponse()
-                resp_any.Unpack(resp)
+            if self.mode == "sync":
+                # Worker returns PrefetchBatchResponse directly
+                resp = client.prefetch_batch(
+                    batch=batch,
+                    dataset_prefix=self.dataset.path,
+                    transform_pipeline=self.dataset.transform_pipeline_json,
+                    use_compression=self.dataset.use_compression,
+                    use_async=False,
+                )
                 if resp.cache_status == worker_pb2.CACHED:
                     batch.mark_cached()
                 else:
                     batch.mark_not_cached()
+
                 self._prefetch_times.append(time.perf_counter() - start_time)
-                self.logger.debug(
-                    f"[Prefetch] Completed {batch.batch_id} on {worker_id} "
+                self.logger.info(
+                    f"[Prefetch] Done {batch.batch_id} on {worker_id} "
                     f"({self._prefetch_times[-1]:.3f}s)"
                 )
                 client.release_slot()
 
-            # --- Case 2: Worker in ASYNC mode ---
-            elif resp_any.Is(worker_pb2.PrefetchBatchAck.DESCRIPTOR):
-                ack = worker_pb2.PrefetchBatchAck()
-                resp_any.Unpack(ack)
-                batch.mark_caching_in_progress()
-                self.logger.debug(
-                    f"[Prefetch] {batch.batch_id} accepted by {worker_id} (async mode)"
+            else:  # async mode
+                ack = client.prefetch_batch(
+                    batch=batch,
+                    dataset_prefix=self.dataset.path,
+                    transform_pipeline=self.dataset.transform_pipeline_json,
+                    use_compression=self.dataset.use_compression,
+                    use_async=True,
                 )
-
-            # --- Case 3: Unexpected ---
-            else:
-                self.logger.warning(
-                    f"[Prefetch] Unexpected Any type for {batch.batch_id} from {worker_id}: {resp_any.TypeName()}"
-                )
-                batch.mark_not_cached()
-                client.release_slot()
+                if ack.accepted:
+                    batch.mark_caching_in_progress()
+                    self.logger.info(
+                        f"[Prefetch] {batch.batch_id} accepted by {worker_id} (async)"
+                    )
+                else:
+                    batch.mark_not_cached()
+                    client.release_slot()
+                    self.logger.warning(
+                        f"[Prefetch] {batch.batch_id} rejected by {worker_id}"
+                    )
 
         except Exception as e:
-            batch.mark_not_cached()
-            client.release_slot()
-            self.logger.error(
-                f"Prefetch failed for {batch.batch_id} on {worker_id}: {e}",
-                exc_info=True,
-            )
+            self._handle_failure(batch, client, worker_id, e)
+
+    def _handle_failure(self, batch, client, worker_id, e: Exception):
+        batch.mark_not_cached()
+        client.release_slot()
+        self.logger.error(f"Prefetch failed for {batch.batch_id} on {worker_id}: {e}", exc_info=True)
 
     # ---------------- Policy ----------------
     def _select_next_batch(self) -> Optional[Batch]:
@@ -161,36 +166,26 @@ class PrefetchManager:
         """
         candidates: Dict[str, Batch] = {}
 
-        # 1. Job-driven prefetch (lookahead window per job)
+        # 1. Job-driven prefetch
         for job in self.jobs.values():
             if job.is_active():
                 for batch in list(job.pending_batches)[: self.lookahead]:
                     if batch.cache_status == BatchCacheStatus.NOT_CACHED:
-                        candidates[batch.batch_id] = batch  # ✅ dedup
+                        candidates[batch.batch_id] = batch
 
         if candidates:
             return max(candidates.values(), key=lambda b: b.benefit_score)
 
-        # 2. Warmup prefetch (when no active jobs)
+        # 2. Warmup prefetch
         warm_candidates: Dict[str, Batch] = {}
         for (_, _), batches in self.partition_epoch_batches.items():
-            for batch in batches[: self._warmup_batches]:  # 🔥 use lookahead window here
+            for batch in batches[: self._warmup_batches]:
                 if batch.cache_status not in (BatchCacheStatus.CACHED, BatchCacheStatus.IN_PROGRESS,):
                     warm_candidates[batch.batch_id] = batch
 
         if warm_candidates:
             return max(warm_candidates.values(), key=lambda b: b.benefit_score)
         return None
-    
-
-    def should_admit(self, batch: Batch) -> bool:
-        """Admission control via CacheManager."""
-        if not self.cache_manager.is_full():
-            return True
-        evict_id = self.cache_manager.policy.get_evict_candidate(
-            incoming_score=batch.benefit_score
-        )
-        return evict_id is not None
 
     def should_admit(self, batch: Batch) -> bool:
         """Admission control via CacheManager."""

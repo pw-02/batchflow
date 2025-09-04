@@ -1,20 +1,23 @@
+
+/*
+python -m grpc_tools.protoc -Ibatchflow/protos --python_out=batchflow/protos --grpc_python_out=batchflow/protos batchflow/protos/batchflow.proto
+*/
 syntax = "proto3";
 
-package batchflowservice;
+package batchflow.dispatcher;
 
 import "google/protobuf/empty.proto";
-import "batchflow/protos/worker.proto"; // reuse PrefetchBatchResponse
+import "worker.proto";
 
-// ---------- Dispatcher Service ----------
-
+// Dispatcher service (runs at coordinator side)
 service BatchFlowService {
-  // Health check
   rpc Ping(PingRequest) returns (PingResponse);
 
-  // Worker → Dispatcher: async result from PrefetchBatch
-  rpc PrefetchBatchResult(batchflow.PrefetchBatchResponse) returns (google.protobuf.Empty);
+  // Worker → Dispatcher: async results
+  rpc PrefetchBatchResult(batchflow.worker.BatchBuildResponse) returns (google.protobuf.Empty);
+  rpc PrepareBatchForJobResult(batchflow.worker.BatchBuildResponse) returns (google.protobuf.Empty);
 
-  // Worker → Dispatcher: eviction requests
+  // Worker → Dispatcher: eviction
   rpc RequestEviction(EvictBatchRequest) returns (EvictBatchResponse);
 
   // Worker heartbeat
@@ -29,30 +32,25 @@ service BatchFlowService {
   // Dataset management
   rpc ListDatasets(google.protobuf.Empty) returns (ListDatasetsResponse);
   rpc GetDatasetInfo(google.protobuf.Empty) returns (DatasetInfo);
+
+  // Error case: job could not consume assigned batch
+  rpc ReportBatchUnavailable(ReportBatchUnavailableRequest) returns (google.protobuf.Empty);  
 }
 
-// ---------- Messages ----------
+// -------- Messages --------
 
 message WorkerHeartbeatRequest {
   string worker_address = 1;
   int32 num_workers = 2;
 }
 
-message EvictBatchRequest {
-  string batch_id = 1;
-}
-
+message EvictBatchRequest { string batch_id = 1; }
 message EvictBatchResponse {
   bool did_evict_batch = 1;
   string evicted_batch_id = 2;
   string message = 3;
 }
 
-message NotifyBatchConsumedRequest {
-  string job_id = 1;
-  string batch_id = 2;
-  string worker_address = 3;
-}
 
 message ReportTrainingMetricsRequest {
   string job_id = 1;
@@ -60,9 +58,7 @@ message ReportTrainingMetricsRequest {
   double gpu_processing_time = 3;
 }
 
-message ListDatasetsResponse {
-  repeated DatasetInfo datasets = 1;
-}
+message ListDatasetsResponse { repeated DatasetInfo datasets = 1; }
 
 message DatasetInfo {
   string name = 1;
@@ -81,10 +77,27 @@ message NextBatchRequest { string job_id = 1; }
 message NextBatchResponse {
   string batch_id = 1;
   string worker_address = 2;
-  string error_message = 3;
+  string cache_status = 3;
+  string redis_host = 4;
+  string redis_port = 5;
+  string error_message = 6;
 }
 
 message RegisterJobResponse {
   string job_id = 1;
   string error_message = 2;
+}
+
+// --- Messages ---
+message NotifyBatchConsumedRequest {
+  string job_id = 1;
+  string batch_id = 2;
+  string worker_address = 3;
+}
+
+message ReportBatchUnavailableRequest {
+  string job_id = 1;
+  string batch_id = 2;
+  string worker_address = 3;
+  string reason = 4; // optional human-readable error message
 }

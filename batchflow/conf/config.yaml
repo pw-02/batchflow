@@ -8,10 +8,12 @@ worker:
   host: localhost
   port: 50052
   num_subprocs: 4
-  
+  max_threads: 16
+
 dispatcher:
   host: 127.0.0.1
   port: 50051
+  max_threads: 16
 
 cache:
   use_cache: true

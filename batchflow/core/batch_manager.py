@@ -3,8 +3,6 @@ import random
 import redis
 import numpy as np
 from typing import Dict, List, Optional, Tuple, Any, Set
-
-from backup2.cache import cache_status
 from batchflow.core.cache_manager import CacheManager
 from batchflow.core.dataset import Dataset
 from batchflow.core.batch import Batch, BatchCacheStatus
@@ -16,6 +14,7 @@ from batchflow.core.prefetch_manager import PrefetchManager
 from batchflow.client.worker_client import WorkerClient
 from batchflow.core.utils import DebugLock
 import time
+from batchflow.protos import worker_pb2
 
 # -------- BATCH MANAGER ----------
 class BatchManager:
@@ -93,7 +92,7 @@ class BatchManager:
                 jobs=self.jobs,
                 logger=self.logger
             )
-            self.prefetch_manager.start(warmup_batches=50)
+            self.prefetch_manager.start(warmup_batches=0)
             
         # Create initial batches
         self._sample_batches_for_epoch()
@@ -120,25 +119,6 @@ class BatchManager:
                 self.logger.warning(f"[BatchManager] Removing dead worker {addr}")
                 self.worker_clients.pop(addr, None)
                 self.worker_loads.pop(addr, None)
-
-    
-    # -------------------------------------------------
-    # Worker selection
-    # -------------------------------------------------
-    def _choose_worker(self) -> str:
-        if not self.worker_loads:
-            raise RuntimeError("No live workers available")
-    
-        return min(self.worker_loads, key=self.worker_loads.get)
-
-    def _mark_worker_assigned(self, addr: str):
-        if addr in self.worker_loads:
-            self.worker_loads[addr] += 1
-
-    def _mark_worker_done(self, addr: str):
-        if addr in self.worker_loads:
-            self.worker_loads[addr] = max(0, self.worker_loads[addr] - 1)
-
             
     # -------- Dataset / Batch creation --------
     def _sample_batches_for_epoch(self):
@@ -253,45 +233,60 @@ class BatchManager:
         with self.global_lock:
             job = self.jobs.get(job_id)
             next_batch = self._select_next_batch_for_job(job)
+            # Pick worker with the most free slots
+            worker = max(self.worker_clients.values(), key=lambda c: c.free_slots)
+            use_async = False
 
-            cache_on_miss = False
-            if next_batch.cache_status in {BatchCacheStatus.NOT_CACHED}:
+            if next_batch.cache_status == BatchCacheStatus.NOT_CACHED:
+                # should_cache = True #todo: need to add a check in here with cache manager use_async=(self.prefetch_manager.mode == "async")
                 cache_on_miss = True
-                next_batch.mark_caching_in_progress()
+                try:
+                    resp = worker.prepare_batch_for_job(
+                        batch=next_batch,
+                        transform_pipeline=self.dataset.transform_pipeline_json,
+                        job_id=job.job_id,
+                        dataset_prefix=self.dataset.path,
+                        use_compression=self.dataset.use_compression,
+                        cache_on_miss=cache_on_miss,
+                        use_async=use_async
+                    )
+                    if not use_async:
+                       if resp.cache_status == worker_pb2.CACHED:
+                            next_batch.mark_cached()
+                       else:
+                           next_batch.mark_not_cached()
+                    else:
+                        ack = resp
+                        if ack.accepted and cache_on_miss:
+                            next_batch.mark_caching_in_progress()
+                        else:
+                            next_batch.mark_not_cached()
 
-            worker: WorkerClient = self.worker_clients[self._choose_worker()]
-            self._mark_worker_assigned(worker.address)
-
-            try:
-                self.logger.info(f"Assigning batch {next_batch.batch_id} to {worker.address}")
-                
-                worker.build_and_cache(
-                    batch=next_batch,
-                    dataset_prefix=self.dataset.path,
-                    job_id=job.job_id,
-                    transform_pipeline=self.dataset.transform_pipeline_json,
-                    use_compression=self.dataset.use_compression,
-                    cache_on_miss=cache_on_miss,
-                )
-                
-            except Exception as e:
-                self.logger.error(f"Failed to assign batch {next_batch.batch_id} to worker: {e}")
-                next_batch.mark_not_cached()
-                cache_on_miss = False
-                self._mark_worker_done(worker)
-            
+                except Exception as e:
+                    self.logger.error(f"Failed to assign batch {next_batch.batch_id} to worker: {e}")
+                    next_batch.mark_not_cached()
+                    cache_on_miss = False
+   
             # self._mark_worker_done(worker)
-            return (next_batch.batch_id, worker.address)
-        
+            return (next_batch.batch_id,  worker.address, next_batch.cache_status)
 
 
-    def notify_job_consumed_batch(self, job_id: str, batch_id: str, worker_address: str):
+    def mark_batch_consumed_by_job(self, job_id: str, batch_id: str):
         """Mark a batch as consumed by a job."""
         with self.global_lock:
             job = self.jobs.get(job_id)
             batch = self.batch_id_to_batch.get(batch_id)
-            job.mark_batch_consumed(batch)
-            self._mark_worker_done(worker_address)
+            if job and batch:
+                job.mark_batch_consumed(batch)
+
+    def mark_consumption_failed_for_job(self, job_id: str, batch_id: str):
+        """Mark a batch as unavailable for a job."""
+        with self.global_lock:
+            job = self.jobs.get(job_id)
+            batch = self.batch_id_to_batch.get(batch_id)
+            if job and batch:
+                job.mark_batch_consumption_failed(batch)
+            # batch.mark_not_cached() # Optionally mark batch as not cached
 
     def handle_cache_eviction_request(self, job_id: str, incoming_batch_id: str):
         
@@ -347,7 +342,6 @@ class BatchManager:
 
 
     def notify_is_batched_cached(self, batch_id: str, is_cached: bool, worker_address:str) -> bool:
-        with self.global_lock:
             self.worker_clients[worker_address].release_slot()
 
             batch = self.batch_id_to_batch.get(batch_id)

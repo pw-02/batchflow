@@ -22,12 +22,19 @@ class WorkerClient:
     def free_slots(self) -> int:
         return self.total_slots - self.used_slots
 
-    def has_capacity(self) -> bool:
-        return self.used_slots < self.total_slots
+    def has_capacity(self, for_training: bool = False) -> bool:
+        """
+        Training can use all slots.
+        Prefetch must leave at least 1 slot free.
+        """
+        if for_training:
+            return self.used_slots < self.total_slots
+        else:
+            return self.used_slots < (self.total_slots - 1)
 
-    def assign_slot(self) -> bool:
+    def assign_slot(self, for_training: bool = False) -> bool:
         """Reserve a slot if available."""
-        if self.has_capacity():
+        if self.has_capacity(for_training=for_training):
             self.used_slots += 1
             return True
         return False
@@ -36,7 +43,6 @@ class WorkerClient:
         """Free a previously reserved slot."""
         if self.used_slots > 0:
             self.used_slots -= 1
-
 
     
 
@@ -61,42 +67,48 @@ class WorkerClient:
             transform_pipeline=transform_pipeline or "",
             cache_status=self._cache_status_to_proto(batch.cache_status)
             )
-
+    
     def prefetch_batch(self,
-                       batch: Batch,
-                       dataset_prefix: str,
-                       transform_pipeline: str = "",
-                       use_compression: bool = True, 
-                       ):
+                             batch: Batch,
+                             dataset_prefix: str,
+                             transform_pipeline: str = "",
+                             use_compression: bool = True,
+                             use_async: bool = False):
+        
         req = worker_pb2.PrefetchBatchRequest(
             batch=self._batch_to_proto(batch, transform_pipeline),
             dataset_prefix=dataset_prefix,
             use_compression=use_compression,
         )
-        response = self.stub.PrefetchBatch(req)
+        if use_async:
+            response = self.stub.PrefetchBatchAsync(req)
+        else:
+            response = self.stub.PrefetchBatchSync(req)
         return response
 
-        
 
-    def build_and_cache(self, 
-                        batch: Batch, 
+    def prepare_batch_for_job(
+                        self, 
+                        batch: Batch,
+                        transform_pipeline: str, 
+                        job_id: str,
                         dataset_prefix: str,
-                        job_id: str = None,
-                        transform_pipeline: str = "",
                         use_compression: bool = True, 
-                        cache_on_miss: bool = False):
-        """
-        batch: worker_pb2.Batch
-        dataset_prefix: dataset root (e.g. "s3://bucket/train")
-        """
-        req = worker_pb2.BuildBatchRequest(
+                        cache_on_miss: bool = False,
+                        use_async: bool = False):
+
+        req = worker_pb2.PrepareBatchForJobRequest(
             batch=self._batch_to_proto(batch, transform_pipeline),
             job_id=job_id,
             dataset_prefix=dataset_prefix,
             use_compression=use_compression,
             cache_on_miss=cache_on_miss
         )
-        return self.stub.BuildAndCache(req)
+        if use_async:
+            response = self.stub.PrepareBatchForJobAsync(req)
+        else:
+            response = self.stub.PrepareBatchForJobSync(req)
+        return response
 
     def stream_batch(
         self, batch, dataset_prefix: str, job_id: str,

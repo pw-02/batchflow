@@ -23,10 +23,10 @@ def resnet18_hpo(num_jobs: int):
 
 def cnn_nas():
     return {
-        'MOBILENET': {'gpu_time': 0.044663904, 'start_delay': 0},
-        'RESNET18': {'gpu_time': 0.104419951, 'start_delay': 0},
-        'RESNET50': {'gpu_time': 0.33606359, 'start_delay': 0},
-        'VGG16': {'gpu_time': 0.587271165, 'start_delay': 0},
+        'MOBILENET': {'processing_speed': 0.044663904, 'start_time': 0},
+        'RESNET18': {'processing_speed': 0.104419951, 'start_time': 0},
+        'RESNET50': {'processing_speed': 0.33606359, 'start_time': 0},
+        'VGG16': {'processing_speed': 0.587271165, 'start_time': 0},
     }
 
 

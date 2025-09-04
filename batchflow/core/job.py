@@ -55,6 +55,12 @@ class DLTrainingJob:
         self.currently_processing_batches.discard(batch.batch_id)
         self.num_batches_processed += 1
         batch.remove_waiting_job(self)
+    
+    def mark_batch_consumption_failed(self, batch: "Batch"):
+        """Mark a batch as failed."""
+        self.currently_processing_batches.discard(batch.batch_id)
+        batch.remove_waiting_job(self)
+
 
     # --- Performance bookkeeping ---
     def update_performance(self, wait_times: List[float], gpu_times: List[float]):
