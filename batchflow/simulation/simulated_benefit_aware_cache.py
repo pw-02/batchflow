@@ -500,27 +500,33 @@ class PrefetchSim:
 
 
 # ---------------- Example Usage ----------------
+# ---------------- Example Usage ----------------
 if __name__ == "__main__":
+    # Global experiment settings
+    USE_LOGGING = False
+    NUM_BATCHES = 500
+    NUM_WORKERS = 2
+    MAX_BUFFER_SIZE = NUM_WORKERS * 2
+    START_TIME = 2.1
+    DEFAULT_CAPACITY = 50
 
-    use_logging = False
-    num_batches = 500
-    num_torch_workers = 2
-    max_buffer_size = num_torch_workers * 2
-    start_time = 2.1
-    cache_capacity = 50
-    batches = [Batch(f"B{i}") for i in range(1, num_batches + 1)]
 
-    job_specs = {
-        'MOBILENET': {'processing_speed': 0.05, 'start_time': start_time},
-        # 'RESNET18':  {'processing_speed': 0.10, 'start_time': start_time},
-        # 'RESNET50':  {'processing_speed': 0.30, 'start_time': start_time},
-        'VGG16':     {'processing_speed': 0.60, 'start_time': start_time},
+    # Job definitions
+    JOB_SPECS = {
+        "MOBILENET": {"processing_speed": 0.05, "start_time": START_TIME},
+        "RESNET18":  {"processing_speed": 0.10, "start_time": START_TIME},
+        "RESNET50":  {"processing_speed": 0.30, "start_time": START_TIME},
+        "VGG16": {"processing_speed": 0.60, "start_time": START_TIME},
     }
 
-    def run_and_report(policy: str, capacity: Optional[int], label: str):
+    def run_and_report(policy: str, capacity: Optional[int]):
+        # Create fresh jobs for each run (so they don’t share state)
+        
+        # Shared batch pool
+        batches = [Batch(f"B{i}") for i in range(1, NUM_BATCHES + 1)]
         jobs = {
-            name: Job(name, spec["start_time"], spec["processing_speed"], batches, max_buffer_size)
-            for name, spec in job_specs.items()
+            name: Job(name, spec["start_time"], spec["processing_speed"], batches, MAX_BUFFER_SIZE)
+            for name, spec in JOB_SPECS.items()
         }
 
         cache = Cache(
@@ -529,31 +535,33 @@ if __name__ == "__main__":
             miss_time=2.0,
             jobs=jobs,
             policy=policy,
-            log=False,
+            log=USE_LOGGING,
         )
 
-        sim = PrefetchSim(jobs=jobs, cache=cache, log=False, num_torch_workers=num_torch_workers)
+        sim = PrefetchSim(jobs=jobs, cache=cache, log=USE_LOGGING, num_torch_workers=NUM_WORKERS)
         results = sim.run()
 
-        print(f"\n=== {label.upper()} ===")
+        # Report results
+        print(f"\n=== {policy.upper()} ===")
         print(f"Throughput: {results['aggregate_throughput']:.3f} "
-            f"(ideal {results['ideal_throughput']:.3f})")
+              f"(ideal {results['ideal_throughput']:.3f})")
         print(f"Cache used: {results['max_cache_capacity_used']} / {cache.capacity or '∞'}")
         print(f"Total hits/misses: {results['hits']} / {results['misses']}")
+
         print("Per-job throughput:")
         for jid, thr in results["per_job_throughput"].items():
             print(f"  {jid:<10} {thr:.2f}")
+
         print("Per-job cache stats:")
         for jid, (hits, misses) in results["per_job_cache_hit_misses"].items():
             print(f"  {jid:<10} hits={hits}  misses={misses}")
 
     # ---------------- Benchmark runs ----------------
     print("\n=== Policy Sweep ===")
-    # for policy in ["lru", "fifo", "no-evict", "stall-aware"]:
-    for policy in ["stall-aware"]:
-    #for policy in ["stall-aware"]:
-        run_and_report(policy=policy, capacity=cache_capacity, label=policy.upper())
+    for policy in ["lru", "stall-aware"]:   # adjust list as needed
+        run_and_report(policy, capacity=DEFAULT_CAPACITY)
 
-    # print("\n=== Capacity Sweep (sufficient capacity) ===")
-    # for cache_capacity in [num_batches]:
-    #     run_and_report(policy="no-evict", capacity=cache_capacity, label=f"CAP=TotalBatches={cache_capacity}")
+    # Example: capacity sweep
+    # print("\n=== Capacity Sweep ===")
+    # for cap in [NUM_BATCHES]:
+    #     run_and_report("no-evict", capacity=cap)
