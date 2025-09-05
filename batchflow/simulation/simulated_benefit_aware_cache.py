@@ -32,8 +32,8 @@ class Job:
         self.id = job_id
         self.start_time = start_time
         self.processing_speed = processing_speed  # seconds per batch
-        self.batches = batches
-        self.next_batch_index = 0
+        self.pending_batches = batches
+        # self.next_batch_index = 0
         self.buffer = deque()
         self.stall_time = 0.0
         self.completion_time: Optional[float] = None
@@ -134,7 +134,10 @@ class Cache:
                 worst = self._find_worst(now)
                 incoming_score = self._score(batch, now)
                 worst_score = self._score(worst, now)
+
+                print(f"[CACHE] Incoming {batch} (score={incoming_score:.3f}) vs Worst {worst} (score={worst_score:.3f})")
                 if incoming_score > worst_score:
+                        # print(f"[CACHE] Replace {worst} (score={worst_score:.3f}) with {batch} (score={incoming_score:.3f})")
                         self._remove(worst, reason=f"replaced by {batch}")
                         self._add(batch, now)
                 else:
@@ -171,10 +174,12 @@ class Cache:
 
 
     def access(self, batch: str, now: float) -> float:
+        if batch  == "B9":
+            pass
+
         if batch in self.store:
             self.last_access[batch] = now
             self.freq[batch] += 1
-            self.usage_remaining[batch] -= 1
 
             self.logger.debug(f"[CACHE] Access {batch} at t={now:.3f}, remaining={self.usage_remaining[batch]}")
            
@@ -189,7 +194,6 @@ class Cache:
             return  wait
         else:
             ready_time = now + self.miss_time
-            self.mark_inflight(batch, ready_time)
             self.logger.debug(f"[CACHE] Miss {batch}, will be ready@{ready_time:.3f}")
             return self.miss_time
     
@@ -223,37 +227,52 @@ class Cache:
         else:
             return 1.0  # default
     
-    def _stall_benefit(self, b: str, now: float, alpha: float = 1.0, beta: float = 1.0, gamma: float = 0.0) -> float:
-        rem = sum(1 for j in self.job_map.values() if b in j.batches[j.next_batch_index:])
-        if rem <= 0:
+    def _stall_benefit(
+        self, b: str, now: float, alpha: float = 1.0, beta: float = 0.0, gamma: float = 0.0
+    ) -> float:
+        """
+        Compute the benefit of keeping batch `b` in the cache.
+        - Higher = more valuable
+        - alpha: fast jobs get higher weight
+        - beta: batches needed sooner get higher weight (urgency)
+        - gamma: batches shared across jobs get bonus
+        """
+        if b == "B9":
+            pass
+        # How many jobs still need this batch
+        jobs_needing_b = [
+            j for j in self.job_map.values()
+            if b in j.batches[j.next_batch_index:]
+        ]
+        rem = len(jobs_needing_b)
+        if rem == 0:
             return 0.0
-        
+
         max_inv_speed = max(1.0 / j.processing_speed for j in self.job_map.values())
-        score = 0.0
-        for j in self.job_map.values():
-            if b in j.batches[j.next_batch_index:]:
-                # Stall impact (normalize by max processing speed to keep scale consistent)
-                stall_norm = (1.0 / j.processing_speed) / max_inv_speed
+        benefit = 0.0
 
-                # Urgency
-                try:
-                    dist = j.batches.index(b, j.next_batch_index) - j.next_batch_index
-                except ValueError:
-                    continue
-                eta = j.next_ready_time + dist * j.processing_speed - now
-                urgency_norm = 1.0 / (1.0 + eta)
+        for j in jobs_needing_b:
+            # Stall sensitivity: fast jobs get more weight
+            stall_norm = (1.0 / j.processing_speed) / max_inv_speed
 
+            try:
+                dist = j.batches.index(b, j.next_batch_index) - j.next_batch_index
+            except ValueError:
+                continue
 
-                # Weighted additive combo
-                # score += alpha * stall_norm + beta * urgency_norm
-                score += alpha * stall_norm * (urgency_norm ** beta)
+            # ETA to when this job needs the batch
+            eta = dist * j.processing_speed
 
-            else:
-                score += 0.0
-            
-        score += gamma * rem
+            # Urgency: exponential decay (tighter than 1/(1+eta))
+            urgency_score = math.exp(-eta)
 
-        return score
+            benefit += alpha * stall_norm + beta * urgency_score
+
+        # Shared benefit reward
+        benefit += gamma * rem
+
+        return benefit
+
 
 
 
@@ -289,7 +308,14 @@ class PrefetchSim:
             self.logger.addHandler(handler)
         self.logger.setLevel(logging.DEBUG if log else logging.CRITICAL)
 
-        # seed job events
+
+        # seed prefetch slots
+        for jid, j in jobs.items():
+            demand = 1.0 / j.processing_speed
+            n_concurrent = math.ceil(demand * cache.miss_time)
+            for _ in range(n_concurrent):
+                self._launch_prefetch(jid, start_time=0.0)
+        
         # seed job events
         for j in jobs.values():
             for _ in range(num_torch_workers):
@@ -300,26 +326,27 @@ class PrefetchSim:
             heapq.heappush(self.event_q, Event(j.start_time, "processor", job_id=j.id))
 
 
-
-        # seed prefetch slots
-        for jid, j in jobs.items():
-            demand = 1.0 / j.processing_speed
-            n_concurrent = math.ceil(demand * cache.miss_time)
-            for _ in range(n_concurrent):
-                self._launch_prefetch(jid, start_time=0.0)
-
-    def _launch_prefetch(self, jid: str, start_time: float):
+    def _launch_prefetch(self, jid: str, start_time: float, lookahead: int = 1000):
         j = self.jobs[jid]
-        if self.prefetch_ptrs[jid] < len(j.batches):
-            b = j.batches[self.prefetch_ptrs[jid]]
-            self.prefetch_ptrs[jid] += 1
-            if self.cache.is_cached(b) or self.cache.is_inflight(b):
-                self.logger.debug(f"[{jid}] Prefetch skipped {b} (already cached/inflight)")
-                return
-            finish_t = start_time + self.cache.miss_time
-            self.cache.mark_inflight(b, finish_t)
-            heapq.heappush(self.event_q, Event(finish_t, "prefetch_done", job_id=jid, batch=b))
-            self.logger.debug(f"[{jid}] Prefetch launched {b}, finish@{finish_t:.3f}")
+        demand = 1.0 / j.processing_speed
+        n_concurrent = math.ceil(demand * self.cache.miss_time) + 2 #buffer
+
+        #ensure the next n_concurrent batches are prefetched
+        end = min(len(j.batches), j.next_batch_index + n_concurrent)
+
+        # Bound the slice to next_batch_index + lookahead
+        for b in j.batches[j.next_batch_index:end]:
+            if not (self.cache.is_cached(b) or self.cache.is_inflight(b)):
+                finish_t = start_time + self.cache.miss_time
+                self.cache.mark_inflight(b, finish_t)
+                heapq.heappush(
+                    self.event_q,
+                    Event(finish_t, "prefetch_done", job_id=jid, batch=b),
+                )
+                self.logger.debug(f"[{jid}] Prefetch launched {b}, finish@{finish_t:.3f}")
+                return  # stop after launching one batch
+        self.logger.debug(f"[{jid}] No batch to prefetch in next {lookahead}")
+        heapq.heappush(self.event_q, Event(start_time + 0.1, "prefetch_retry", job_id=jid))
 
     def run(self):
         self.logger.debug("=== Simulation Start ===")
@@ -339,15 +366,19 @@ class PrefetchSim:
                     heapq.heappush(self.event_q, Event(self.time_now + 0.1, "loader", job_id=j.id, batch=event.batch))
                     continue
                 
-                batch = event.batch
+                batch = event.batch    
                 latency = self.cache.access(batch, self.time_now)
+                was_inflight = self.cache.is_inflight(batch)
+                was_incache = self.cache.is_cached(batch)
+                # count stats
                 if latency <= self.cache.hit_time:
                     j.cache_hits += 1
                 else:
                     j.cache_misses += 1
+
                 finish_time = self.time_now + latency
                 j.add_batch_to_buffer(batch, finish_time)
-                # j.advance_batch_index()
+
                 if j.has_more_batches():
                     next_batch = j.next_batch()
                     j.advance_batch_index()
@@ -394,16 +425,21 @@ class PrefetchSim:
                     self.cache.complete_prefetch(event.batch, self.time_now)
                 # if self.prefetch_ptrs[event.job_id] < len(self.jobs[event.job_id].batches):
                 self._launch_prefetch(event.job_id, start_time=self.time_now)
-               
+            elif event.etype == "prefetch_retry":
+                j = self.jobs[event.job_id]
+                if j.has_more_batches():  # only retry if still alive
+                    self._launch_prefetch(event.job_id, start_time=self.time_now)
 
         self.logger.debug("=== Simulation End ===")
 
         makespan = max((j.completion_time or 0.0) for j in self.jobs.values())
         per_job_throughput = {}
+        per_job_cache_hit_misses = {}
         for jid, j in self.jobs.items():
             duration = max(0.0, (j.completion_time or self.time_now) - j.start_time)
             thr = (len(j.batches) / duration) if duration > 0 else 0.0
             per_job_throughput[jid] = thr
+            per_job_cache_hit_misses[jid] = (j.cache_hits, j.cache_misses)
         aggregate_throughput = sum(per_job_throughput.values())
         system_throughput = (sum(len(j.batches) for j in self.jobs.values()) / makespan) if makespan > 0 else 0.
         ideal_throughput = sum(1.0 / j.processing_speed for j in self.jobs.values())
@@ -417,6 +453,7 @@ class PrefetchSim:
             "job_completion_time": {j.id: j.completion_time for j in self.jobs.values()},
             "makespan": makespan,
             "per_job_throughput": per_job_throughput,
+            "per_job_cache_hit_misses": per_job_cache_hit_misses,
             "aggregate_throughput": aggregate_throughput,
             "system_throughput": system_throughput,
             "max_cache_capacity_used": self.cache.max_capacity_used,
@@ -428,17 +465,17 @@ class PrefetchSim:
 if __name__ == "__main__":
 
     use_logging = False
-    num_batches = 1000
+    num_batches = 500
     num_torch_workers = 2
     max_buffer_size = num_torch_workers * 2
     batches = [f"B{i}" for i in range(1, num_batches + 1)]
     start_time = 2.1
-    cache_capacity = 100
+    cache_capacity = 50
 
     job_specs = {
         'MOBILENET': {'processing_speed': 0.05, 'start_time': start_time},
-        'RESNET18':  {'processing_speed': 0.10, 'start_time': start_time},
-        'RESNET50':  {'processing_speed': 0.30, 'start_time': start_time},
+        # 'RESNET18':  {'processing_speed': 0.10, 'start_time': start_time},
+        # 'RESNET50':  {'processing_speed': 0.30, 'start_time': start_time},
         'VGG16':     {'processing_speed': 0.60, 'start_time': start_time},
     }
 
@@ -457,24 +494,28 @@ if __name__ == "__main__":
             log=False,
         )
 
-        sim = PrefetchSim(jobs=jobs, cache=cache, log=use_logging, num_torch_workers=num_torch_workers)
+        sim = PrefetchSim(jobs=jobs, cache=cache, log=False, num_torch_workers=num_torch_workers)
         results = sim.run()
 
-        print(
-            f"{label:<15} | "
-            f"Thr: {results['aggregate_throughput']:.3f} "
-            f"(ideal {results['ideal_throughput']:.3f}) | "
-            f"Cache used: {results['max_cache_capacity_used']:>3} / {cache.capacity or '∞'} |"
-            f"Hits: {results['hits']:<5} | "
-            f"Misses: {results['misses']:<5} | "
-        )
-
+        print(f"\n=== {label.upper()} ===")
+        print(f"Throughput: {results['aggregate_throughput']:.3f} "
+            f"(ideal {results['ideal_throughput']:.3f})")
+        print(f"Cache used: {results['max_cache_capacity_used']} / {cache.capacity or '∞'}")
+        print(f"Total hits/misses: {results['hits']} / {results['misses']}")
+        print("Per-job throughput:")
+        for jid, thr in results["per_job_throughput"].items():
+            print(f"  {jid:<10} {thr:.2f}")
+        print("Per-job cache stats:")
+        for jid, (hits, misses) in results["per_job_cache_hit_misses"].items():
+            print(f"  {jid:<10} hits={hits}  misses={misses}")
 
     # ---------------- Benchmark runs ----------------
     print("\n=== Policy Sweep ===")
-    for policy in ["lru", "fifo", "no-evict", "stall-aware"]:
+    # for policy in ["lru", "fifo", "no-evict", "stall-aware"]:
+    # for policy in ["lru", "stall-aware"]:
+    for policy in ["stall-aware"]:
         run_and_report(policy=policy, capacity=cache_capacity, label=policy.upper())
 
-    print("\n=== Capacity Sweep (sufficient capacity) ===")
-    for cache_capacity in [num_batches]:
-        run_and_report(policy="no-evict", capacity=cache_capacity, label=f"CAP=TotalBatches={cache_capacity}")
+    # print("\n=== Capacity Sweep (sufficient capacity) ===")
+    # for cache_capacity in [num_batches]:
+    #     run_and_report(policy="no-evict", capacity=cache_capacity, label=f"CAP=TotalBatches={cache_capacity}")
