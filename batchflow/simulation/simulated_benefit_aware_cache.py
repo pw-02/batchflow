@@ -24,6 +24,27 @@ class Event:
     def __repr__(self):
         return f"Event(t={self.time:.3f}, type={self.etype}, job={self.job_id}, batch={self.batch})"
 
+# ---------------- Batch ----------------
+class Batch:
+    def __init__(self, batch_id: str):
+        self.id = batch_id
+        self.access_count = 0   # how many times jobs have accessed this batch
+        self.in_progress = False
+
+    def record_access(self):
+        self.access_count += 1
+
+    def __repr__(self):
+        return f"Batch({self.id}, access_count={self.access_count})"
+
+    def __hash__(self):
+        return hash(self.id)
+
+    def __eq__(self, other):
+        if isinstance(other, Batch):
+            return self.id == other.id
+        return False
+
 
 # ---------------- Job ----------------
 class Job:
@@ -32,8 +53,11 @@ class Job:
         self.id = job_id
         self.start_time = start_time
         self.processing_speed = processing_speed  # seconds per batch
-        self.pending_batches = batches
-        # self.next_batch_index = 0
+        # self.batches = batches
+        self.all_batches = list(batches)
+        self.pending_batches = deque(batches)
+
+        self.next_batch_index = 0
         self.buffer = deque()
         self.stall_time = 0.0
         self.completion_time: Optional[float] = None
@@ -44,14 +68,36 @@ class Job:
         self.logger = logging.getLogger(f"Job-{self.id}")
 
     def has_more_batches(self) -> bool:
-        return self.next_batch_index < len(self.batches)
+        #check if any pending batches are not in progress
+        if not self.pending_batches:
+            return False
+        return any(not b.in_progress for b in self.pending_batches)
 
-    def next_batch(self) -> str:
-        return self.batches[self.next_batch_index]
-
-    def advance_batch_index(self):
-        self.logger.debug(f"[{self.id}] Advance batch index {self.next_batch_index} -> {self.next_batch_index + 1}")
-        self.next_batch_index += 1
+    def peek_next_batch(self) -> str:
+        return self.pending_batches[0] if self.pending_batches else None
+    
+    def pop_next_batch(self) -> Optional["Batch"]:
+        """Remove and return the next batch (once it's finished loading)."""
+        if self.pending_batches:
+            return self.pending_batches.popleft()
+        return None
+    
+    def find_next_batch_to_load(self) -> Optional["Batch"]:
+        """Return the next batch that is not already marked in progress."""
+        for b in self.pending_batches:
+            if not b.in_progress:
+                b.in_progress = True
+                return b
+        return None
+    
+    def pop_batch_by_id(self, batch_id: str) -> Optional["Batch"]:
+        """Remove and return the batch with the specified ID."""
+        for idx, batch in enumerate(self.pending_batches):
+            if batch.id == batch_id:
+                # deque has no pop(index), so rebuild
+                del self.pending_batches[idx]
+                return batch
+        return None
 
     def add_batch_to_buffer(self, batch: str, ready_time: float):
         self.buffer.append((batch, ready_time))
@@ -92,14 +138,10 @@ class Cache:
         self.store: Set[str] = set()
         self.inflight: Dict[str, float] = {}
         self.last_access: Dict[str, float] = {}
-        self.usage_remaining: Dict[str, int] = {}
         self.insert_time: Dict[str, float] = {}
         self.freq: Dict[str, int] = {}  # access frequency (for LFU)
         # Precompute batch positions for deadline-aware eviction
-        self.batch_positions = {
-            jid: {batch: idx for idx, batch in enumerate(j.batches)}
-            for jid, j in self.job_map.items()
-        }
+       
 
         self.logger = logging.getLogger("Cache")
         if not self.logger.handlers:
@@ -108,18 +150,19 @@ class Cache:
             self.logger.addHandler(handler)
         self.logger.setLevel(logging.DEBUG if log else logging.CRITICAL)
 
-    def is_cached(self, batch: str) -> bool:
+    def is_cached(self, batch: Batch) -> bool:
         return batch in self.store
 
-    def is_inflight(self, batch: str) -> bool:
+    def is_inflight(self, batch: Batch) -> bool:
         return batch in self.inflight
 
-    def mark_inflight(self, batch: str, ready_time: float):
+    def mark_inflight(self, batch: Batch, ready_time: float):
         self.inflight[batch] = ready_time
         self.logger.debug(f"[CACHE] Inflight {batch} -> ready@{ready_time:.3f}")
 
-    def complete_prefetch(self, batch: str, now: float):
+    def complete_prefetch(self, batch: Batch, now: float):
         self.inflight.pop(batch, None)
+        
         if self.capacity is not None and len(self.store) >= self.capacity:
             if self.policy == "no-evict":
                 self.logger.debug(f"[CACHE] Prefetch skipped {batch} (cache full, policy=no-evict)")
@@ -135,7 +178,7 @@ class Cache:
                 incoming_score = self._score(batch, now)
                 worst_score = self._score(worst, now)
 
-                print(f"[CACHE] Incoming {batch} (score={incoming_score:.3f}) vs Worst {worst} (score={worst_score:.3f})")
+                # print(f"[CACHE] Incoming {batch} (score={incoming_score:.3f}) vs Worst {worst} (score={worst_score:.3f})")
                 if incoming_score > worst_score:
                         # print(f"[CACHE] Replace {worst} (score={worst_score:.3f}) with {batch} (score={incoming_score:.3f})")
                         self._remove(worst, reason=f"replaced by {batch}")
@@ -148,12 +191,11 @@ class Cache:
     
     def _add(self, batch: str, now: float):
         self.store.add(batch)
-        self.usage_remaining.setdefault(batch, self.num_jobs)
         self.last_access[batch] = now
         self.insert_time[batch] = now
         self.freq[batch] = 0
         self.max_capacity_used = max(self.max_capacity_used, len(self.store))
-        self.logger.debug(f"[CACHE] Commit {batch} at t={now:.3f} (remaining={self.usage_remaining[batch]})")
+        self.logger.debug(f"[CACHE] Commit {batch} at t={now:.3f})")
     
      
     def _remove(self, batch: str, reason: str):
@@ -161,7 +203,6 @@ class Cache:
             self.store.remove(batch)
         self.last_access.pop(batch, None)
         self.insert_time.pop(batch, None)
-        self.usage_remaining.pop(batch, None)
         self.freq.pop(batch, None)
         self.logger.debug(f"[CACHE] Evict {batch} ({reason})")
     
@@ -173,19 +214,12 @@ class Cache:
         self._remove(worst, reason=f"policy={self.policy}")
 
 
-    def access(self, batch: str, now: float) -> float:
-        if batch  == "B9":
-            pass
+    def access(self, batch: Batch, now: float) -> float:
 
         if batch in self.store:
             self.last_access[batch] = now
             self.freq[batch] += 1
-
-            self.logger.debug(f"[CACHE] Access {batch} at t={now:.3f}, remaining={self.usage_remaining[batch]}")
-           
-            # auto-evict if no one needs it anymore
-            if self.usage_remaining[batch] <= 0:
-                self._remove(batch, reason="all jobs done")
+            self.logger.debug(f"[CACHE] Access {batch} at t={now:.3f}")
             return self.hit_time
         
         elif batch in self.inflight:
@@ -207,8 +241,6 @@ class Cache:
                 return min(self.store, key=lambda b: self.freq.get(b, 0))
             elif self.policy == "random":
                 return random.choice(list(self.store))
-            elif self.policy == "job-aware":
-                return min(self.store, key=lambda b: self.usage_remaining.get(b, 0))
             elif self.policy == "stall-aware":
                 return min(self.store, key=lambda b: self._stall_benefit(b, now))
             elif self.policy == "deadline-aware":
@@ -218,9 +250,7 @@ class Cache:
     
     def _score(self, batch: str, now: float) -> float:
         """Scoring function for admission control."""
-        if self.policy == "job-aware":
-            return self.usage_remaining.get(batch, 0)
-        elif self.policy == "stall-aware":
+        if self.policy == "stall-aware":
             return self._stall_benefit(batch, now)
         elif self.policy == "deadline-aware":
             return -self._deadline_score(batch, now)  # smaller deadline = higher priority
@@ -237,13 +267,13 @@ class Cache:
         - beta: batches needed sooner get higher weight (urgency)
         - gamma: batches shared across jobs get bonus
         """
-        if b == "B9":
+        if b.id == "B9":
             pass
         # How many jobs still need this batch
         jobs_needing_b = [
             j for j in self.job_map.values()
-            if b in j.batches[j.next_batch_index:]
-        ]
+            if b in j.pending_batches]
+
         rem = len(jobs_needing_b)
         if rem == 0:
             return 0.0
@@ -256,9 +286,11 @@ class Cache:
             stall_norm = (1.0 / j.processing_speed) / max_inv_speed
 
             try:
-                dist = j.batches.index(b, j.next_batch_index) - j.next_batch_index
+                dist = list(j.pending_batches).index(b)
             except ValueError:
                 continue
+            eta = dist * j.processing_speed
+
 
             # ETA to when this job needs the batch
             eta = dist * j.processing_speed
@@ -279,9 +311,10 @@ class Cache:
     def _deadline_score(self, b: str, now: float) -> float:
         deadlines = []
         for j in self.job_map.values():
-            if b in j.batches[j.next_batch_index:]:
-                idx = j.batches.index(b)
+            if b in j.pending_batches:
+                idx = list(j.pending_batches).index(b)
                 deadlines.append(j.start_time + idx * j.processing_speed)
+
         return min(deadlines) if deadlines else float("inf")
 
 
@@ -320,8 +353,7 @@ class PrefetchSim:
         for j in jobs.values():
             for _ in range(num_torch_workers):
                 if j.has_more_batches():
-                    batch = j.next_batch()
-                    j.advance_batch_index()  # <-- advance here so next worker gets next batch
+                    batch = j.find_next_batch_to_load()
                     heapq.heappush(self.event_q, Event(j.start_time, "loader", job_id=j.id, batch=batch))
             heapq.heappush(self.event_q, Event(j.start_time, "processor", job_id=j.id))
 
@@ -332,10 +364,10 @@ class PrefetchSim:
         n_concurrent = math.ceil(demand * self.cache.miss_time) + 2 #buffer
 
         #ensure the next n_concurrent batches are prefetched
-        end = min(len(j.batches), j.next_batch_index + n_concurrent)
+        lookahead = list(j.pending_batches)[:n_concurrent] 
 
         # Bound the slice to next_batch_index + lookahead
-        for b in j.batches[j.next_batch_index:end]:
+        for b in lookahead:
             if not (self.cache.is_cached(b) or self.cache.is_inflight(b)):
                 finish_t = start_time + self.cache.miss_time
                 self.cache.mark_inflight(b, finish_t)
@@ -366,7 +398,7 @@ class PrefetchSim:
                     heapq.heappush(self.event_q, Event(self.time_now + 0.1, "loader", job_id=j.id, batch=event.batch))
                     continue
                 
-                batch = event.batch    
+                batch = event.batch
                 latency = self.cache.access(batch, self.time_now)
                 was_inflight = self.cache.is_inflight(batch)
                 was_incache = self.cache.is_cached(batch)
@@ -380,11 +412,11 @@ class PrefetchSim:
                 j.add_batch_to_buffer(batch, finish_time)
 
                 if j.has_more_batches():
-                    next_batch = j.next_batch()
-                    j.advance_batch_index()
+                    next_batch = j.find_next_batch_to_load()
+
 
                     heapq.heappush(self.event_q, Event(finish_time, "loader", job_id=j.id, batch=next_batch))
-                self.timeline.append((self.time_now, j.id, "loader", j.next_batch() if j.has_more_batches() else "N/A"))
+                self.timeline.append((self.time_now, j.id, "loader", next_batch.id if j.has_more_batches() else "N/A"))
 
             elif event.etype == "processor":
                 j = self.jobs[event.job_id]
@@ -397,6 +429,12 @@ class PrefetchSim:
                 # Try to process as many ready batches as possible
                 if j.buffer and j.buffer[0][1] <= self.time_now:
                     batch, finish_time = j.consume_batch(self.time_now)
+                    batch.record_access()
+                    if batch.access_count >= self.cache.num_jobs:
+                        self.cache._remove(batch, reason="all jobs done")
+                    j.pop_batch_by_id(batch.id)
+                    batch.in_progress = False
+
                     self.timeline.append((self.time_now, j.id, "processor", batch))
 
                     # Schedule the processor to wake up at finish_time
@@ -437,11 +475,11 @@ class PrefetchSim:
         per_job_cache_hit_misses = {}
         for jid, j in self.jobs.items():
             duration = max(0.0, (j.completion_time or self.time_now) - j.start_time)
-            thr = (len(j.batches) / duration) if duration > 0 else 0.0
+            thr = (len(j.all_batches) / duration) if duration > 0 else 0.0
             per_job_throughput[jid] = thr
             per_job_cache_hit_misses[jid] = (j.cache_hits, j.cache_misses)
         aggregate_throughput = sum(per_job_throughput.values())
-        system_throughput = (sum(len(j.batches) for j in self.jobs.values()) / makespan) if makespan > 0 else 0.
+        system_throughput = (sum(len(j.all_batches) for j in self.jobs.values()) / makespan) if makespan > 0 else 0.
         ideal_throughput = sum(1.0 / j.processing_speed for j in self.jobs.values())
 
         self.logger.debug(f"Results: makespan={makespan:.3f}, agg_thr={aggregate_throughput:.3f}, sys_thr={system_throughput:.3f}, ideal_thr={ideal_throughput:.3f}")
@@ -468,9 +506,9 @@ if __name__ == "__main__":
     num_batches = 500
     num_torch_workers = 2
     max_buffer_size = num_torch_workers * 2
-    batches = [f"B{i}" for i in range(1, num_batches + 1)]
     start_time = 2.1
     cache_capacity = 50
+    batches = [Batch(f"B{i}") for i in range(1, num_batches + 1)]
 
     job_specs = {
         'MOBILENET': {'processing_speed': 0.05, 'start_time': start_time},
@@ -512,8 +550,8 @@ if __name__ == "__main__":
     # ---------------- Benchmark runs ----------------
     print("\n=== Policy Sweep ===")
     # for policy in ["lru", "fifo", "no-evict", "stall-aware"]:
-    # for policy in ["lru", "stall-aware"]:
     for policy in ["stall-aware"]:
+    #for policy in ["stall-aware"]:
         run_and_report(policy=policy, capacity=cache_capacity, label=policy.upper())
 
     # print("\n=== Capacity Sweep (sufficient capacity) ===")
