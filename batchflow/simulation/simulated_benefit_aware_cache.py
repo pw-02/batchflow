@@ -41,7 +41,6 @@ class Job:
         self.max_queue = max_buffer_size  # max number of prefetched batches in buffer
         self.cache_hits = 0
         self.cache_misses = 0
-
         self.logger = logging.getLogger(f"Job-{self.id}")
 
     def has_more_batches(self) -> bool:
@@ -77,7 +76,7 @@ class Cache:
                  capacity: Optional[int],
                  hit_time: float,
                  miss_time: float,
-                 num_jobs: int,
+                 jobs: Dict[str, Job],
                  policy: str = "no-evict",
                  log: bool = False):
         self.capacity = capacity
@@ -85,7 +84,9 @@ class Cache:
         self.miss_time = miss_time
         self.policy = policy
         self.max_capacity_used = 0
-        self.num_jobs = num_jobs
+        self.num_jobs = len(jobs)
+        self.job_map = jobs
+
 
         # State
         self.store: Set[str] = set()
@@ -94,6 +95,11 @@ class Cache:
         self.usage_remaining: Dict[str, int] = {}
         self.insert_time: Dict[str, float] = {}
         self.freq: Dict[str, int] = {}  # access frequency (for LFU)
+        # Precompute batch positions for deadline-aware eviction
+        self.batch_positions = {
+            jid: {batch: idx for idx, batch in enumerate(j.batches)}
+            for jid, j in self.job_map.items()
+        }
 
         self.logger = logging.getLogger("Cache")
         if not self.logger.handlers:
@@ -118,8 +124,26 @@ class Cache:
             if self.policy == "no-evict":
                 self.logger.debug(f"[CACHE] Prefetch skipped {batch} (cache full, policy=no-evict)")
                 return  # do not add
-            self.evict(now)
-        
+            
+            if self.policy in ["lru", "fifo", "random", "lfu"]:
+                # Classic policies: always admit new item
+                self.evict(now)
+                self._add(batch, now)
+            else:
+                # Benefit-aware policies: compare scores
+                worst = self._find_worst(now)
+                incoming_score = self._score(batch, now)
+                worst_score = self._score(worst, now)
+                if incoming_score > worst_score:
+                        self._remove(worst, reason=f"replaced by {batch}")
+                        self._add(batch, now)
+                else:
+                    self.logger.debug(f"[CACHE] Reject {batch} (score={incoming_score:.3f} <= worst={worst_score:.3f})")
+                    return
+        else:
+            self._add(batch, now)
+    
+    def _add(self, batch: str, now: float):
         self.store.add(batch)
         self.usage_remaining.setdefault(batch, self.num_jobs)
         self.last_access[batch] = now
@@ -127,6 +151,24 @@ class Cache:
         self.freq[batch] = 0
         self.max_capacity_used = max(self.max_capacity_used, len(self.store))
         self.logger.debug(f"[CACHE] Commit {batch} at t={now:.3f} (remaining={self.usage_remaining[batch]})")
+    
+     
+    def _remove(self, batch: str, reason: str):
+        if batch in self.store:
+            self.store.remove(batch)
+        self.last_access.pop(batch, None)
+        self.insert_time.pop(batch, None)
+        self.usage_remaining.pop(batch, None)
+        self.freq.pop(batch, None)
+        self.logger.debug(f"[CACHE] Evict {batch} ({reason})")
+    
+        # ---------------- Eviction ----------------
+    def evict(self, now: float):
+        if not self.store:
+            return
+        worst = self._find_worst(now)
+        self._remove(worst, reason=f"policy={self.policy}")
+
 
     def access(self, batch: str, now: float) -> float:
         if batch in self.store:
@@ -139,10 +181,6 @@ class Cache:
             # auto-evict if no one needs it anymore
             if self.usage_remaining[batch] <= 0:
                 self._remove(batch, reason="all jobs done")
-                # self.store.remove(batch)
-                # self.last_access.pop(batch, None)
-                # self.usage_remaining.pop(batch, None)
-                # self.logger.debug(f"[CACHE] Auto-evict {batch} (all jobs done)")
             return self.hit_time
         
         elif batch in self.inflight:
@@ -154,37 +192,79 @@ class Cache:
             self.mark_inflight(batch, ready_time)
             self.logger.debug(f"[CACHE] Miss {batch}, will be ready@{ready_time:.3f}")
             return self.miss_time
-
-    # ---------------- Eviction ----------------
-    def evict(self, now: float):
-        if not self.store:
-            return
-
-        if self.policy == "lru":
-            evict = min(self.store, key=lambda b: self.last_access.get(b, float("-inf")))
-        elif self.policy == "fifo":
-            evict = min(self.store, key=lambda b: self.insert_time.get(b, float("inf")))
-        elif self.policy == "lfu":
-            evict = min(self.store, key=lambda b: self.freq.get(b, 0))
-        elif self.policy == "random":
-            evict = random.choice(list(self.store))
-        elif self.policy == "no-evict":
-            self.logger.debug("[CACHE] Eviction skipped (policy=no-evict)")
-            return   
-        else:
-            raise ValueError(f"Unknown eviction policy: {self.policy}")
-         
-
-        self._remove(evict, reason=f"policy={self.policy}")
     
-    def _remove(self, batch: str, reason: str):
-        if batch in self.store:
-            self.store.remove(batch)
-        self.last_access.pop(batch, None)
-        self.insert_time.pop(batch, None)
-        self.usage_remaining.pop(batch, None)
-        self.freq.pop(batch, None)
-        self.logger.debug(f"[CACHE] Evict {batch} ({reason})")
+    def _find_worst(self, now: float) -> str:
+            """Find victim according to policy."""
+            if self.policy == "lru":
+                return min(self.store, key=lambda b: self.last_access.get(b, float("-inf")))
+            elif self.policy == "fifo":
+                return min(self.store, key=lambda b: self.insert_time.get(b, float("inf")))
+            elif self.policy == "lfu":
+                return min(self.store, key=lambda b: self.freq.get(b, 0))
+            elif self.policy == "random":
+                return random.choice(list(self.store))
+            elif self.policy == "job-aware":
+                return min(self.store, key=lambda b: self.usage_remaining.get(b, 0))
+            elif self.policy == "stall-aware":
+                return min(self.store, key=lambda b: self._stall_benefit(b, now))
+            elif self.policy == "deadline-aware":
+                return min(self.store, key=lambda b: self._deadline_score(b, now))
+            else:
+                return min(self.store)  # fallback
+    
+    def _score(self, batch: str, now: float) -> float:
+        """Scoring function for admission control."""
+        if self.policy == "job-aware":
+            return self.usage_remaining.get(batch, 0)
+        elif self.policy == "stall-aware":
+            return self._stall_benefit(batch, now)
+        elif self.policy == "deadline-aware":
+            return -self._deadline_score(batch, now)  # smaller deadline = higher priority
+        else:
+            return 1.0  # default
+    
+    def _stall_benefit(self, b: str, now: float, alpha: float = 1.0, beta: float = 1.0, gamma: float = 0.0) -> float:
+        rem = sum(1 for j in self.job_map.values() if b in j.batches[j.next_batch_index:])
+        if rem <= 0:
+            return 0.0
+        
+        max_inv_speed = max(1.0 / j.processing_speed for j in self.job_map.values())
+        score = 0.0
+        for j in self.job_map.values():
+            if b in j.batches[j.next_batch_index:]:
+                # Stall impact (normalize by max processing speed to keep scale consistent)
+                stall_norm = (1.0 / j.processing_speed) / max_inv_speed
+
+                # Urgency
+                try:
+                    dist = j.batches.index(b, j.next_batch_index) - j.next_batch_index
+                except ValueError:
+                    continue
+                eta = j.next_ready_time + dist * j.processing_speed - now
+                urgency_norm = 1.0 / (1.0 + eta)
+
+
+                # Weighted additive combo
+                # score += alpha * stall_norm + beta * urgency_norm
+                score += alpha * stall_norm * (urgency_norm ** beta)
+
+            else:
+                score += 0.0
+            
+        score += gamma * rem
+
+        return score
+
+
+
+    def _deadline_score(self, b: str, now: float) -> float:
+        deadlines = []
+        for j in self.job_map.values():
+            if b in j.batches[j.next_batch_index:]:
+                idx = j.batches.index(b)
+                deadlines.append(j.start_time + idx * j.processing_speed)
+        return min(deadlines) if deadlines else float("inf")
+
 
 
 # ---------------- PrefetchSim ----------------
@@ -348,11 +428,13 @@ class PrefetchSim:
 if __name__ == "__main__":
 
     use_logging = False
-    num_batches = 500
+    num_batches = 1000
     num_torch_workers = 2
     max_buffer_size = num_torch_workers * 2
     batches = [f"B{i}" for i in range(1, num_batches + 1)]
     start_time = 2.1
+    cache_capacity = 100
+
     job_specs = {
         'MOBILENET': {'processing_speed': 0.05, 'start_time': start_time},
         'RESNET18':  {'processing_speed': 0.10, 'start_time': start_time},
@@ -370,7 +452,7 @@ if __name__ == "__main__":
             capacity=capacity,
             hit_time=0.1,
             miss_time=2.0,
-            num_jobs=len(jobs),
+            jobs=jobs,
             policy=policy,
             log=False,
         )
@@ -390,8 +472,8 @@ if __name__ == "__main__":
 
     # ---------------- Benchmark runs ----------------
     print("\n=== Policy Sweep ===")
-    for policy in ["lru", "lfu", "random", "fifo", "no-evict"]:
-        run_and_report(policy=policy, capacity=20, label=policy.upper())
+    for policy in ["lru", "fifo", "no-evict", "stall-aware"]:
+        run_and_report(policy=policy, capacity=cache_capacity, label=policy.upper())
 
     print("\n=== Capacity Sweep (sufficient capacity) ===")
     for cache_capacity in [num_batches]:
