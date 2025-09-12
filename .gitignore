@@ -3,11 +3,8 @@ __pycache__\*
 */__pycache__/
 */__pycache__\*
 server.log
-logs/
-logs/*
-data/
-disdlapp.log
-simulation.log
+logs
+data
 *.log
 simulation_trace.csv
 batch_reuse_distances.csv
