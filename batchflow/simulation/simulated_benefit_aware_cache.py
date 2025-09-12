@@ -505,12 +505,11 @@ class PrefetchSim:
 if __name__ == "__main__":
     # Global experiment settings
     USE_LOGGING = False
-    NUM_BATCHES = 500
+    NUM_BATCHES = 1000
     NUM_WORKERS = 2
     MAX_BUFFER_SIZE = NUM_WORKERS * 2
-    START_TIME = 2.1
-    DEFAULT_CAPACITY = 50
-
+    START_TIME = 0.0
+    DEFAULT_CAPACITY = 25
 
     # Job definitions
     JOB_SPECS = {
@@ -520,9 +519,7 @@ if __name__ == "__main__":
         "VGG16": {"processing_speed": 0.60, "start_time": START_TIME},
     }
 
-    def run_and_report(policy: str, capacity: Optional[int]):
-        # Create fresh jobs for each run (so they don’t share state)
-        
+    def run_and_report(policy: str, capacity: Optional[int]):        
         # Shared batch pool
         batches = [Batch(f"B{i}") for i in range(1, NUM_BATCHES + 1)]
         jobs = {
@@ -551,7 +548,7 @@ if __name__ == "__main__":
 
         print("Per-job throughput:")
         for jid, thr in results["per_job_throughput"].items():
-            print(f"  {jid:<10} {thr:.2f}")
+            print(f"  {jid:<10} {thr:.2f} (ideal {1.0 / JOB_SPECS[jid]['processing_speed']:.2f})")
 
         print("Per-job cache stats:")
         for jid, (hits, misses) in results["per_job_cache_hit_misses"].items():
