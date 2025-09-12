@@ -67,6 +67,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
         self.synchronized_mode = synchronized_mode
 
         self.redis_client: Optional[redis.StrictRedis] = None
+        self.executor = ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
 
 
         # Discover samples and delay loader construction until first use
@@ -254,7 +255,11 @@ class CoorDLDataset(torch.utils.data.Dataset):
             for blob in self.samples[cls]
         ]
 
-    
+    def __del__(self):
+        # clean up pool explicitly
+        if hasattr(self, "executor") and self.executor:
+            self.executor.shutdown(wait=True)
+
     def __getitem__(self, batch_metadata):
         if self.s3_loader is None:
             self.s3_loader = self._init_s3_loader()
@@ -268,7 +273,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
         cache_polling_time = 0.0
         batch_inputs = batch_labels = None
         batch_id, batch_indices, is_batch_owner = batch_metadata
-
+        cache_hit = False
         # Try fetching batch from cache (quick attempt)
         fetch_start = time.perf_counter()
         wait_time, cached_batch = self.get_cached_batch(batch_id, max_retries=0)
@@ -278,48 +283,41 @@ class CoorDLDataset(torch.utils.data.Dataset):
             cache_hit = True
             t0 = time.perf_counter()
             batch_inputs, batch_labels = self.deserialize(cached_batch)
-            transform_time = time.perf_counter() - t0
+            transform_time += time.perf_counter() - t0
+
+        elif not is_batch_owner and not self.synchronized_mode:
+            fetch_start = time.perf_counter()
+            # Non-owner waits for peer to cache
+            cache_polling_time, cached_batch = self.get_cached_batch(batch_id, max_retries=600, retry_interval=0.1)
+            fetch_time += time.perf_counter() - fetch_start
+            cache_polling_time = cache_polling_time
+            
+            if cached_batch is not None:
+                cache_hit = True
+                t0 = time.perf_counter()
+                batch_inputs, batch_labels = self.deserialize(cached_batch)
+                transform_time += time.perf_counter() - t0
         
-        elif is_batch_owner or not self.synchronized_mode:
+        if (not cached_batch) and (is_batch_owner or not self.synchronized_mode):
             # Owner (or unsynchronized mode) loads & transforms from S3
             fetch_start = time.perf_counter()
-            cache_hit = False
             sample_list = [self._classed_items[idx] for idx in batch_indices]
             batch_samples = self.s3_loader.load_samples(sample_list)
             fetch_time += time.perf_counter() - fetch_start
 
             t0 = time.perf_counter()
-            with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as executor:
-                results = list(executor.map(self.apply_transform, batch_samples))
-
+            results = list(self.executor.map(self.apply_transform, batch_samples))
             batch_inputs, batch_labels = zip(*results)
             batch_inputs = torch.stack(batch_inputs)
             batch_labels = torch.tensor(batch_labels, dtype=torch.long)
-            transform_time = time.perf_counter() - t0
+            transform_time += time.perf_counter() - t0
 
             # Cache if owner
-            # if is_batch_owner and self.use_cache:
             if self.use_cache:
                 cache_start = time.perf_counter()
                 serialized_batch = self.serialize(batch_inputs, batch_labels)
                 self.set_cached_batch_if_absent(batch_id, serialized_batch, max_retries=2)
                 transform_time += time.perf_counter() - cache_start
-        else:
-            fetch_start = time.perf_counter()
-
-            # Non-owner waits for peer to cache
-            cache_polling_time, cached_batch = self.get_cached_batch(batch_id, max_retries=100000000, retry_interval=0.05)
-            fetch_time += time.perf_counter() - fetch_start
-
-            if cached_batch is None:
-                raise TimeoutError(
-                    f"Timed out waiting for batch '{batch_id}' to be cached by peer."
-                )
-            cache_polling_time = cache_polling_time
-            cache_hit = True
-            t0 = time.perf_counter()
-            batch_inputs, batch_labels = self.deserialize(cached_batch)
-            transform_time = time.perf_counter() - t0
 
         self._decrement_and_maybe_evict(batch_id)
 
