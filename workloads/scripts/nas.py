@@ -18,12 +18,12 @@ def main():
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
-    WORKLOAD = "cifar10" #cifar10, imagenet
+    WORKLOAD = "imagenet" #cifar10, imagenet
     DATALOADER = "coordl"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 2
     DEFAULT_SEED = 42
-    SIMULATED_GPU_MODE = True  # True for quick testing/debugging, False for real training
+    SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
     # NUM_TORCH_WORKERS = 4
     # Define jobs with only differing params
     jobs = [
