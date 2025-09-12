@@ -9,20 +9,13 @@ from io import BytesIO
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
-
 import numpy as np
 import torch
 import torchvision.transforms as T
 import redis
 import lz4.frame
-
 from batchflow.client.s3_loader_factory import ImageFolderS3Loader
-
-logger = logging.getLogger(__name__)
 # from disdl.s3_loader_factory import BaseS3Loader  # your factory class
-
-logger = logging.getLogger(__name__)
-
 
 @dataclass
 class DataloadMetrics:
@@ -35,12 +28,11 @@ class DataloadMetrics:
     worker_id: Optional[int] = None
     cache_length: Optional[int] = None
     cache_polling_time: float = 0.0  # Time spent polling the cache
-    
 
     
 class CoorDLDataset(torch.utils.data.Dataset):
     def __init__(self, 
-            job_id: int,
+            job_id: str,
             dataset_name: str,
             dataset_dir: str,
             total_jobs: int,
@@ -49,7 +41,8 @@ class CoorDLDataset(torch.utils.data.Dataset):
             cache_port: int = 6379,
             ssl: bool = False,
             use_compression: bool = True,
-            synchronized_mode: bool = True,):
+            synchronized_mode: bool = True,
+            logger: Optional[logging.Logger] = None):
         
         self.job_id = job_id
         self.dataset_name = dataset_name
@@ -67,19 +60,19 @@ class CoorDLDataset(torch.utils.data.Dataset):
         self.synchronized_mode = synchronized_mode
 
         self.redis_client: Optional[redis.StrictRedis] = None
-        self.executor = ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
-
-
+        self.executor = None
         # Discover samples and delay loader construction until first use
         s3_loader = self._init_s3_loader()
         self.samples = s3_loader.load_sample_list()  # dict[class_name] -> list[blob_key]
         self.s3_loader: Optional[ImageFolderS3Loader] = None
+        self.logger = logger or logging.getLogger(__name__)
       
     # --- pickling support for worker processes ---
     def __getstate__(self):
         state = self.__dict__.copy()
         # Redis client is not picklable; drop it
         state["redis_client"] = None
+        
         return state
 
     def __setstate__(self, state):
@@ -121,7 +114,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
             if cached:
                 return 0.0, cached  # immediate hit, no waiting
         except Exception as e:
-            logging.warning(f"[Attempt 0] Failed to get {batch_key}: {e}")
+            self.logger.warning(f"[Attempt 0] Failed to get {batch_key}: {e}")
 
         # --- Miss: now start waiting timer ---
         start_wait = time.perf_counter()
@@ -132,7 +125,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
                     waited = time.perf_counter() - start_wait
                     return waited, cached
             except Exception as e:
-                logging.warning(f"[Attempt {attempt}] Failed to get {batch_key}: {e}")
+                self.logger.warning(f"[Attempt {attempt}] Failed to get {batch_key}: {e}")
 
             if attempt < max_retries:
                 time.sleep(retry_interval)
@@ -140,29 +133,6 @@ class CoorDLDataset(torch.utils.data.Dataset):
         waited = time.perf_counter() - start_wait
         return waited, None
 
-    
-    # def get_cached_batch_until(
-    #     self,
-    #     batch_key: str,
-    #     *,
-    #     timeout_s: Optional[float] = None,
-    #     poll_interval: float = 0.25,
-    # ) -> Optional[bytes]:
-    #     """Wait until a batch appears in cache, up to timeout_s. None => wait forever."""
-    #     if not self.use_cache:
-    #         return None
-    #     self._ensure_cache()
-    #     deadline = None if timeout_s is None else (time.perf_counter() + timeout_s)
-    #     while True:
-    #         try:
-    #             cached = self.redis_client.get(batch_key)  # type: ignore[union-attr]
-    #             if cached:
-    #                 return cached
-    #         except Exception as e:
-    #             logger.debug(f"Redis GET '{batch_key}' failed while waiting: {e}")
-    #         if deadline is not None and time.perf_counter() >= deadline:
-    #             return None
-    #         time.sleep(poll_interval)
     
     def set_cached_batch_if_absent(
         self, batch_id: str, minibatch: bytes, max_retries: int = 0, retry_interval: float = 0.1
@@ -176,31 +146,32 @@ class CoorDLDataset(torch.utils.data.Dataset):
                 # NX means "only set if key does not already exist"
                 ok = self.redis_client.set(batch_id, minibatch, nx=True)  # type: ignore
                 if ok:
-                    self._init_remain_counter_if_absent(batch_id)
+                    # self._init_remain_counter_if_absent(batch_id)
+                    pass
                 return bool(ok)
             except Exception as e:
-                logger.debug(f"[RETRY {retries}] Failed to cache batch '{batch_id}': {e}")
+                self.logger.debug(f"[RETRY {retries}] Failed to cache batch '{batch_id}': {e}")
                 retries += 1
                 if retries <= max_retries:
                     time.sleep(retry_interval)
-        logger.warning(f"Failed to cache batch '{batch_id}' after {max_retries} retries")
+        self.logger.warning(f"Failed to cache batch '{batch_id}' after {max_retries} retries")
         return False
     
 
     def _remain_key(self, batch_id: str) -> str:
         return f"batch:{batch_id}:remain"
 
-    def _init_remain_counter_if_absent(self, batch_id: str) -> None:
-        """Owner initializes remaining-consumers counter after caching the payload."""
-        if not self.use_cache:
-            return
-        self._ensure_cache()
-        try:
-            # Set (or reset) remain counter to total_jobs with a TTL for hygiene
-            self.redis_client.set(self._remain_key(batch_id), int(self.total_jobs), nx=True)
+    # def _init_remain_counter_if_absent(self, batch_id: str) -> None:
+    #     """Owner initializes remaining-consumers counter after caching the payload."""
+    #     if not self.use_cache:
+    #         return
+    #     self._ensure_cache()
+    #     try:
+    #         # Set (or reset) remain counter to total_jobs with a TTL for hygiene
+    #         self.redis_client.set(self._remain_key(batch_id), int(self.total_jobs), nx=True)
 
-        except Exception as e:
-            logger.debug(f"Failed to init remain counter for '{batch_id}': {e}")
+    #     except Exception as e:
+    #         logger.debug(f"Failed to init remain counter for '{batch_id}': {e}")
 
     def _decrement_and_maybe_evict(self, batch_id: str) -> None:
         """Every consumer calls this after obtaining a batch.
@@ -209,6 +180,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
             return
         self._ensure_cache()
         try:
+            self.redis_client.set(self._remain_key(batch_id), int(self.total_jobs), nx=True)
             remaining = self.redis_client.decr(self._remain_key(batch_id))  # type: ignore[union-attr]
             if remaining <= 0:
                 # Evict both keys atomically; prefer UNLINK to avoid blocking Redis on large payloads
@@ -217,7 +189,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
                 pipe.unlink(self._remain_key(batch_id))
                 pipe.execute()
         except Exception as e:
-            logger.debug(f"Remain counter update failed for '{batch_id}': {e}")
+            self.logger.debug(f"Remain counter update failed for '{batch_id}': {e}")
 
     
       # --- (de)serialization ---
@@ -266,7 +238,10 @@ class CoorDLDataset(torch.utils.data.Dataset):
         
         worker_info = torch.utils.data.get_worker_info()
         worker_id = worker_info.id if worker_info is not None else None
-
+        
+        if self.executor is None:
+            self.executor = ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
+        
         iter_start = time.perf_counter()
         fetch_time = 0.0
         transform_time = 0.0
@@ -285,7 +260,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
             batch_inputs, batch_labels = self.deserialize(cached_batch)
             transform_time += time.perf_counter() - t0
 
-        elif not is_batch_owner and not self.synchronized_mode:
+        elif not is_batch_owner and self.synchronized_mode:
             fetch_start = time.perf_counter()
             # Non-owner waits for peer to cache
             cache_polling_time, cached_batch = self.get_cached_batch(batch_id, max_retries=600, retry_interval=0.1)
@@ -298,7 +273,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
                 batch_inputs, batch_labels = self.deserialize(cached_batch)
                 transform_time += time.perf_counter() - t0
         
-        if (not cached_batch) and (is_batch_owner or not self.synchronized_mode):
+        if not cached_batch:
             # Owner (or unsynchronized mode) loads & transforms from S3
             fetch_start = time.perf_counter()
             sample_list = [self._classed_items[idx] for idx in batch_indices]
@@ -320,6 +295,9 @@ class CoorDLDataset(torch.utils.data.Dataset):
                 transform_time += time.perf_counter() - cache_start
 
         self._decrement_and_maybe_evict(batch_id)
+
+        if batch_inputs is None or batch_labels is None:
+            raise RuntimeError("Failed to load batch data")
 
         total_time = time.perf_counter() - iter_start
         return (batch_inputs, batch_labels), DataloadMetrics(

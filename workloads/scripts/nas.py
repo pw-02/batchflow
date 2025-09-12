@@ -13,26 +13,24 @@ MONITOR_INTERVAL = "3"  # seconds, as a string
 def utc_stamp():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
 
-
 def main():
     started = time.perf_counter()
-
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
-    WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "torch"  # tensorsocket, disdl, coordl
+    WORKLOAD = "cifar10" #cifar10, imagenet
+    DATALOADER = "coordl"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = 128
-    DEFAULT_MAX_EPOCHS = 1
+    DEFAULT_MAX_EPOCHS = 2
     DEFAULT_SEED = 42
-    SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
+    SIMULATED_GPU_MODE = True  # True for quick testing/debugging, False for real training
     # NUM_TORCH_WORKERS = 4
     # Define jobs with only differing params
     jobs = [
-        {"job_id": 0, "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.042516984},
-        {"job_id": 1, "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.104419951},
-        {"job_id": 2, "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
-        {"job_id": 3, "gpu": 3, "learning_rate": 0.1, "model_name": "vgg16", "sim_gpu_time": 0.574980298},
+        {"job_idx": 0,"job_id": "mobilenet", "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.042516984},
+        {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.104419951},
+        {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
+        {"job_idx": 3, "job_id": "vgg16", "gpu": 3, "learning_rate": 0.1, "model_name": "vgg16", "sim_gpu_time": 0.574980298},
     ]
 
     # Create global log directory with timestamp
@@ -58,12 +56,13 @@ def main():
         for job in jobs:
             # Per-job parameters (Hydra overrides must be strings)
             job_params = {
+                "job_idx": job["job_idx"],
                 "job_id": str(job["job_id"]),
                 # IMPORTANT: we set CUDA_VISIBLE_DEVICES per-process, so the visible GPU is index 0 in that child.
                 # Keep gpu_id=0 inside the process to avoid mismatches.
                 # "gpu_id": "0",
                 "gpu_id": job["gpu"],
-                "seed": str(DEFAULT_SEED),
+                "seed": str(job["gpu"]),
                 "model_name": job["model_name"],
                 "learning_rate": str(job.get("learning_rate", 0.1)),
                 "batch_size": str(DEFAULT_BATCH_SIZE),

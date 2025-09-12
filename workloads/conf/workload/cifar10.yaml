@@ -1,15 +1,16 @@
 # conf/workload/cifar10_single_job.yaml
 dataset_name: cifar10
-dataset_path: s3://sdl-cifar10/train #data/cifar10/train
+job_id: cifar10
+job_idx: 0
+dataset_path: s3://sdl-cifar10/test #data/cifar10/train
 num_classes: 10
 batch_size: 128
 max_training_time_sec: null
 max_training_steps: null
-max_epochs: 1
+max_epochs: 2
 precision: 32
 # Global defaults
 workload_type: single_job
-job_id: 0
 gpu_id: 0
 model_name: resnet18
 learning_rate: 6e-4

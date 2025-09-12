@@ -34,7 +34,8 @@ class TorchConfig:
 
 @dataclass
 class JobConfig:
-    job_id: int
+    job_id: str
+    job_idx: int #for multiple jobs
     gpu_id: int
     model_name:str
     dataset_name:str

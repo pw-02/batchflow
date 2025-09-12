@@ -4,6 +4,6 @@ cache_port: 6379
 ssl_enabled: False
 synchronized_mode: True
 shuffle: True
-drop_last: false
+drop_last: False
 use_compression: True
-num_torch_workers: 4
+num_torch_workers: 1

@@ -59,25 +59,16 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
     if config.simulation_mode:
         config.accelerator = "cpu"
 
+    fabric = Fabric(accelerator=config.accelerator, devices=config.devices,precision=config.job.precision)
 
-    fabric = Fabric(
-            accelerator=config.accelerator,
-            devices=config.devices,
-            precision=config.job.precision,
-        )
-    
     if config.job.seed is not None:
         seed_everything(config.job.seed)
 
     # Model and optimizer
-    model = get_model(
-        model_arch=config.job.model_name,
-        num_classes=config.job.num_classes,
-        pretrained=False,
-    )
+    model = get_model(model_arch=config.job.model_name, num_classes=config.job.num_classes, pretrained=False)
     optimizer = optim.Adam(model.parameters(), lr=config.job.learning_rate)
     model, optimizer = fabric.setup(model, optimizer)
-    
+
     # Dataloader selection
     bf_client: Optional[BatchFlowClient] = None
     try:
@@ -137,6 +128,10 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
 
         elapsed = time.perf_counter() - train_start_time
         fabric.print(f"Training finished after {elapsed:.2f} seconds.")
+        
+        #flush rest of logs
+        train_logger.save()
+
     finally:
         if bf_client is not None:
             try:
@@ -147,7 +142,7 @@ def run_training_job(config: FullConfig, train_logger: CSVLogger, val_logger: CS
 
 def train_loop(
     fabric: Fabric,
-    job_id: int,
+    job_id: str,
     train_dataloader: DataLoader,
     model: nn.Module,
     optimizer: optim.Optimizer,
@@ -206,7 +201,8 @@ def train_loop(
             first_step_completed_time = time.perf_counter()
 
         metrics = OrderedDict(
-            {
+
+            {   "job_id": job_id,
                 "epoch": current_epoch,
                 "batch_id": getattr(meta, "batch_id", -1),
                 "num_torch_workers": getattr(train_dataloader, "num_workers", 0),
@@ -246,8 +242,8 @@ def train_loop(
             f" elapsed:{metrics['elapsed_time_s']:.2f}s |"
             f" hit:{metrics['cache_hit']} |"
             f" poll:{metrics['cache_polling_time']:.2f}s |"
-            f" grpc:{metrics['grpc_overhead_s']:.2f}s |"
-            # f" batches/s:{(global_step_count - 1) / time_since_first_step if time_since_first_step > 0 else 0:.2f} |"
+            # f" grpc:{metrics['grpc_overhead_s']:.2f}s |"
+            f" batches/s:{(global_step_count - 1) / time_since_first_step if time_since_first_step > 0 else 0:.2f} |"
          )
         if bf_client:
             bf_client.report_training_metrics(
@@ -257,8 +253,6 @@ def train_loop(
         if (max_training_time and elapsed >= max_training_time) or ( max_steps and global_step_count >= max_steps):
             break
 
-        if batch_idx >= len(train_dataloader):
-            break
         last_step_time  = time.perf_counter()
     return global_step_count
 
@@ -364,7 +358,7 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
     train_sampler = CoorDLBatchSampler(
         data_source=train_dataset,
         batch_size=config.job.batch_size,
-        job_idx=config.job.job_id,
+        job_idx=config.job.job_idx,
         num_jobs=config.num_jobs ,
         shuffle=config.dataloader.shuffle,
         drop_last=config.dataloader.drop_last,
@@ -382,7 +376,6 @@ def setup_coordl_dataloader(config: FullConfig, fabric: Fabric):
 
 
 def setup_batchflow_dataloader(config: FullConfig, bf_job:BatchFlowClient, logger=None):
-
     train_dataset = BatchFlowTorchDataset(
         dispatcher_host=bf_job.dispatcher_host,
         dispatcher_port=bf_job.dispatcher_port,
@@ -495,6 +488,7 @@ def main(cfg: DictConfig):
     # Create job config
     job_config = JobConfig(
         job_id=cfg.workload.job_id,
+        job_idx=cfg.workload.job_idx,
         gpu_id=cfg.workload.gpu_id,
         model_name=cfg.workload.model_name,
         dataset_name=cfg.workload.dataset_name,
