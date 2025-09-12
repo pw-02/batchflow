@@ -4,7 +4,7 @@ __pycache__\*
 */__pycache__\*
 server.log
 logs
-data
+datasets
 *.log
 simulation_trace.csv
 batch_reuse_distances.csv
