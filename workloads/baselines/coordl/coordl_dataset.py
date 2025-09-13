@@ -192,7 +192,7 @@ class CoorDLDataset(torch.utils.data.Dataset):
             self.logger.debug(f"Remain counter update failed for '{batch_id}': {e}")
 
     
-      # --- (de)serialization ---
+    # --- (de)serialization ---
     def decompress(self, data: bytes) -> bytes:
         return lz4.frame.decompress(data) if self.use_compression else data
 

@@ -20,12 +20,11 @@ class CoorDLBatchSampler(BatchSampler):
         batch_size: int,
         job_idx: int,
         num_jobs: int,
+        num_workers: int,
         drop_last: bool = False,
         shuffle: bool = True,
         seed: Optional[int] = None,
         epoch: int = 0,
-        batch_id_salt: str = "coordl.v1",
-        num_workers: int = 1   # NEW
     ):
         if not (0 <= job_idx < num_jobs):
             raise ValueError("job_idx must be in [0, num_jobs)")
@@ -38,10 +37,8 @@ class CoorDLBatchSampler(BatchSampler):
         self.shuffle = bool(shuffle)
         self.seed = int(seed) if seed is not None else None
         self.epoch = int(epoch)
-        self.batch_id_salt = batch_id_salt.encode("utf-8")
-        self.num_workers = int(num_workers)
-
         self._all_batches: List[List[int]] = []
+        self.num_workers = int(num_workers)
         self._rebuild_for_epoch()
 
     # ------- public API -------

@@ -11,3 +11,6 @@ python workloads/scripts/hpo.py
 redis-cli -h disdl.rdior4.ng.0001.usw2.cache.amazonaws.com -p 6379
 
 scp -i us-west-2-kp.pem -r ubuntu@ec2-54-69-84-154.us-west-2.compute.amazonaws.com:/home/ubuntu/disdl/logs/ "C:\Users\pw\Desktop\bf-wrk1"
+
+
+scp -i us-west-2-kp.pem -r ubuntu@ec2-44-243-230-38.us-west-2.compute.amazonaws.com:/home/ubuntu/disdl/logs/ "C:\Users\pw\Desktop\bf-nw"

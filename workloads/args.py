@@ -1,7 +1,6 @@
 from dataclasses import dataclass, field
 from typing import Optional, Union
 
-
 @dataclass
 class BatchFlowConfig:
     name: str
@@ -19,7 +18,18 @@ class CoorDLConfig:
     cache_host:str
     cache_port:int
     synchronized_mode:bool
-    ssl_enabled:bool
+    shuffle:bool
+    drop_last:bool
+    use_compression:bool
+    num_torch_workers:int
+    num_jobs: int = 1
+
+@dataclass
+class TensorSocketConfig:
+    name: str
+    is_producer:bool
+    consumer_port:int
+    consumer_ackport:int
     shuffle:bool
     drop_last:bool
     use_compression:bool
@@ -35,34 +45,30 @@ class TorchConfig:
 @dataclass
 class JobConfig:
     job_id: str
-    job_idx: int #for multiple jobs
-    gpu_id: int
-    model_name:str
-    dataset_name:str
-    dataset_dir:str
-    num_classes:int
+    job_idx: int  # for idx in multiple multi-job runs
+    accelerator: str
+    # gpu_id: int
+    devices: int
+    model_name: str
+    workload_name: str
+    dataloader_name: str
+    train_data_dir: str
+    val_data_dir: str
     learning_rate: float
     batch_size: int
-    seed: int = None
+    simulation_mode: bool
+    use_validation : bool
+    num_classes: int
+
+    seed: Optional[int] = None
     weight_decay: Optional[float] = None
     sim_gpu_time: Optional[float] = None
     max_training_time_sec: Optional[float] = None
     max_training_steps: Optional[float] = None
     max_epochs: Optional[int] = None
     precision: Optional[str] = None
-
-@dataclass
-class FullConfig:
-    log_dir: str
-    log_interval: int
-    dataloader_name: str
-    dataset_name: str
-    accelerator: str
-    simulation_mode: bool
-    job: JobConfig
-    devices: int
-    dataloader: Optional[Union[BatchFlowConfig, CoorDLConfig]]
-    num_jobs: int = 1
+    log_dir: Optional[str] = None
+    log_interval: int = 10
+    save_checkpoints: bool = False
     checkpoint_frequency: Optional[int] = None
-    
-    # add other fields as needed
+    checkpoint_root: str = "checkpoints"

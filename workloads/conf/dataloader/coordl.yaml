@@ -1,9 +1,9 @@
 name: coordl
 cache_host: localhost #localhost  #redis.rdior4.ng.0001.usw2.cache.amazonaws.com #localhost
 cache_port: 6379
-ssl_enabled: False
 synchronized_mode: True
 shuffle: True
 drop_last: False
 use_compression: True
-num_torch_workers: 8
+num_torch_workers: 1
+num_jobs: 1

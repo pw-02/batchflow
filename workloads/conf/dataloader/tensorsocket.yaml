@@ -1,5 +1,4 @@
 name: tensorsocket
-
 mode: consumer #producer, consumer
 producer_port: 5556
 producer_ackport: 5557

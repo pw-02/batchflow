@@ -1,99 +1,94 @@
+from __future__ import annotations
 
-# No 'default_generator' in torch/__init__.pyi
-from typing import TypeVar, List, Tuple, Dict
-from datetime import datetime
-import random
-import PIL.Image as Image
-import numpy as np
-import io
-import numpy as np
-import PIL
-from urllib.parse import urlparse
-import boto3
+# Standard library
 import functools
-from torch.utils.data import Dataset
+import io
 import json
+import logging
+import math
+import os
+import random
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import datetime
+from io import BytesIO
+from typing import List, Optional, Tuple, Dict, TypeVar
+from urllib.parse import urlparse
+
+# Third-party libraries
+import boto3
 import botocore.config
-import os
+import lz4.frame
+import numpy as np
+import PIL
+import PIL.Image as Image
 import redis
 import torch
-from io import BytesIO
-import csv
+import torchvision.transforms as T
 
-class S3Url(object):
-    def __init__(self, url):
-        self._parsed = urlparse(url, allow_fragments=False)
-
-    @property
-    def bucket(self):
-        return self._parsed.netloc
-
-    @property
-    def key(self):
-        if self._parsed.query:
-            return self._parsed.path.lstrip('/') + '?' + self._parsed.query
-        else:
-            return self._parsed.path.lstrip('/')
-
-    @property
-    def url(self):
-        return self._parsed.geturl()
+# Local / project imports
+from batchflow.client.s3_loader_factory import ImageFolderS3Loader
+# from disdl.s3_loader_factory import BaseS3Loader  # your factory class
+ 
+@dataclass
+class DataloadMetrics:
+    batch_id: str
+    fetch_time: float
+    transform_time: float
+    cache_hit: bool
+    grpc_overhead: float
+    total_time: float
+    worker_id: Optional[int] = None
+    cache_length: Optional[int] = None
+    cache_polling_time: float = 0.0  # Time spent polling the cache
 
 
-class TensorSocketImageNetDataset(Dataset):
-    def __init__(self, s3_data_dir: str, 
-                 transform=None,
-                 cache_address=None,  
-                 simulate_mode=False, 
-                 simulate_time_for_cache_miss=0,
-                 simulate_time_for_cache_hit=0,
-                 cache_transformations=True,
-                 use_compression=False,
-                 use_local_folder=False,
-                 ssl=True,
-                 log_dir='logs'):
+class TensorSocketImageNetDataset(torch.utils.data.Dataset):
+    def __init__(self, 
+                job_id: str,
+                dataset_name: str,
+                dataset_dir: str,
+                transform=None,
+                logger: Optional[logging.Logger] = None):
         
-        self.s3_bucket = S3Url(s3_data_dir).bucket
-        self.s3_prefix = S3Url(s3_data_dir).key
-        self.s3_data_dir = s3_data_dir
-        self.s3_client = None
-        self.transform = transform
-        self.using_local_folder = use_local_folder
-        self.samples = self._get_sample_list_from_s3()
-        self.simulate_mode = simulate_mode
-        self._simlute_time_for_cache_miss = simulate_time_for_cache_miss
-        self._simlute_time_for_cache_hit = simulate_time_for_cache_hit
-        self.cache_transformations = cache_transformations
-        self.use_compression = use_compression
-        self.ssl = ssl
-        self.cache_client = None
-        self.log_dir = log_dir
+        self.job_id = job_id
+        self.dataset_name = dataset_name
+        self.dataset_dir = dataset_dir
+        self.transform = transform or T.ToTensor()
+        self.executor = None
+        # Discover samples and delay loader construction until first use
+        s3_loader = self._init_s3_loader()
+        self.samples = s3_loader.load_sample_list()  # dict[class_name] -> list[blob_key]
+        self.s3_loader: Optional[ImageFolderS3Loader] = None
+        self.logger = logger or logging.getLogger(__name__)
 
-        if cache_address is not None:
-            self.cache_host, self.cache_port = cache_address.split(":")
-            self.cache_port = int(self.cache_port)
-            self.use_cache = True
-        else:
-            self.use_cache = False
+    # --- helpers ---
+    def _init_s3_loader(self) -> ImageFolderS3Loader:
+        name = self.dataset_name.lower()
+        if "imagenet" in name or "cifar" in name:
+            return ImageFolderS3Loader(dataset_location=self.dataset_dir)
+        raise ValueError(f"Unknown dataset type: {self.dataset_name}")
     
-    
-    def __getstate__(self):
-            state = self.__dict__.copy()
-            if self.use_cache:
-                del state['cache_client']  # Remove the Redis connection before pickling
-            return state
+     # --- transforms & indexing ---
+    def apply_transform(self, pair):
+        img, label = pair
+        return self.transform(img), label
 
-    def __setstate__(self, state):
-            self.__dict__.update(state)
-            if self.use_cache:
-                if self.ssl:
-                    self.cache_client = redis.StrictRedis(host=self.cache_host, port=self.cache_port, ssl=True)
-                else:
-                    self.cache_client = redis.StrictRedis(host=self.cache_host, port=self.cache_port)
+    def __len__(self) -> int:
+        return sum(len(v) for v in self.samples.values())
 
-    
+
+
+
+
+
+
+
+
+
+
+
     def check_s3_client(self):
         if self.s3_client is None:
             self.s3_client = boto3.client('s3', config=botocore.config.Config(
