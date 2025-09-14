@@ -19,7 +19,7 @@ from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
 from workloads.args import (JobConfig,CoorDLConfig)
 from workloads.baselines.coordl.data.coordl_sampler import CoorDLBatchSampler
-from workloads.baselines.coordl.data.coordl_image_datatasets import CoorDLImageNetDataset, CoorDLOpenImagesDataset
+from workloads.baselines.coordl.data.coordl_image_datasets import CoorDLImageNetDataset, CoorDLOpenImagesDataset
 
 
 def cdl_train_image_classifier(
