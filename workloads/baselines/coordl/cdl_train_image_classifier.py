@@ -4,7 +4,7 @@ import os
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, Union
 
 import timm
 import torch
@@ -19,18 +19,27 @@ from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
 from workloads.args import (JobConfig,CoorDLConfig)
 from workloads.baselines.coordl.data.coordl_sampler import CoorDLBatchSampler
-from workloads.baselines.coordl.data.coordl_datataset_imagenet import CoorDLImageNetDataset
+from workloads.baselines.coordl.data.coordl_image_datatasets import CoorDLImageNetDataset, CoorDLOpenImagesDataset
 
-def coordl_train_imagenet(config: JobConfig, 
-                     data_config: CoorDLConfig, 
-                     logger: logging.Logger,
-                     train_logger: CSVLogger, 
-                     val_logger: CSVLogger):
-    # Set up Fabric
+
+def cdl_train_image_classifier(
+    config: JobConfig, 
+    data_config: CoorDLConfig, 
+    logger: logging.Logger,
+    train_logger: CSVLogger, 
+    val_logger: Optional[CSVLogger],
+):
+    if "cifar" in config.workload_name.lower() or "imagenet" in config.workload_name.lower():
+        dataset_cls = CoorDLImageNetDataset  # placeholder for CoorDLCIFARDataset
+    elif "openimages" in config.workload_name.lower():
+        dataset_cls = CoorDLOpenImagesDataset
+    else:
+        raise ValueError(f"Unknown workload_name: {config.workload_name}")
+
     if config.simulation_mode:
         config.accelerator = "cpu"
 
-    fabric = Fabric(accelerator=config.accelerator, devices=config.devices,precision=config.precision)
+    fabric = Fabric(accelerator=config.accelerator, devices=config.devices, precision=config.precision)
 
     if config.seed is not None:
         seed_everything(config.seed)
@@ -38,89 +47,88 @@ def coordl_train_imagenet(config: JobConfig,
     model = get_model(model_arch=config.model_name, num_classes=config.num_classes, pretrained=False)
     optimizer = optim.Adam(model.parameters(), lr=config.learning_rate)
     model, optimizer = fabric.setup(model, optimizer)
-    
-    # Train
-    train_dataset = CoorDLImageNetDataset(
+
+    # Train dataloader
+    train_dataset = dataset_cls(
         dataset_dir=config.train_data_dir,
         total_jobs=data_config.num_jobs,
-        transform= get_transform(config.workload_name, is_training=True),
+        transform=get_transform(config.workload_name, is_training=True),
         cache_host=data_config.cache_host,
         cache_port=data_config.cache_port,
         use_compression=data_config.use_compression,
         synchronized_mode=data_config.synchronized_mode,
-        logger=logger
+        logger=logger,
     )
-    train_sampler = CoorDLBatchSampler(
-        data_source=train_dataset,
-        batch_size=config.batch_size,
-        job_idx=config.job_idx,
-        num_jobs=data_config.num_jobs,
-        drop_last=data_config.drop_last,
-        shuffle=data_config.shuffle,
-        seed=config.seed,
-        num_workers=data_config.num_torch_workers,
-        epoch=0,
-    )
-    train_dataloader = DataLoader(
-        dataset=train_dataset,
-        sampler=train_sampler,
-        batch_size=None,  # dataset yields full batches
-        num_workers=data_config.num_torch_workers,
-        pin_memory=config.accelerator != "cpu"
-    )
-    train_dataloader = fabric.setup_dataloaders(train_dataloader, move_to_device=config.accelerator != "cpu")
+    train_dataloader = _make_dataloader(train_dataset, config, data_config, fabric, shuffle=data_config.shuffle)
     fabric.print(f"Training dataset size: {len(train_dataset)} samples, {len(train_dataloader)} batches per epoch.")
+
     val_dataloader = None
-    # Validation (optional dataset_dir/val)
     if config.use_validation and config.val_data_dir:
-        val_dataset = CoorDLImageNetDataset(
+        val_dataset = dataset_cls(
             dataset_dir=config.val_data_dir,
             total_jobs=data_config.num_jobs,
-            transform= get_transform(config.workload_name, is_training=False),
+            transform=get_transform(config.workload_name, is_training=False),
             cache_host=data_config.cache_host,
             cache_port=data_config.cache_port,
             use_compression=data_config.use_compression,
             synchronized_mode=data_config.synchronized_mode,
-            logger=logger
+            logger=logger,
         )
-        val_sampler = CoorDLBatchSampler(
-            data_source=val_dataset,
-            batch_size=config.batch_size,
-            job_idx=config.job_idx,
-            num_jobs=data_config.num_jobs,
-            drop_last=False,
-            shuffle=False,
-            seed=config.seed,
-            num_workers=data_config.num_torch_workers,
-            epoch=0,
-        )
-        val_dataloader = DataLoader(
-            dataset=val_dataset,
-            sampler=val_sampler,
-            batch_size=None,  # dataset yields full batches
-            num_workers=data_config.num_torch_workers,
-            pin_memory=config.accelerator != "cpu"
-        )
-        val_dataloader = fabric.setup_dataloaders(val_dataloader, move_to_device=config.accelerator != "cpu")
+        val_dataloader = _make_dataloader(val_dataset, config, data_config, fabric, shuffle=False, drop_last=False)
         fabric.print(f"Validation dataset size: {len(val_dataset)} samples, {len(val_dataloader)} batches per epoch.")
 
+    # Core training loop
+    _train_loop_driver(
+        fabric=fabric,
+        model=model,
+        optimizer=optimizer,
+        config=config,
+        train_dataloader=train_dataloader,
+        val_dataloader=val_dataloader,
+        train_logger=train_logger,
+        val_logger=val_logger,
+    )
 
-    # -------------------------
-    # Training Loop
-    # -------------------------
+def _make_dataloader(dataset: Union[CoorDLOpenImagesDataset, CoorDLImageNetDataset],
+                     config: JobConfig, data_config: CoorDLConfig, fabric: Fabric, shuffle=True, drop_last=None):
+    
+    sampler = CoorDLBatchSampler(
+        data_source=dataset,
+        batch_size=config.batch_size,
+        job_idx=config.job_idx,
+        num_jobs=data_config.num_jobs,
+        drop_last=data_config.drop_last if drop_last is None else drop_last,
+        shuffle=shuffle,
+        seed=config.seed,
+        num_workers=data_config.num_torch_workers,
+        epoch=0,
+    )
+    dataloader = DataLoader(
+        dataset=dataset,
+        sampler=sampler,
+        batch_size=None,  
+        num_workers=data_config.num_torch_workers,
+        pin_memory=config.accelerator != "cpu",
+    )
+    return fabric.setup_dataloaders(dataloader, move_to_device=config.accelerator != "cpu")
+
+
+def _train_loop_driver(
+    fabric: Fabric, model, optimizer, config: JobConfig, 
+    train_dataloader: DataLoader, val_dataloader: DataLoader, 
+    train_logger: CSVLogger, val_logger: CSVLogger
+):
     global_step, current_epoch = 0, 0
     train_start_time = time.perf_counter()
     should_stop = False
-    max_time = config.max_training_time_sec
-    max_steps = config.max_training_steps
-    max_epochs = config.max_epochs
+    max_time, max_steps, max_epochs = config.max_training_time_sec, config.max_training_steps, config.max_epochs
     sim_time = config.sim_gpu_time if config.simulation_mode else None
     best_val_acc = None
 
     while not should_stop:
-        if isinstance(train_dataloader.sampler, (CoorDLBatchSampler)):
+        if isinstance(train_dataloader.sampler, CoorDLBatchSampler):
             train_dataloader.sampler.set_epoch(current_epoch)
-        # Train epoch
+
         global_step = train_loop(
             fabric=fabric,
             job_id=config.job_id,
@@ -137,51 +145,40 @@ def coordl_train_imagenet(config: JobConfig,
             sim_time=sim_time,
         )
 
-        # Validation epoch (optional)
         if config.use_validation and val_dataloader is not None:
-            val_acc = None
             val_acc = validate_loop(
-                    fabric=fabric,
-                    job_id=config.job_id,
-                    val_dataloader=val_dataloader,
-                    model=model,
-                    criterion=nn.CrossEntropyLoss(),
-                    val_logger=val_logger,
-                    current_epoch=current_epoch,
-                    global_step_count=global_step,
-                    sim_time=sim_time,
-                )
-        
-        if fabric.global_rank == 0 and config.save_checkpoints and config.checkpoint_root:
-            # Save every N epochs
-            if config.checkpoint_frequency and current_epoch % config.checkpoint_frequency == 0:
-                save_checkpoint(fabric, model, optimizer, current_epoch, global_step, config.checkpoint_root)
-
-            # Save best model
+                fabric=fabric,
+                job_id=config.job_id,
+                val_dataloader=val_dataloader,
+                model=model,
+                criterion=nn.CrossEntropyLoss(),
+                val_logger=val_logger,
+                current_epoch=current_epoch,
+                global_step_count=global_step,
+                sim_time=sim_time,
+            )
             if val_acc is not None and (best_val_acc is None or val_acc > best_val_acc):
                 best_val_acc = val_acc
                 save_checkpoint(fabric, model, optimizer, current_epoch, global_step, config.checkpoint_root, is_best=True)
 
-                
-            
-        # Exit conditions
-        if max_steps is not None and global_step >= max_steps:
+        if fabric.global_rank == 0 and config.save_checkpoints and config.checkpoint_root:
+            if config.checkpoint_frequency and current_epoch % config.checkpoint_frequency == 0:
+                save_checkpoint(fabric, model, optimizer, current_epoch, global_step, config.checkpoint_root)
+
+        if (max_steps and global_step >= max_steps) or \
+           (max_epochs and current_epoch >= max_epochs) or \
+           (max_time and (time.perf_counter() - train_start_time) >= max_time):
             should_stop = True
-        if max_epochs is not None and current_epoch >= max_epochs:
-            should_stop = True
-        if max_time is not None and (time.perf_counter() - train_start_time) >= max_time:
-            should_stop = True
-        
+
         current_epoch += 1
 
     elapsed = time.perf_counter() - train_start_time
     fabric.print(f"Training finished after {elapsed:.2f} seconds.")
     train_logger.save()
-    
     if config.use_validation and val_logger is not None:
-            val_logger.save()
+        val_logger.save()
 
-    
+
 # ----------------------------------------------------
 # Training Loop
 # ----------------------------------------------------
@@ -400,6 +397,16 @@ def get_transform(dataset_name: str, is_training: bool = True):
             T.ToTensor(),
             T.Normalize(mean=[0.4914, 0.4822, 0.4465], std=[0.2470, 0.2435, 0.2616]),
         ])
+    elif "openimages" in name:
+        return T.Compose([
+            T.Resize(256),
+            T.RandomResizedCrop(224) if is_training else T.CenterCrop(224),
+            T.RandomHorizontalFlip() if is_training else T.Lambda(lambda x: x),
+            T.RandomGrayscale(p=0.2) if is_training else T.Lambda(lambda x: x),
+            T.GaussianBlur(kernel_size=3, sigma=(0.1, 2.0)) if is_training else T.Lambda(lambda x: x),
+            T.ToTensor(),
+            T.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ])
     else:
         raise ValueError(f"No transform defined for dataset: {dataset_name}")
 
@@ -417,7 +424,7 @@ def save_checkpoint(
     state = {
         "epoch": epoch,
         "global_step": global_step,
-        "model": fabric.state_dict(model),
+        "model": model.state_dict(),
         "optimizer": optimizer.state_dict(),
     }
     fabric.save(ckpt_path, state)

@@ -2,9 +2,9 @@ import functools
 import os
 import time
 import logging
-from dataclasses import dataclass
 from typing import List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
+
 import torch
 import torchvision.transforms as T
 import redis
@@ -13,20 +13,19 @@ from workloads.baselines.coordl.data.common import (
     DataloadMetrics,
     deserialize, 
     get_cached_batch,
-    serialize, set_cached_batch_if_absent,
-    decrement_and_maybe_evict)
+    serialize,
+    set_cached_batch_if_absent,
+    decrement_and_maybe_evict,
+)
 
-class CoorDLImageNetDataset(torch.utils.data.Dataset):
-    def __init__(self, 
-        dataset_dir: str,
-        total_jobs: int,
-        transform=None,
-        cache_host: str = "localhost",
-        cache_port: int = 6379,
-        use_compression: bool = True,
-        synchronized_mode: bool = True,
-        logger: Optional[logging.Logger] = None):
-   
+
+class BaseCoorDLDataset(torch.utils.data.Dataset):
+    """Base dataset with shared logic for CoorDL S3-backed datasets."""
+
+    def __init__(self, dataset_dir: str, total_jobs: int,
+                 transform=None, cache_host: str = "localhost", cache_port: int = 6379,
+                 use_compression: bool = True, synchronized_mode: bool = True,
+                 logger: Optional[logging.Logger] = None):
         self.dataset_dir = dataset_dir
         self.total_jobs = total_jobs
         self.transform = transform or T.ToTensor()
@@ -37,12 +36,13 @@ class CoorDLImageNetDataset(torch.utils.data.Dataset):
         self.synchronized_mode = synchronized_mode
         self.redis_client: Optional[redis.StrictRedis] = None
         self.executor = None
-        s3_loader = self._init_s3_loader()
-        self.samples = s3_loader.load_sample_list()  # dict[class_name] -> list[blob_key]
-        self.s3_loader: Optional[ImageFolderS3Loader] = None
         self.logger = logger or logging.getLogger(__name__)
 
-       # --- pickling support for worker processes ---
+        s3_loader = self._init_s3_loader()
+        self.samples = self._load_samples(s3_loader)   # defer to subclass
+        self.s3_loader: Optional[ImageFolderS3Loader] = None
+
+    # ---------------- Base utilities ----------------
     def __getstate__(self):
         state = self.__dict__.copy()
         state["redis_client"] = None
@@ -51,37 +51,34 @@ class CoorDLImageNetDataset(torch.utils.data.Dataset):
     def __setstate__(self, state):
         self.__dict__.update(state)
     
-    def _init_s3_loader(self) -> ImageFolderS3Loader:
-        return ImageFolderS3Loader(dataset_location=self.dataset_dir)
-    
-    def _ensure_cache(self) -> None:
-        """Initialize Redis cache client if not already connected."""
-        if self.use_cache and self.redis_client is None:
-            self.redis_client = redis.StrictRedis(
-                host=self.cache_host, port=self.cache_port
-            )
     def __del__(self):
-        # clean up pool explicitly
         if hasattr(self, "executor") and self.executor:
             self.executor.shutdown(wait=True)
+
+    def _init_s3_loader(self) -> ImageFolderS3Loader:
+        return ImageFolderS3Loader(dataset_location=self.dataset_dir,
+                                   use_local_folder=False,
+                                   num_workers=4,
+                                   logger=self.logger)
+
+    def _ensure_cache(self) -> None:
+        if self.use_cache and self.redis_client is None:
+            self.redis_client = redis.StrictRedis(host=self.cache_host, port=self.cache_port)
 
     @functools.cached_property
     def _classed_items(self) -> List[Tuple[str, int]]:
         """Deterministic mapping (blob_key, class_idx)."""
         classes = sorted(self.samples.keys())
-        return [
-            (blob, class_index)
-            for class_index, cls in enumerate(classes)
-            for blob in self.samples[cls]
-        ]
-    
-       # --- transforms & indexing ---
+        return [(blob, class_index) for class_index, cls in enumerate(classes) for blob in self.samples[cls]]
+
+    # ---------------- Dataset protocol ----------------
+    def __len__(self) -> int:
+        return sum(len(v) for v in self.samples.values())
+
     def apply_transform(self, pair):
         img, label = pair
         return self.transform(img), label
-    def __len__(self) -> int:
-        return sum(len(v) for v in self.samples.values())
-    
+
     def __getitem__(self, batch_metadata):
         if self.s3_loader is None:
             self.s3_loader = self._init_s3_loader()
@@ -95,19 +92,16 @@ class CoorDLImageNetDataset(torch.utils.data.Dataset):
             self.executor = ThreadPoolExecutor(max_workers=os.cpu_count() or 4)
         
         iter_start = time.perf_counter()
-        fetch_time = 0.0
-        transform_time = 0.0
-        cache_polling_time = 0.0
+        fetch_time = transform_time = cache_polling_time = 0.0
         batch_inputs = batch_labels = None
         batch_id, batch_indices, is_batch_owner = batch_metadata
         cache_hit = False
-        # Try fetching batch from cache (quick attempt)
-        fetch_start = time.perf_counter()
 
+        # --- Try cache ---
+        fetch_start = time.perf_counter()
         wait_time, cached_batch = get_cached_batch(
-            self.redis_client, batch_id, max_retries=0, 
+            self.redis_client, batch_id, max_retries=0,
             retry_interval=0.1, logger=self.logger) if self.use_cache else (0.0, None)
-        
         fetch_time += time.perf_counter() - fetch_start
 
         if cached_batch:
@@ -118,23 +112,19 @@ class CoorDLImageNetDataset(torch.utils.data.Dataset):
 
         elif not is_batch_owner and self.synchronized_mode:
             fetch_start = time.perf_counter()
-            # Non-owner waits for peer to cache
-
             cache_polling_time, cached_batch = get_cached_batch(
-                self.redis_client, batch_id, 
+                self.redis_client, batch_id,
                 max_retries=600, retry_interval=0.1, logger=self.logger) if self.use_cache else (0.0, None)
-            
             fetch_time += time.perf_counter() - fetch_start
-            cache_polling_time = cache_polling_time
-            
+
             if cached_batch is not None:
                 cache_hit = True
                 t0 = time.perf_counter()
                 batch_inputs, batch_labels = deserialize(cached_batch, self.use_compression)
                 transform_time += time.perf_counter() - t0
-        
+
         if not cached_batch:
-            # Owner (or unsynchronized mode) loads & transforms from S3
+            # --- Owner loads & transforms ---
             fetch_start = time.perf_counter()
             sample_list = [self._classed_items[idx] for idx in batch_indices]
             batch_samples = self.s3_loader.load_samples(sample_list)
@@ -147,22 +137,20 @@ class CoorDLImageNetDataset(torch.utils.data.Dataset):
             batch_labels = torch.tensor(batch_labels, dtype=torch.long)
             transform_time += time.perf_counter() - t0
 
-            # Cache if owner
             if self.use_cache:
                 cache_start = time.perf_counter()
                 serialized_batch = serialize(batch_inputs, batch_labels, self.use_compression)
-
-                set_cached_batch_if_absent(self.redis_client, batch_id, serialized_batch, max_retries=2,
-                                           retry_interval=0.1, logger=self.logger)
+                set_cached_batch_if_absent(self.redis_client, batch_id, serialized_batch,
+                                           max_retries=2, retry_interval=0.1, logger=self.logger)
                 transform_time += time.perf_counter() - cache_start
 
-        decrement_and_maybe_evict(self.redis_client, batch_id, self.total_jobs, self.logger) if self.use_cache else None
+        if self.use_cache:
+            decrement_and_maybe_evict(self.redis_client, batch_id, self.total_jobs, self.logger)
 
         if batch_inputs is None or batch_labels is None:
             raise RuntimeError("Failed to load batch data")
 
         total_time = time.perf_counter() - iter_start
-
         return (batch_inputs, batch_labels), DataloadMetrics(
             batch_id=batch_id,
             fetch_time=fetch_time,
@@ -175,8 +163,18 @@ class CoorDLImageNetDataset(torch.utils.data.Dataset):
             cache_polling_time=cache_polling_time
         )
 
+    # ---------------- Abstract hook ----------------
+    def _load_samples(self, s3_loader: ImageFolderS3Loader):
+        """Implemented in subclass."""
+        raise NotImplementedError
 
-    
 
-    
+# ---------------- Specializations ----------------
+class CoorDLImageNetDataset(BaseCoorDLDataset):
+    def _load_samples(self, s3_loader: ImageFolderS3Loader):
+        return s3_loader.load_sample_list()   # dict[class_name] -> list[blob_key]
 
+
+class CoorDLOpenImagesDataset(BaseCoorDLDataset):
+    def _load_samples(self, s3_loader: ImageFolderS3Loader):
+        return s3_loader.load_openimages_sample_list()  # dict[class_idx or label] -> list[blob_key]

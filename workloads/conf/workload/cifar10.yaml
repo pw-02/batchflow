@@ -1,19 +1,26 @@
 # conf/workload/cifar10_single_job.yaml
-dataset_name: cifar10
+name: cifar10
+
 job_id: cifar10
 job_idx: 0
-dataset_path: s3://sdl-cifar10/test #data/cifar10/train
-num_classes: 10
-batch_size: 128
-max_training_time_sec: null
-max_training_steps: null
-max_epochs: 2
-precision: 32
-# Global defaults
-workload_type: single_job
-gpu_id: 0
+seed: null
+
 model_name: resnet18
+num_classes: 10
+precision: 32
 learning_rate: 6e-4
 weight_decay: 1e-1
-sim_gpu_time: 0.10
-seed: null
+
+train_data_path: s3://sdl-cifar10/test #data/cifar10/train
+val_data_path: s3://sdl-cifar10/test   #data/cifar10/val
+batch_size: 128
+max_epochs: 2
+max_training_time_sec: null
+max_training_steps: null
+
+use_validation: False
+save_checkpoints : True
+checkpoint_frequency: 1
+checkpoint_dir: 'checkpoints/cifar10'
+
+sim_gpu_time: 0.100  # seconds
