@@ -112,5 +112,6 @@ def gen_workload_level_report(exp_folder_path, global_resource_log = None):
 
 
 if __name__ == "__main__":
-    example_folder = r"C:\Users\pw\OneDrive - University of Nevada, Reno\Projects\ZeroKnowledge\Experiments\r6a32xlarge-results\mnist_gan_split_size_1"
-    gen_workload_level_report(example_folder)
+    example_folder = r"C:\Users\pw\Desktop\bf-p38xlarge\imagenet\nas\tensorsocket\2025-09-15_21-15-43"
+    global_resource_log = os.path.join(example_folder, "system_resource.log")
+    gen_workload_level_report(example_folder, global_resource_log)

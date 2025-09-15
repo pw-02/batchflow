@@ -213,6 +213,6 @@ class TensorConsumer:
             # transformation_time = time.perf_counter() - start_loading_time
             transformation_time = 0
             data_loading_time  = time.perf_counter() - start_loading_time - transformation_time
-            return (batch),  is_cache_hit, metrics
+            return (batch), is_cache_hit, metrics
             # return (batch),  is_cache_hit, self.dataloader_metrics.pop(0) if len(self.dataloader_metrics) > 0 else None
 

@@ -18,19 +18,19 @@ def main():
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
-    WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "coordl"  # tensorsocket, disdl, coordl
+    WORKLOAD = "cifar10" #cifar10, imagenet
+    DATALOADER = "tensorsocket"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 2
     DEFAULT_SEED = 42
     SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
-    # NUM_TORCH_WORKERS = 4
+    NUM_TORCH_WORKERS = 1
     # Define jobs with only differing params
     jobs = [
         {"job_idx": 0,"job_id": "mobilenet", "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.042516984},
-        {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.104419951},
-        {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
-        {"job_idx": 3, "job_id": "vgg16", "gpu": 3, "learning_rate": 0.1, "model_name": "vgg16", "sim_gpu_time": 0.574980298},
+        # {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.104419951},
+        # {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
+        # {"job_idx": 3, "job_id": "vgg16", "gpu": 3, "learning_rate": 0.1, "model_name": "vgg16", "sim_gpu_time": 0.574980298},
     ]
 
     if DATALOADER == 'tensorsocket':
@@ -83,7 +83,8 @@ def main():
                 f"log_dir={base_log_dir}",
                 f"num_jobs={len(jobs) - (1 if DATALOADER=='tensorsocket' else 0)}",  # exclude producer from num_jobs
                 f"workload={WORKLOAD}",
-                f"simulation_mode={SIMULATED_GPU_MODE}"
+                f"simulation_mode={SIMULATED_GPU_MODE}",
+                f"dataloader.num_torch_workers={NUM_TORCH_WORKERS}"
             ]
 
             if DATALOADER == 'tensorsocket':
