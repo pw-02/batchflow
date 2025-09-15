@@ -89,6 +89,7 @@ def main():
             if DATALOADER == 'tensorsocket':
                 if job["job_id"] == "producer":
                     cmd.append("dataloader.is_producer=True")
+                    cmd.append("accelerator=cpu")  # force CPU for producer
                 else:
                     cmd.append("dataloader.is_producer=False")
 
