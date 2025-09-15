@@ -434,8 +434,9 @@ class TensorProducer:
                 result:list = next(self.data_loader_iter)
                 metric = result.pop(-1)
                 self.rb_buffer.append((self.index, result))
-                # self.rb_buffer.append((self.index, next(self.data_loader_iter)))
                 self.report_buffer.append(metric)
+
+                # self.rb_buffer.append((self.index, next(self.data_loader_iter)))
 
                 # if loader batch size not yet determined, set it
                 if self.loader_batch_size == 0:
