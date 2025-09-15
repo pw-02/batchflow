@@ -208,7 +208,7 @@ def train_loop(
             wait_for_data_time = time.perf_counter() - last_step_time
 
             gpu_start = time.perf_counter()
-            if sim_time is not None:
+            if sim_time is not None or batch is None:
                 time.sleep(sim_time)
                 loss = torch.tensor(0.0)
                 gpu_time = time.perf_counter() - gpu_start
