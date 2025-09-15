@@ -113,7 +113,7 @@ def _make_dataloader(dataset: Union[TensorSocketOpenImagesDataset, TensorSocketI
         sampler=sampler,
         batch_size=None,  
         num_workers=data_config.num_torch_workers,
-        pin_memory=config.accelerator != "cpu",
+        pin_memory=True,
     )
     return fabric.setup_dataloaders(dataloader, move_to_device=config.accelerator != "cpu")
 
