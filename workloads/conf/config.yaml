@@ -1,7 +1,7 @@
 defaults:
   - _self_
-  - dataloader: coordl #coordl, batchflow, tensorsocket, torch
-  - workload: openimages #cifar10, imagenet, openimages
+  - dataloader: tensorsocket #coordl, batchflow, tensorsocket, torch
+  - workload: cifar10 #cifar10, imagenet, openimages
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled  
 
@@ -11,7 +11,7 @@ log_interval: 10                 # Log every N steps
 log_dir: logs/single_job        # Directory to save logs
 checkpoint_frequency: null
 checkpoint_dir: null
-simulation_mode: True            # Real training vs simulated
+simulation_mode: False            # Real training vs simulated
 num_jobs: 1                   # Number of jobs to run
 hydra:
   run:

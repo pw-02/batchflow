@@ -28,12 +28,18 @@ class CoorDLConfig:
 class TensorSocketConfig:
     name: str
     is_producer:bool
+    producer_port:int
+    producer_ack_port:int
+    producer_heartports:list[int]
+    producer_batch_size: int
+
     consumer_port:int
-    consumer_ackport:int
+    consumer_max_buffer_size:int
+    consumer_ack_port:int
+
     shuffle:bool
     drop_last:bool
-    use_compression:bool
-    num_workers:int
+    num_torch_workers:int
 
 @dataclass
 class TorchConfig:

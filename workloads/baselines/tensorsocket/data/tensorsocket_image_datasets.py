@@ -77,7 +77,7 @@ class BaseTensorSocketDataset(torch.utils.data.Dataset):
         iter_start = time.perf_counter()
         fetch_time = transform_time = cache_polling_time = 0.0
         batch_inputs = batch_labels = None
-        batch_id, batch_indices, is_batch_owner = batch_metadata
+        batch_id, batch_indices = batch_metadata
         cache_hit = False
 
         # --- Try cache ---
@@ -99,7 +99,7 @@ class BaseTensorSocketDataset(torch.utils.data.Dataset):
         
         total_time = time.perf_counter() - iter_start
 
-        return (batch_inputs, batch_labels), DataloadMetrics(
+        return batch_inputs, batch_labels, DataloadMetrics(
             batch_id=batch_id,
             fetch_time=fetch_time,
             transform_time=transform_time,
@@ -107,9 +107,19 @@ class BaseTensorSocketDataset(torch.utils.data.Dataset):
             grpc_overhead=0.0,
             total_time=total_time,
             worker_id=worker_id,
-            cache_length=0,
-            cache_polling_time=cache_polling_time
-        )
+            cache_length=0)
+
+        # return (batch_inputs, batch_labels), DataloadMetrics(
+        #     batch_id=batch_id,
+        #     fetch_time=fetch_time,
+        #     transform_time=transform_time,
+        #     cache_hit=cache_hit,
+        #     grpc_overhead=0.0,
+        #     total_time=total_time,
+        #     worker_id=worker_id,
+        #     cache_length=0,
+        #     cache_polling_time=cache_polling_time
+        # )
 
     # ---------------- Abstract hook ----------------
     def _load_samples(self, s3_loader: ImageFolderS3Loader):

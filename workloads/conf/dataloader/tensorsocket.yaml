@@ -1,20 +1,19 @@
 name: tensorsocket
-mode: consumer #producer, consumer
+
+is_producer: True #True, False (false means consumer)
+
+#producer
 producer_port: 5556
 producer_ackport: 5557
 producer_heartports: [4444, 4445]
-consumer_maxbuffersize: 10
 producer_batch_size: 2
 
 #consumer
 consumer_port: 5556
 consumer_ackport: 5557
-# consumer_maxbuffersize: 10
 consumer_heartports: [4444, 4445]
+consumer_maxbuffersize: 10
 
-cache_address: null
 drop_last: False
 shuffle: True
-use_compression: True
-use_local_folder: False
-ssl_enabled: False
+num_torch_workers: 1

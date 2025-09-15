@@ -19,7 +19,7 @@ def main():
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
     WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "coordl"  # tensorsocket, disdl, coordl
+    DATALOADER = "tensorsocket"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 2
     DEFAULT_SEED = 42
@@ -32,6 +32,10 @@ def main():
         {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
         {"job_idx": 3, "job_id": "vgg16", "gpu": 3, "learning_rate": 0.1, "model_name": "vgg16", "sim_gpu_time": 0.574980298},
     ]
+
+    if DATALOADER == 'tensorsocket':
+        #add in an extra job for the producer
+        jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 0, "learning_rate": 0.1, "model_name": jobs[0]['model_name'], "sim_gpu_time": 0.0})
 
     # Create global log directory with timestamp
     start_timestamp = utc_stamp()
@@ -52,14 +56,6 @@ def main():
         # "--pid", str(os.getpid()),
     ])
 
-    if DATALOADER == 'tensorsocket':
-        # print("Starting TensorSocket producer...")
-        producer_cmd = f"{python_cmd} workloads/run.py workload={WORKLOAD} dataloader={DATALOADER} dataloader.mode=producer workload.model_name={jobs[0]['model_name']}"
-        producer_process = subprocess.Popen(producer_cmd, shell=True)
-        producer_pid = producer_process.pid
-        time.sleep(5)  # Adjust as necessary
-
-
     try:
         for job in jobs:
             # Per-job parameters (Hydra overrides must be strings)
@@ -69,8 +65,7 @@ def main():
                 # IMPORTANT: we set CUDA_VISIBLE_DEVICES per-process, so the visible GPU is index 0 in that child.
                 # Keep gpu_id=0 inside the process to avoid mismatches.
                 # "gpu_id": "0",
-                "gpu_id": job["gpu"],
-                "seed": str(job["gpu"]),
+                "seed": str(DEFAULT_SEED),
                 "model_name": job["model_name"],
                 "learning_rate": str(job.get("learning_rate", 0.1)),
                 "batch_size": str(DEFAULT_BATCH_SIZE),
@@ -85,12 +80,17 @@ def main():
                 "workloads/run.py",
                 *(f"workload.{k}={v}" for k, v in job_params.items()),
                 f"dataloader={DATALOADER}",
-                f"dataloader.mode=consumer",
                 f"log_dir={base_log_dir}",
-                f"num_jobs={len(jobs)}",
+                f"num_jobs={len(jobs) - (1 if DATALOADER=='tensorsocket' else 0)}",  # exclude producer from num_jobs
                 f"workload={WORKLOAD}",
                 f"simulation_mode={SIMULATED_GPU_MODE}"
             ]
+
+            if DATALOADER == 'tensorsocket':
+                if job["job_id"] == "producer":
+                    cmd.append("dataloader.is_producer=True")
+                else:
+                    cmd.append("dataloader.is_producer=False")
 
             # Per-process env: isolate the assigned GPU
             env = os.environ.copy()

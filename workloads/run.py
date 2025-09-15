@@ -1,14 +1,17 @@
 import os
 import logging
+from time import time
 import hydra
 from omegaconf import DictConfig
 from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
 from workloads.baselines.coordl.cdl_train_image_classifier import cdl_train_image_classifier
+from workloads.baselines.tensorsocket.tensorsocket_train_image_classifier import ts_train_image_classifier    
 from workloads.args import (
     JobConfig,
     CoorDLConfig,
+    TensorSocketConfig,
 )
 
 
@@ -96,7 +99,28 @@ def main(cfg: DictConfig):
         raise ValueError("BatchFlow dataloader not implemented yet")
 
     elif job_config.dataloader_name == "tensorsocket":
-        raise ValueError("TensorSocket dataloader not implemented yet")
+        data_config = TensorSocketConfig(
+            name=cfg.dataloader.name,
+            is_producer=cfg.dataloader.is_producer,
+            producer_port=cfg.dataloader.producer_port,
+            producer_ack_port=cfg.dataloader.producer_ackport,
+            producer_heartports=cfg.dataloader.producer_heartports,
+            producer_batch_size=cfg.dataloader.producer_batch_size,
+
+            consumer_port=cfg.dataloader.consumer_port,
+            consumer_ack_port=cfg.dataloader.consumer_ackport,
+            consumer_max_buffer_size=cfg.dataloader.consumer_maxbuffersize,
+
+            shuffle=cfg.dataloader.shuffle,
+            drop_last=cfg.dataloader.drop_last,
+            num_torch_workers=cfg.dataloader.num_torch_workers
+        )
+        train_logger, val_logger = setup_loggers(cfg, job_config)
+        if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
+            ts_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
+        else:
+            raise ValueError(f"Unsupported workload {job_config.workload_name} for TensorSocket dataloader")
+
 
     elif job_config.dataloader_name == "coordl":
         data_config = CoorDLConfig(

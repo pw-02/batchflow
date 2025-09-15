@@ -133,6 +133,9 @@ def slice(data: tuple, a: int, b: int) -> tuple:
 
 def collate(batches: list) -> tuple:
     """Collate multiple tensors"""
+    # for batch in batches:
+    #     if not isinstance(batch, tuple):
+    #         raise ValueError("Each batch must be a tuple")
 
     return tuple((cat([batch[i] for batch in batches]) for i in range(len(batches[0]))))
 
@@ -276,6 +279,8 @@ class TensorProducer:
         self.rb_running = False
 
         self.active_payloads = []
+
+        self.report_buffer = []
 
     def _start_heartbeat(self) -> None:
         """Initialize and start heartbeat monitoring system.
@@ -425,7 +430,12 @@ class TensorProducer:
 
             if batch_length < self.producer_batch_size:
                 # add CPU tensors to rubberband buffer
-                self.rb_buffer.append((self.index, next(self.data_loader_iter)))
+ 
+                result:list = next(self.data_loader_iter)
+                metric = result.pop(-1)
+                self.rb_buffer.append((self.index, result))
+                # self.rb_buffer.append((self.index, next(self.data_loader_iter)))
+                self.report_buffer.append(metric)
 
                 # if loader batch size not yet determined, set it
                 if self.loader_batch_size == 0:
@@ -474,6 +484,17 @@ class TensorProducer:
 
         Logs progress every 100 batches.
         """
+        # metrics_list = []
+        # for _, inner in self.rb_buffer:
+        #     metrics_list.append(inner.pop(-1))  # remove last element and collect it
+
+
+        # # Extract metrics (last element of each inner list)
+        # metrics_list = [inner[-1] for _, inner in self.rb_buffer]
+        # # Remove the metrics from the inner list (keep only tensors)
+
+        # cleaned_results = [(idx, inner[:-1]) for idx, inner in self.rb_buffer]
+       
 
         data = collate(
             [
@@ -512,6 +533,8 @@ class TensorProducer:
                         data=self.pack_fn(slice(data, offset, offset + bs)),
                         current_epoch=current_epoch,
                         current_batch_index=bmax * self.loader_batch_size // bs + i,
+                        metrics_list= self.report_buffer.pop(0) if self.report_buffer else None
+
                     )
                 )
 
@@ -542,7 +565,7 @@ class TensorProducer:
             if not len(expected):
                 return
 
-            if self.ack_socket.poll(10000, zmq.POLLIN):
+            if self.ack_socket.poll(60000, zmq.POLLIN):
                 (
                     consumer_index,
                     batch_max,

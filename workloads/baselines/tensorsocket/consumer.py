@@ -199,6 +199,9 @@ class TensorConsumer:
             batch_idx = payload["current_batch_index"]
 
             batch = self.unpack_fn(payload["data"])
+            metrics = payload.get("metrics_list", None)
+            # for m in metrics:
+            #     self.dataloader_metrics.append(m)
 
             if batch_idx == self.batch_count:
                 logger.info(
@@ -210,5 +213,6 @@ class TensorConsumer:
             # transformation_time = time.perf_counter() - start_loading_time
             transformation_time = 0
             data_loading_time  = time.perf_counter() - start_loading_time - transformation_time
-            return (batch), data_loading_time, transformation_time, is_cache_hit, False
+            return (batch),  is_cache_hit, metrics
+            # return (batch),  is_cache_hit, self.dataloader_metrics.pop(0) if len(self.dataloader_metrics) > 0 else None
 

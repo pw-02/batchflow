@@ -52,14 +52,6 @@ def main():
         # "--pid", str(os.getpid()),
     ])
 
-    if DATALOADER == 'tensorsocket':
-        # print("Starting TensorSocket producer...")
-        producer_cmd = f"{python_cmd} workloads/run.py workload={WORKLOAD} dataloader={DATALOADER} dataloader.mode=producer workload.model_name={jobs[0]['model_name']}"
-        producer_process = subprocess.Popen(producer_cmd, shell=True)
-        producer_pid = producer_process.pid
-        time.sleep(5)  # Adjust as necessary
-
-
     try:
         for job in jobs:
             # Per-job parameters (Hydra overrides must be strings)
