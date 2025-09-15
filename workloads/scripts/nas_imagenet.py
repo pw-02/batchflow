@@ -94,8 +94,9 @@ def main():
                     cmd.append("dataloader.is_producer=False")
 
             # Per-process env: isolate the assigned GPU
+            
             env = os.environ.copy()
-            env["CUDA_VISIBLE_DEVICES"] = str(job["gpu"])
+            env["CUDA_VISIBLE_DEVICES"] = str(job["gpu"]) if job["job_id"] != "producer" else ""
             env["HYDRA_FULL_ERROR"] = "1"
 
             print(f"Launching job {job['job_id']} on physical GPU {job['gpu']} with command:\n{shlex.join(cmd)}")
