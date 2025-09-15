@@ -18,7 +18,7 @@ def main():
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
-    WORKLOAD = "cifar10" #cifar10, imagenet
+    WORKLOAD = "imagenet" #cifar10, imagenet
     DATALOADER = "tensorsocket"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = 128
     DEFAULT_MAX_EPOCHS = 2
