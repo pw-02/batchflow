@@ -205,9 +205,9 @@ def train_loop(
         for batch_idx, (batch, is_cache_hit, meta) in enumerate(tensorsocket_consumer):
 
             inputs, labels = batch
-            device = next(model.parameters()).device   # get model's device
-            inputs = inputs.to(device)
-            labels = labels.to(device)
+            # device = next(model.parameters()).device   # get model's device
+            # inputs = inputs.to(device)
+            # labels = labels.to(device)
 
             wait_for_data_time = time.perf_counter() - last_step_time
 
@@ -227,9 +227,7 @@ def train_loop(
                     torch.cuda.synchronize()
                 gpu_time = time.perf_counter() - gpu_start
                 acc = compute_topk_accuracy(outputs, labels, topk=(1, 5))
-                inputs = inputs.to(device)
-                labels = labels.to(device)
-            
+
 
 
             bs = inputs.size(0)

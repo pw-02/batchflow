@@ -89,14 +89,14 @@ def main():
             if DATALOADER == 'tensorsocket':
                 if job["job_id"] == "producer":
                     cmd.append("dataloader.is_producer=True")
-                    cmd.append("accelerator=cpu")  # force CPU for producer
+                    # cmd.append("accelerator=cpu")  # force CPU for producer
                 else:
                     cmd.append("dataloader.is_producer=False")
 
             # Per-process env: isolate the assigned GPU
             
             env = os.environ.copy()
-            env["CUDA_VISIBLE_DEVICES"] = str(job["gpu"]) if job["job_id"] != "producer" else ""
+            env["CUDA_VISIBLE_DEVICES"] = str(job["gpu"]) if job["job_id"] != "producer" else "0"
             env["HYDRA_FULL_ERROR"] = "1"
 
             print(f"Launching job {job['job_id']} on physical GPU {job['gpu']} with command:\n{shlex.join(cmd)}")
