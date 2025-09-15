@@ -92,6 +92,8 @@ def main():
                     # cmd.append("accelerator=cpu")  # force CPU for producer
                 else:
                     cmd.append("dataloader.is_producer=False")
+            if DATALOADER == 'coordl':
+                cmd.append(f"dataloader.num_jobs={len(jobs)}")
 
             # Per-process env: isolate the assigned GPU
             
