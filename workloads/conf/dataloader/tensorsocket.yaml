@@ -16,4 +16,4 @@ consumer_maxbuffersize: 10
 
 drop_last: False
 shuffle: True
-num_torch_workers: 8
+num_torch_workers: 16
