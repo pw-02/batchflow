@@ -63,7 +63,6 @@ def ts_finetune_retrieval(
     # scheduler = CosineAnnealingWarmRestarts(
     #     optimizer, T_0=job_config.max_epochs, eta_min=job_config.min_lr
     # )
-    model, optimizer = fabric.setup(model, optimizer)
     step_size = config.workload["step_size"]
     warmup_steps = config.workload["warmup_steps"]
     warmup_iterations = warmup_steps * step_size
@@ -105,6 +104,7 @@ def ts_finetune_retrieval(
                 producer_batch_size=data_config.producer_batch_size
                 )
     else:
+        model, optimizer = fabric.setup(model, optimizer)
         tensorsocket_consumer = TensorConsumer(
             port=data_config.consumer_port,
             ack_port=data_config.consumer_ack_port,
