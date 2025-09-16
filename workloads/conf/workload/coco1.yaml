@@ -22,7 +22,7 @@ checkpoint_dir: 'checkpoints/albef'
 sim_gpu_time: 0.100  # seconds
 
 #albef specific params:
-precision: 16 #precision: 32
+precision: 16-mixed #precision: 32
 learning_rate: 6e-4
 weight_decay: 1e-1
 min_lr: 1e-6
@@ -32,7 +32,7 @@ step_size: 100
 
 
 # Anchor definitions
-hidden_size: &hidden_size 1024
+hidden_size: &hidden_size 256
 vocab_size: &vocab_size 30522
 type_vocab_size: &type_vocab_size 2
 max_position_embeddings: &max_position_embeddings 256
@@ -43,7 +43,7 @@ vision_encoder_args:
   hidden_size: *hidden_size
   image_size: 384
   patch_size: 48
-  num_hidden_layers: 8
+  num_hidden_layers: 4
   num_attention_heads: 4
   mlp_dim: 2048
   dropout: 0.1
