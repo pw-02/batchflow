@@ -170,6 +170,17 @@ def _train_loop_driver(
     if config.use_validation and val_logger is not None:
         val_logger.save()
 
+def tensors_are_valid(*tensors, names=None):
+    names = names or [f"tensor_{i}" for i in range(len(tensors))]
+    for t, name in zip(tensors, names):
+        if not torch.isfinite(t).all():
+            print(f"[WARNING] {name} contains NaN/Inf -> skipping batch")
+            return False
+        if (t.dtype in (torch.int, torch.long)) and (t < 0).any():
+            print(f"[WARNING] {name} contains negative indices -> skipping batch")
+            return False
+    return True
+
 
 def train_loop(
     fabric: Fabric,
@@ -201,6 +212,10 @@ def train_loop(
             #     global_step_count += 1
             time.sleep(0.001)
         # return global_step_count
+    
+
+
+
     elif tensorsocket_consumer is not None:
         for batch_idx, (batch, is_cache_hit, meta) in enumerate(tensorsocket_consumer):
 
@@ -218,6 +233,13 @@ def train_loop(
                 loss = torch.tensor(0.0)
                 gpu_time = time.perf_counter() - gpu_start
                 acc = {"top1": 0.0, "top5": 0.0}
+            elif not tensors_are_valid(image, text, text_atts, idx,
+                         names=["image", "text", "text_atts", "idx"]):
+                time.sleep(sim_time)
+                loss = torch.tensor(0.0)
+                gpu_time = time.perf_counter() - gpu_start
+                acc = {"top1": 0.0, "top5": 0.0}
+                
             else:
                 image = image.to(fabric.device, non_blocking=True)
                 text = text.to(fabric.device)
