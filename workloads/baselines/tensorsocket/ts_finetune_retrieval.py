@@ -53,21 +53,7 @@ def ts_finetune_retrieval(
     if job_config.seed is not None:
         seed_everything(job_config.seed)
     
-    model = albef_model_for_retrieval(config, pretrained=True)
-    total, trainable = count_parameters(model)
-    fabric.print(f"Number of total parameters: {total:,}")
-    fabric.print(f"Number of trainable parameters: {trainable:,}")
 
-    optimizer_params = add_weight_decay(model,job_config.weight_decay)
-    optimizer = AdamW(optimizer_params, lr=job_config.learning_rate)
-    # scheduler = CosineAnnealingWarmRestarts(
-    #     optimizer, T_0=job_config.max_epochs, eta_min=job_config.min_lr
-    # )
-    model, optimizer = fabric.setup(model, optimizer)
-    step_size = config.workload["step_size"]
-    warmup_steps = config.workload["warmup_steps"]
-    warmup_iterations = warmup_steps * step_size
-    
     tensorsocket_producer:TensorProducer = None
     tensorsocket_consumer:TensorConsumer = None
 
@@ -105,6 +91,21 @@ def ts_finetune_retrieval(
                 producer_batch_size=data_config.producer_batch_size
                 )
     else:
+        model = albef_model_for_retrieval(config, pretrained=True)
+        total, trainable = count_parameters(model)
+        fabric.print(f"Number of total parameters: {total:,}")
+        fabric.print(f"Number of trainable parameters: {trainable:,}")
+
+        optimizer_params = add_weight_decay(model,job_config.weight_decay)
+        optimizer = AdamW(optimizer_params, lr=job_config.learning_rate)
+        # scheduler = CosineAnnealingWarmRestarts(
+        #     optimizer, T_0=job_config.max_epochs, eta_min=job_config.min_lr
+        # )
+        model, optimizer = fabric.setup(model, optimizer)
+        step_size = config.workload["step_size"]
+        warmup_steps = config.workload["warmup_steps"]
+        warmup_iterations = warmup_steps * step_size
+        
         tensorsocket_consumer = TensorConsumer(
             port=data_config.consumer_port,
             ack_port=data_config.consumer_ack_port,
@@ -113,8 +114,8 @@ def ts_finetune_retrieval(
     # Core training loop
     _train_loop_driver(
         fabric=fabric,
-        model=model,
-        optimizer=optimizer,
+        model=model if not data_config.is_producer else None,
+        optimizer=optimizer if not data_config.is_producer else None,
         alpha=config.workload.alpha,
         config=job_config,
         tensorsocket_producer=tensorsocket_producer,
