@@ -58,7 +58,7 @@ class ALBEFTextTransform:
         pretrained_tokenizer: str = "bert-base-uncased",
         do_pre_process: bool = True,
         truncate: bool = False,
-        pad_to_max_seq_len: bool = False,
+        pad_to_max_seq_len: bool = True,
         add_end_token: bool = True,
         max_seq_len: int = 25,
     ):
