@@ -48,6 +48,8 @@ def ts_finetune_retrieval(
         
     if job_config.simulation_mode:
         job_config.accelerator = "cpu"
+    if data_config.is_producer:
+        job_config.accelerator = "cpu"  # force CPU for producer
     fabric = Fabric(accelerator=job_config.accelerator, devices=job_config.devices, precision=job_config.precision)
 
     if job_config.seed is not None:
