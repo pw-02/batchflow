@@ -190,7 +190,7 @@ def train_loop(
     epoch = 0
 ) -> int:
     
-    model.train()
+   
     total_samples, total_train_loss = 0, 0.0
     last_step_time = time.perf_counter()
     first_step_completed_time = None
@@ -203,6 +203,7 @@ def train_loop(
             time.sleep(0.001)
         # return global_step_count
     elif tensorsocket_consumer is not None:
+        model.train()
         for batch_idx, (batch, is_cache_hit, meta) in enumerate(tensorsocket_consumer):
 
             image, text, text_atts, idx = batch
