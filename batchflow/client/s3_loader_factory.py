@@ -178,9 +178,56 @@ class ImageFolderS3Loader(BaseS3Loader):
         self.logger.info(f"Indexed {len(unique_images)} images across {len(samples)} classes.")
         self.logger.info(f"Indexed {sum(len(v) for v in samples.values())} images across {len(samples)} classes.")
         return samples
+    
+class CocoFolderS3Loader(BaseS3Loader):
+        def __init__(self, 
+                    anno_file: str,
+                    image_root: str = None,
+                    use_local_folder=False, 
+                    num_workers=4, 
+                    logger=None):
+            self.anno_file = anno_file
+            self.image_root = image_root
+            self.use_local_folder = use_local_folder
+            self.s3_client = None  # Delay init
+            self.s3_bucket = S3Url(self.image_root).bucket
+            self.s3_prefix = S3Url(self.image_root).key
+            self.num_workers = num_workers
+            self.logger = logger or logging.getLogger(__name__)
+
+        def _ensure_s3_client(self):
+            if self.s3_client is None and not self.use_local_folder:
+                # self.s3_client = boto3.client("s3")
+                self.s3_client = boto3.client("s3", config=config)
+        
+        def load_anno_file(self):
+            self._ensure_s3_client()
+            if self.anno_file.startswith("s3://"):
+                s3_url = S3Url(self.anno_file)
+                obj = self.s3_client.get_object(Bucket=s3_url.bucket, Key=s3_url.key)
+                anno_data = json.loads(obj['Body'].read().decode('utf-8'))
+            else:
+                with open(self.anno_file, 'r') as f:
+                    anno_data = json.load(f)
+            return anno_data
+
+        def load_sample_list(self):
+            self._ensure_s3_client()
+            anno_data = self.load_anno_file()
+            pass
+
+        def load_samples(self, samples: List[Tuple]) -> dict:
+            pass
+
+    
 
 
 if __name__ == "__main__":
     # Example usage
-    loader = ImageFolderS3Loader("s3://openimagesbf/openimages/validation")
-    samples = loader.load_openimages_sample_list()
+    # loader = ImageFolderS3Loader("s3://openimagesbf/openimages/validation")
+    # samples = loader.load_openimages_sample_list()
+    loader = CocoFolderS3Loader(
+        anno_file="s3://coco-dataset/albefannotations/coco_val.json",
+        image_root="s3://coco-dataset"
+    )
+    samples = loader.load_sample_list()

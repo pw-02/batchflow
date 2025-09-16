@@ -50,7 +50,7 @@ def main():
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
     WORKLOAD = "openimages" #cifar10, imagenet, openimages
-    DATALOADER = "coordl"  # tensorsocket, disdl, coordl
+    DATALOADER = "tensorsocket"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42

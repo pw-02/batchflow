@@ -642,25 +642,26 @@ def albef_model_for_vqa(
 def albef_model_for_retrieval(
     config: Dict[str, Any], pretrained: bool = False
 ) -> ALBEFModelForRetrieval:
-    vision_encoder = ALBEFVisionEncoder(**config["vision_encoder_args"])
-    text_encoder = bert_text_encoder(**config["text_encoder_args"])
-    multimodal_encoder = ALBEFMultimodalEncoder(**config["multimodal_encoder_args"])
-    vision_proj = nn.Linear(**config["projection_args"])
-    text_proj = nn.Linear(**config["projection_args"])
+    vision_encoder = ALBEFVisionEncoder(**config.workload.vision_encoder_args)
+
+    text_encoder = bert_text_encoder(**config.workload.text_encoder_args)
+    multimodal_encoder = ALBEFMultimodalEncoder(**config.workload.multimodal_encoder_args)
+    vision_proj = nn.Linear(**config.workload.projection_args)
+    text_proj = nn.Linear(**config.workload.projection_args)
 
     albef_model = ALBEFModel(vision_encoder, text_encoder, multimodal_encoder)
     albef_model_with_sim = ALBEFModelWithSimilarity(
-        albef_model, vision_proj, text_proj, **config["similarity_args"]
+        albef_model, vision_proj, text_proj, **config.workload.similarity_args
     )
     itc_loss = ImageTextContrastiveLoss()
 
     model = ALBEFModelForRetrieval(
-        albef_model_with_sim, itc_loss, config["hidden_size"]
+        albef_model_with_sim, itc_loss, config.workload.text_encoder_args["hidden_size"]
     )
 
-    if pretrained:
-        checkpoint = torch.hub.load_state_dict_from_url(
-            _ALBEF_PRETRAINED_URLS["retrieval"], map_location="cpu"
-        )
-        model.load_state_dict(checkpoint)
+    # if pretrained:
+    #     checkpoint = torch.hub.load_state_dict_from_url(
+    #         _ALBEF_PRETRAINED_URLS["retrieval"], map_location="cpu"
+    #     )
+    #     model.load_state_dict(checkpoint)
     return model

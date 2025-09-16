@@ -274,7 +274,7 @@ def train_loop(
             f" elapsed:{metrics['elapsed_time_s']:.2f}s |"
             f" hit:{metrics['cache_hit']} |"
             f" poll:{metrics['cache_polling_time']:.2f}s |"
-            f"batches/s:{(global_step_count - 1) / time_since_first_step if time_since_first_step > 0 else 0:.2f}"
+            f"batches/s:{(batch_idx+1) / time_since_first_step if time_since_first_step > 0 else 0:.2f}"
         )
 
         if (max_training_time and elapsed >= max_training_time) or (max_steps and global_step_count >= max_steps):

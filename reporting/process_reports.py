@@ -207,6 +207,6 @@ def gen_workload_level_report(exp_folder_path, global_resource_log=None):
 
 
 if __name__ == "__main__":
-    example_folder = r"C:\Users\pw\Desktop\bf-p38xlarge\imagenet\nas\tensorsocket\2025-09-15_21-15-43"
+    example_folder = r"C:\Users\pw\Desktop\bf-p38xlarge\logs\imagenet\nas\coordl\2025-09-15_23-00-23"
     global_resource_log = os.path.join(example_folder, "system_resource.log")
     gen_workload_level_report(example_folder, global_resource_log)

@@ -7,6 +7,7 @@ from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
 from workloads.baselines.coordl.cdl_train_image_classifier import cdl_train_image_classifier
+from workloads.baselines.coordl.cdl_finetune_retrieval import cdl_finetune_retrieval
 from workloads.baselines.tensorsocket.tensorsocket_train_image_classifier import ts_train_image_classifier    
 from workloads.args import (
     JobConfig,
@@ -141,6 +142,8 @@ def main(cfg: DictConfig):
         # Workload dispatch
         if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
             cdl_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
+        elif job_config.workload_name == "coco":
+            cdl_finetune_retrieval(job_config, data_config, logger, train_logger, val_logger, config=cfg)
         else:
             raise ValueError(f"Unsupported workload {job_config.workload_name} for CoorDL dataloader")
 

@@ -1,0 +1,95 @@
+# conf/workload/cifar10_single_job.yaml
+
+
+
+
+dataset_name: coco
+job_id: coco
+job_idx: 0
+dataset_path: s3://coco-dataset/coco_train.json #data/cifar10/train
+gpu_id: 0
+model_name: albef_retrieval
+sim_gpu_time: 0.10
+seed: null
+
+weight_decay: 0.02
+learning_rate: 1e-5
+precision: 16-mixed #precision: 32
+max_training_time_sec: null
+max_training_steps: null
+max_epochs: 2
+
+# training_args:
+#   log_every_n_steps: 100
+#   alpha: 0.4
+#   weight_decay: 0.02
+#   lr: 1e-5
+#   min_lr: 1e-6
+#   max_epochs: 5
+#   step_size: 100
+#   warmup_steps: 1
+#   checkpoint_root: "./examples/albef/checkpoints"
+
+
+
+# Anchor definitions
+text_encoder_args:
+  hidden_size: &hidden_size 512
+  vocab_size: &vocab_size 30522
+  type_vocab_size: &type_vocab_size 2
+  max_position_embeddings: &max_position_embeddings 256
+  pad_token_id: &pad_token_id 0
+  embed_size: &embed_size 256
+
+datamodule_args:
+  train_files: ["./examples/albef/data_files/coco_train.json"]
+  test_files: ["./examples/albef/data_files/coco_test.json"]
+  image_root: "./examples/albef/data_files/coco"
+  batch_size: 32
+  num_workers: 8
+
+vision_encoder_args:
+  hidden_size: *hidden_size
+  image_size: 384
+  patch_size: 48
+  num_hidden_layers: 4
+  num_attention_heads: 4
+  mlp_dim: 2048
+  dropout: 0.1
+  attention_dropout: 0.0
+  layer_norm_eps: 1e-6
+
+text_encoder_args:
+  vocab_size: *vocab_size
+  hidden_size: *hidden_size
+  type_vocab_size: *type_vocab_size
+  max_position_embeddings: *max_position_embeddings
+  pad_token_id: *pad_token_id
+  num_hidden_layers: 4
+  num_attention_heads: 8
+  intermediate_size: 2048
+  layer_norm_eps: 1e-12
+  dropout: 0.0
+
+multimodal_encoder_args:
+  hidden_size: *hidden_size
+  num_hidden_layers: 4
+  num_attention_heads: 8
+  intermediate_size: 2048
+  layer_norm_eps: 1e-12
+
+projection_args:
+  in_features: *hidden_size
+  out_features: *embed_size
+
+similarity_args:
+  embed_size: *embed_size
+  queue_size: 65536
+  temp: 0.07
+
+
+
+
+eval_args:
+  log_every_n_steps: 100
+  k_test: 256
