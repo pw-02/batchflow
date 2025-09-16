@@ -37,7 +37,17 @@ workloads_specs ={
             {"job_idx": 3, "job_id": "mixer_b32_224", "gpu": 3, "learning_rate": 0.1, "model_name": "mixer_b32_224", "sim_gpu_time": 0.574980298},
         ],
         "default_max_epochs": 2,
-        "default_batch_size": 128}
+        "default_batch_size": 128},
+    "coco": {
+        "jobs": [
+            {"job_idx": 0,"job_id": "albef1", "gpu": 0, "learning_rate": 0.1, "model_name": "albef1", "sim_gpu_time": 0.39, "config_file": "coco1"},
+            {"job_idx": 1, "job_id": "albef2", "gpu": 1, "learning_rate": 0.1, "model_name": "albef2", "sim_gpu_time": 0.22, "config_file": "coco2"},
+            {"job_idx": 2, "job_id": "albef3", "gpu": 2, "learning_rate": 0.1, "model_name": "albef3", "sim_gpu_time": 0.20, "config_file": "coco3"},
+            {"job_idx": 3, "job_id": "albef4", "gpu": 3, "learning_rate": 0.1, "model_name": "albef4", "sim_gpu_time": 0.29, "config_file": "coco4"},
+        ],
+        "default_max_epochs": 2,
+        "default_batch_size": 128
+    }
 }
 
 def utc_stamp():
@@ -49,8 +59,8 @@ def main():
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
-    WORKLOAD = "openimages" #cifar10, imagenet, openimages
-    DATALOADER = "tensorsocket"  # tensorsocket, disdl, coordl
+    WORKLOAD = "coco" #cifar10, imagenet, openimages, coco
+    DATALOADER = "coordl"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42
@@ -108,10 +118,18 @@ def main():
                 f"dataloader={DATALOADER}",
                 f"log_dir={base_log_dir}/{job['job_id']}",
                 f"num_jobs={len(jobs) - (1 if DATALOADER=='tensorsocket' else 0)}",  # exclude producer from num_jobs
-                f"workload={WORKLOAD}",
                 f"simulation_mode={SIMULATED_GPU_MODE}",
                 f"dataloader.num_torch_workers={NUM_TORCH_WORKERS}"
             ]
+
+            if WORKLOAD == "coco":
+                config_file = job.get("config_file", None)
+                cmd.append(f"workload={config_file}")
+            else:
+                f"workload={WORKLOAD}",
+
+
+
 
             if DATALOADER == 'tensorsocket':
                 if job["job_id"] == "producer":
