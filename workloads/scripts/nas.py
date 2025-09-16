@@ -40,7 +40,7 @@ workloads_specs ={
         "default_batch_size": 128},
     "coco": {
         "jobs": [
-            {"job_idx": 0,"job_id": "albef1", "gpu": 0, "learning_rate": 0.1, "model_name": "albef1", "sim_gpu_time": 0.39, "config_file": "coco1"},
+            {"job_idx": 0,"job_id": "albef1", "gpu": 0, "learning_rate": 0.1, "model_name": "albef1", "sim_gpu_time": 0.39, "config_file": "coco2"},
             {"job_idx": 1, "job_id": "albef2", "gpu": 1, "learning_rate": 0.1, "model_name": "albef2", "sim_gpu_time": 0.22, "config_file": "coco2"},
             {"job_idx": 2, "job_id": "albef3", "gpu": 2, "learning_rate": 0.1, "model_name": "albef3", "sim_gpu_time": 0.20, "config_file": "coco3"},
             {"job_idx": 3, "job_id": "albef4", "gpu": 3, "learning_rate": 0.1, "model_name": "albef4", "sim_gpu_time": 0.29, "config_file": "coco4"},
