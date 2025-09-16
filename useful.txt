@@ -15,4 +15,4 @@ scp -i us-west-2-kp.pem -r ubuntu@ec2-54-69-84-154.us-west-2.compute.amazonaws.c
 
 scp -i us-west-2-kp.pem -r ubuntu@ec2-44-243-230-38.us-west-2.compute.amazonaws.com:/home/ubuntu/disdl/logs/ "C:\Users\pw\Desktop\bf-nw"
 
-python workloads/scripts/nas_imagenet.py
+python workloads/scripts/nas.py
