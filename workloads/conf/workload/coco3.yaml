@@ -42,7 +42,7 @@ embed_size: &embed_size 256
 vision_encoder_args:
   hidden_size: *hidden_size
   image_size: 224
-  patch_size: 48
+  patch_size: 28
   num_hidden_layers: 1
   num_attention_heads: 1
   mlp_dim: 2048
