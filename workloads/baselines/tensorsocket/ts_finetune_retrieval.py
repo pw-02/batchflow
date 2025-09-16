@@ -225,7 +225,7 @@ def train_loop(
                 idx = idx.to(fabric.device, non_blocking=True)
                 try:
                     loss = model(image, text, text_atts, idx, alpha, is_train=True)
-                    loss.backward()
+                    fabric.backward(loss)
                     # loss.backward()
                     optimizer.step()
                     optimizer.zero_grad()
