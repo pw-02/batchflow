@@ -223,11 +223,18 @@ def train_loop(
                 text = text.to(fabric.device)
                 text_atts = text_atts.to(fabric.device)
                 idx = idx.to(fabric.device, non_blocking=True)
-                loss = model(image, text, text_atts, idx, alpha, is_train=True)
-                optimizer.zero_grad()
-                # loss.backward()
-                fabric.backward(loss)
-                optimizer.step()
+                try:
+                    loss.backward()
+                    # loss.backward()
+                    optimizer.step()
+                    optimizer.zero_grad()
+                except RuntimeError as e:
+                    if "NaN" in str(e) or "inf" in str(e):
+                        print("[WARNING] Caught NaN/Inf in loss. Skipping this batch.")
+                        optimizer.zero_grad()
+                        continue
+                    else:
+                        raise
 
                 if fabric.device.type == "cuda":
                     torch.cuda.synchronize()
