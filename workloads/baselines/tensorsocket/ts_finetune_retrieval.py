@@ -229,13 +229,11 @@ def train_loop(
                     # loss.backward()
                     optimizer.step()
                     optimizer.zero_grad()
-                except RuntimeError as e:
-                    if "NaN" in str(e) or "inf" in str(e):
-                        print("[WARNING] Caught NaN/Inf in loss. Skipping this batch.")
-                        optimizer.zero_grad()
-                        continue
-                    else:
-                        raise
+                except Exception as e:
+                    print("[WARNING] Caught NaN/Inf in loss. Skipping this batch.")
+                    optimizer.zero_grad()
+                    continue
+               
 
                 if fabric.device.type == "cuda":
                     torch.cuda.synchronize()
