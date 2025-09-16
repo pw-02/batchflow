@@ -9,7 +9,7 @@ model_name: albef_retrieval
 train_data_path: s3://coco-dataset/albefannotations/coco_train.json #data/cifar10/train
 val_data_path: s3://coco-dataset/coco_val.json #data/cifar10/val
 batch_size: 128
-max_epochs: 2
+max_epochs: 1
 max_training_time_sec: null
 max_training_steps: null
 num_classes: null
