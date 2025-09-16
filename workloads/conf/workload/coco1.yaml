@@ -22,7 +22,7 @@ checkpoint_dir: 'checkpoints/albef'
 sim_gpu_time: 0.100  # seconds
 
 #albef specific params:
-precision: 16-mixed #precision: 32
+precision: 16 #precision: 32
 learning_rate: 6e-4
 weight_decay: 1e-1
 min_lr: 1e-6
