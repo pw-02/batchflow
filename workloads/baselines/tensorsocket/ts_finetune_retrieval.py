@@ -93,7 +93,7 @@ def ts_finetune_retrieval(
     else:
         model = albef_model_for_retrieval(config, pretrained=True)
         total, trainable = count_parameters(model)
-        fabric.print(f"Number of total parameters: {total:,}")
+        fabric.print(f"Number of total parameters: {total:,}{job_config.job_id}")
         fabric.print(f"Number of trainable parameters: {trainable:,}")
 
         optimizer_params = add_weight_decay(model,job_config.weight_decay)
