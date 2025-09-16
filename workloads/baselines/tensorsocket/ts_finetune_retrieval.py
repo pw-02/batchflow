@@ -94,7 +94,7 @@ def ts_finetune_retrieval(
             num_workers=data_config.num_torch_workers,
             pin_memory=True)
 
-        train_dataloader = fabric.setup_dataloaders(train_dataloader, move_to_device=False)
+        train_dataloader = fabric.setup_dataloaders(train_dataloader, move_to_device=True)
         fabric.print(f"Training dataset size: {len(train_dataset)} samples, {len(train_dataloader)} batches per epoch.")
         tensorsocket_producer = TensorProducer(
                 data_loader=train_dataloader,
@@ -249,9 +249,13 @@ def train_loop(
                 
                     loss = model(image, text, text_atts, idx, alpha, is_train=True)
                     fabric.backward(loss)
+                    loss = loss.item()
                     # loss.backward()
                     optimizer.step()
                     optimizer.zero_grad()
+                    if fabric.device.type == "cuda":
+                        torch.cuda.synchronize()
+
                 except Exception as e:
                     print("[WARNING] Caught NaN/Inf in loss. Skipping this batch.", job_id, batch_idx, e)
                     optimizer.zero_grad()
@@ -259,14 +263,13 @@ def train_loop(
                     acc = {"top1": 0.0, "top5": 0.0}
                
 
-                if fabric.device.type == "cuda":
-                    torch.cuda.synchronize()
+               
                 gpu_time = time.perf_counter() - gpu_start
                 acc = {"top1": 0.0, "top5": 0.0}
 
             bs = image.size(0)
             total_samples += bs
-            total_train_loss += loss.item() * bs
+            total_train_loss += loss * bs
             avg_loss = total_train_loss / total_samples
             global_step_count += 1
             elapsed = time.perf_counter() - train_start_time
