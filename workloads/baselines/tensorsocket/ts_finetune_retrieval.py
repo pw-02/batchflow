@@ -230,7 +230,7 @@ def train_loop(
                     optimizer.step()
                     optimizer.zero_grad()
                 except Exception as e:
-                    print("[WARNING] Caught NaN/Inf in loss. Skipping this batch.")
+                    print("[WARNING] Caught NaN/Inf in loss. Skipping this batch.", job_id, batch_idx, e)
                     optimizer.zero_grad()
                     continue
                
