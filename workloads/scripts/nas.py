@@ -72,7 +72,7 @@ def main():
     if DATALOADER == 'tensorsocket':
         #add in an extra job for the producer
         if WORKLOAD == "coco":
-            jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 0, "learning_rate": 0.1, "model_name": "albef4", "sim_gpu_time": 0.39, "config_file": "coco4"})
+            jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 3, "learning_rate": 0.1, "model_name": "albef4", "sim_gpu_time": 0.39, "config_file": "coco4"})
         else:
             jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 0, "learning_rate": 0.1, "model_name": jobs[0]['model_name'], "sim_gpu_time": 0.0})
 
