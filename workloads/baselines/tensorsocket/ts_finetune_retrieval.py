@@ -94,7 +94,7 @@ def ts_finetune_retrieval(
             num_workers=data_config.num_torch_workers,
             pin_memory=True)
 
-        train_dataloader = fabric.setup_dataloaders(train_dataloader, move_to_device=True)
+        train_dataloader = fabric.setup_dataloaders(train_dataloader, move_to_device=False)
         fabric.print(f"Training dataset size: {len(train_dataset)} samples, {len(train_dataloader)} batches per epoch.")
         tensorsocket_producer = TensorProducer(
                 data_loader=train_dataloader,
