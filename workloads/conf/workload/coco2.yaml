@@ -32,19 +32,19 @@ step_size: 100
 
 
 # Anchor definitions
-hidden_size: &hidden_size 256
-vocab_size: &vocab_size 8000
+hidden_size: &hidden_size 512
+vocab_size: &vocab_size 30522
 type_vocab_size: &type_vocab_size 2
-max_position_embeddings: &max_position_embeddings 128
+max_position_embeddings: &max_position_embeddings 256
 pad_token_id: &pad_token_id 0
-embed_size: &embed_size 128
+embed_size: &embed_size 256
 
 vision_encoder_args:
   hidden_size: *hidden_size
-  image_size: 224
-  patch_size: 32
+  image_size: 384
+  patch_size: 48
   num_hidden_layers: 2
-  num_attention_heads: 4
+  num_attention_heads: 2
   mlp_dim: 2048
   dropout: 0.1
   attention_dropout: 0.0
@@ -58,15 +58,15 @@ text_encoder_args:
   pad_token_id: *pad_token_id
   num_hidden_layers: 2
   num_attention_heads: 4
-  intermediate_size: 1024
+  intermediate_size: 2048
   layer_norm_eps: 1e-12
   dropout: 0.0
 
 multimodal_encoder_args:
   hidden_size: *hidden_size
-  num_hidden_layers: 2
-  num_attention_heads: 4
-  intermediate_size: 1024
+  num_hidden_layers: 4
+  num_attention_heads: 8
+  intermediate_size: 2048
   layer_norm_eps: 1e-12
 
 projection_args:
@@ -75,5 +75,5 @@ projection_args:
 
 similarity_args:
   embed_size: *embed_size
-  queue_size: 32768
+  queue_size: 65536
   temp: 0.07
