@@ -241,11 +241,12 @@ def train_loop(
                 acc = {"top1": 0.0, "top5": 0.0}
                 
             else:
-                image = image.to(fabric.device, non_blocking=True)
-                text = text.to(fabric.device)
-                text_atts = text_atts.to(fabric.device)
-                idx = idx.to(fabric.device, non_blocking=True)
                 try:
+                    image = image.to(fabric.device, non_blocking=True)
+                    text = text.to(fabric.device)
+                    text_atts = text_atts.to(fabric.device)
+                    idx = idx.to(fabric.device, non_blocking=True)
+                
                     loss = model(image, text, text_atts, idx, alpha, is_train=True)
                     fabric.backward(loss)
                     # loss.backward()
@@ -254,7 +255,8 @@ def train_loop(
                 except Exception as e:
                     print("[WARNING] Caught NaN/Inf in loss. Skipping this batch.", job_id, batch_idx, e)
                     optimizer.zero_grad()
-                    # continue
+                    loss = torch.tensor(0.0)
+                    acc = {"top1": 0.0, "top5": 0.0}
                
 
                 if fabric.device.type == "cuda":
