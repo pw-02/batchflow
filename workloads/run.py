@@ -8,7 +8,8 @@ from lightning.pytorch.core.saving import save_hparams_to_yaml
 
 from workloads.baselines.coordl.cdl_train_image_classifier import cdl_train_image_classifier
 from workloads.baselines.coordl.cdl_finetune_retrieval import cdl_finetune_retrieval
-from workloads.baselines.tensorsocket.tensorsocket_train_image_classifier import ts_train_image_classifier    
+from workloads.baselines.tensorsocket.tensorsocket_train_image_classifier import ts_train_image_classifier  
+from workloads.baselines.tensorsocket.ts_finetune_retrieval import ts_finetune_retrieval  
 from workloads.args import (
     JobConfig,
     CoorDLConfig,
@@ -119,6 +120,8 @@ def main(cfg: DictConfig):
         train_logger, val_logger = setup_loggers(cfg, job_config)
         if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
             ts_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
+        elif job_config.workload_name == "coco":
+            ts_finetune_retrieval(job_config, data_config, logger, train_logger, val_logger, config=cfg)
         else:
             raise ValueError(f"Unsupported workload {job_config.workload_name} for TensorSocket dataloader")
 

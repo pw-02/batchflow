@@ -60,7 +60,7 @@ def main():
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
     WORKLOAD = "coco" #cifar10, imagenet, openimages, coco
-    DATALOADER = "coordl"  # tensorsocket, disdl, coordl
+    DATALOADER = "tensorsocket"  # tensorsocket, disdl, coordl
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42
@@ -71,7 +71,10 @@ def main():
 
     if DATALOADER == 'tensorsocket':
         #add in an extra job for the producer
-        jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 0, "learning_rate": 0.1, "model_name": jobs[0]['model_name'], "sim_gpu_time": 0.0})
+        if WORKLOAD == "coco":
+            jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 0, "learning_rate": 0.1, "model_name": "albef1", "sim_gpu_time": 0.39, "config_file": "coco1"})
+        else:
+            jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 0, "learning_rate": 0.1, "model_name": jobs[0]['model_name'], "sim_gpu_time": 0.0})
 
     # Create global log directory with timestamp
     start_timestamp = utc_stamp()
