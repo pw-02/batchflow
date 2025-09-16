@@ -373,6 +373,7 @@ def main():
         )
 
     train(model, datamodule, config["training_args"], device)
+    
     image_to_text_scores, text_to_image_scores = evaluation(
         model, datamodule, config["eval_args"], device
     )

@@ -179,7 +179,7 @@ class ImageFolderS3Loader(BaseS3Loader):
         self.logger.info(f"Indexed {sum(len(v) for v in samples.values())} images across {len(samples)} classes.")
         return samples
     
-class CocoFolderS3Loader(BaseS3Loader):
+class CocoFolderS3Loader():
         def __init__(self, 
                     anno_file: str,
                     image_root: str = None,
@@ -194,6 +194,7 @@ class CocoFolderS3Loader(BaseS3Loader):
             self.s3_prefix = S3Url(self.image_root).key
             self.num_workers = num_workers
             self.logger = logger or logging.getLogger(__name__)
+            self.ann = None
 
         def _ensure_s3_client(self):
             if self.s3_client is None and not self.use_local_folder:
@@ -213,13 +214,35 @@ class CocoFolderS3Loader(BaseS3Loader):
 
         def load_sample_list(self):
             self._ensure_s3_client()
-            anno_data = self.load_anno_file()
-            pass
+            if self.ann is None:
+                return self.load_anno_file()
+            
+            # return 
+            
+            # self.idx = {}  # map str image_id from dataset to int ids
+            # i = 0
+            # for ann in self.ann:
+            #     image_id = ann["image_id"]
+            #     if image_id not in self.idx.keys():
+            #         self.idx[image_id] = i
+            #         i += 1
+            # return self.idx
 
-        def load_samples(self, samples: List[Tuple]) -> dict:
-            pass
 
-    
+        def load_samples(self, image_paths: List[str]) -> dict:
+            self._ensure_s3_client()
+
+            def load_object(path):
+                try:
+                        obj = self.s3_client.get_object(Bucket=self.s3_bucket, Key=path)
+                        return Image.open(BytesIO(obj["Body"].read())).convert("RGB")
+                except Exception as e:
+                    self.logger.warning(f"[FETCH FAIL] {path}: {e}")
+                    # return Image.new("RGB", (224, 224)), label
+            
+            with ThreadPoolExecutor(max_workers=self.num_workers) as executor:
+                images = list(executor.map(lambda s: load_object(s), image_paths))
+            return images
 
 
 if __name__ == "__main__":
@@ -227,7 +250,7 @@ if __name__ == "__main__":
     # loader = ImageFolderS3Loader("s3://openimagesbf/openimages/validation")
     # samples = loader.load_openimages_sample_list()
     loader = CocoFolderS3Loader(
-        anno_file="s3://coco-dataset/albefannotations/coco_val.json",
+        anno_file="s3://coco-dataset/albefannotations/coco_train.json",
         image_root="s3://coco-dataset"
     )
     samples = loader.load_sample_list()

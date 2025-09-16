@@ -139,7 +139,7 @@ class BaseCoorDLDataset(torch.utils.data.Dataset):
 
             if self.use_cache:
                 cache_start = time.perf_counter()
-                serialized_batch = serialize(batch_inputs, batch_labels, self.use_compression)
+                serialized_batch = serialize((batch_inputs, batch_labels), self.use_compression)
                 set_cached_batch_if_absent(self.redis_client, batch_id, serialized_batch,
                                            max_retries=2, retry_interval=0.1, logger=self.logger)
                 transform_time += time.perf_counter() - cache_start

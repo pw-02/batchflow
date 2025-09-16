@@ -109,7 +109,7 @@ def deserialize(data: bytes, use_compression: bool) -> Tuple[torch.Tensor, torch
     with BytesIO(data) as buffer:
         return torch.load(buffer)
 
-def serialize(inputs: torch.Tensor, labels: torch.Tensor, use_compression: bool) -> bytes:
+def serialize(data, use_compression: bool) -> bytes:
     with BytesIO() as buffer:
-        torch.save((inputs, labels), buffer)
+        torch.save(data, buffer)
         return compress(buffer.getvalue(), use_compression)
