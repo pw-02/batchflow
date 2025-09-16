@@ -32,10 +32,10 @@ step_size: 100
 
 
 # Anchor definitions
-hidden_size: &hidden_size 256
+hidden_size: &hidden_size 768
 vocab_size: &vocab_size 30522
 type_vocab_size: &type_vocab_size 2
-max_position_embeddings: &max_position_embeddings 256
+max_position_embeddings: &max_position_embeddings 512
 pad_token_id: &pad_token_id 0
 embed_size: &embed_size 256
 
@@ -43,8 +43,8 @@ vision_encoder_args:
   hidden_size: *hidden_size
   image_size: 384
   patch_size: 48
-  num_hidden_layers: 4
-  num_attention_heads: 4
+  num_hidden_layers: 12
+  num_attention_heads: 12
   mlp_dim: 2048
   dropout: 0.1
   attention_dropout: 0.0
