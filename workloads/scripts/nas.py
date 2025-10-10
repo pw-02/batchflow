@@ -18,7 +18,7 @@ workloads_specs ={
             {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
             {"job_idx": 3, "job_id": "vgg16", "gpu": 3, "learning_rate": 0.1, "model_name": "vgg16", "sim_gpu_time": 0.574980298},
         ],
-        "default_max_epochs": 2,
+        "default_max_epochs": 1,
         "default_batch_size": 128},
     "cifar10": {
         "jobs": [
@@ -65,7 +65,7 @@ def main():
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42
     SIMULATED_GPU_MODE = True  # True for quick testing/debugging, False for real training
-    NUM_TORCH_WORKERS = 0
+    NUM_TORCH_WORKERS = 8
     # Define jobs with only differing params
     jobs: list = workloads_specs[WORKLOAD]["jobs"]
 
