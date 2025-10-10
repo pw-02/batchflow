@@ -14,7 +14,9 @@ from workloads.args import (
     JobConfig,
     CoorDLConfig,
     TensorSocketConfig,
+    TorchConfig,
 )
+from workloads.baselines.torch_dataloader.torch_train_image_classifier import torch_train_image_classifier
 
 
 def setup_logging(
@@ -138,7 +140,6 @@ def main(cfg: DictConfig):
             num_torch_workers=cfg.dataloader.num_torch_workers,
             num_jobs=cfg.dataloader.num_jobs,
         )
-
         # loggers
         train_logger, val_logger = setup_loggers(cfg, job_config)
 
@@ -151,7 +152,17 @@ def main(cfg: DictConfig):
             raise ValueError(f"Unsupported workload {job_config.workload_name} for CoorDL dataloader")
 
     elif job_config.dataloader_name == "torch":
-        raise ValueError("Torch dataloader not implemented yet")
+        data_config = TorchConfig(
+            name=cfg.dataloader.name,
+            shuffle=cfg.dataloader.shuffle,
+            drop_last=cfg.dataloader.drop_last,
+            num_workers=cfg.dataloader.num_torch_workers ,
+        )
+        train_logger, val_logger = setup_loggers(cfg, job_config)
+
+        if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
+            torch_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
+        
 
     else:
         raise ValueError(f"Invalid dataloader name: {job_config.dataloader_name}")

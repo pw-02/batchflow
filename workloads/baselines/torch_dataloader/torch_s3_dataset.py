@@ -20,28 +20,30 @@ class DataloadMetrics:
     grpc_overhead: float
     total_time: float
     worker_id: Optional[int] = None
-    cache_length: int = 0
+    cache_length: Optional[int] = None
+    cache_polling_time: float = 0.0  # Time spent polling the cache
+
 
     
 class TorchS3Dataset(torch.utils.data.Dataset):
     def __init__(self, 
-                 dataset_name,
                  dataset_dir,
+                  logger: Optional[logging.Logger] = None,
                  transform=None):
-        self.dataset_name = dataset_name
         self.dataset_dir = dataset_dir
+        self.logger = logger or logging.getLogger(__name__)
         self.transform = transform or T.ToTensor()
         s3_loader = self._init_s3_loader()
         self.samples = s3_loader.load_sample_list()
         self.s3_loader: Optional[ImageFolderS3Loader] = None
 
-
       # --- helpers ---
     def _init_s3_loader(self) -> ImageFolderS3Loader:
-        name = self.dataset_name.lower()
-        if "imagenet" in name or "cifar" in name:
-            return ImageFolderS3Loader(dataset_location=self.dataset_dir)
-        raise ValueError(f"Unknown dataset type: {self.dataset_name}")
+        return ImageFolderS3Loader(dataset_location=self.dataset_dir,
+                                   use_local_folder=False,
+                                   num_workers=4,
+                                   logger=self.logger)
+
 
 
     def __len__(self) -> int:
@@ -104,6 +106,7 @@ class TorchS3Dataset(torch.utils.data.Dataset):
             grpc_overhead=0.0,
             total_time=total_time,
             worker_id=worker_id,
-            cache_length= 0
+            cache_length= 0,
+            cache_polling_time=0.0
 
         )
