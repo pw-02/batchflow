@@ -16,7 +16,7 @@ val_data_path: s3://imagenet1k-sdl/val   #data/cifar10/val
 batch_size: 128
 max_epochs: 1
 max_training_time_sec: null
-max_training_steps: null
+max_training_steps: 1000
 
 use_validation: False
 save_checkpoints : False
