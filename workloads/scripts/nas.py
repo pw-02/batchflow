@@ -64,7 +64,7 @@ def main():
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42
-    SIMULATED_GPU_MODE = True  # True for quick testing/debugging, False for real training
+    SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
     NUM_TORCH_WORKERS = 8
     # Define jobs with only differing params
     jobs: list = workloads_specs[WORKLOAD]["jobs"]
