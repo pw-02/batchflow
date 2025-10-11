@@ -79,7 +79,7 @@ def torch_train_image_classifier(
         val_logger=val_logger,
     )
 
-def _make_dataloader(dataset: Union[TorchS3Dataset],
+def _make_dataloader(dataset: TorchS3Dataset,
                      config: JobConfig, data_config: TorchConfig, fabric: Fabric, shuffle=True, drop_last=None):
     
     sampler = TorchS3BatchSampler(

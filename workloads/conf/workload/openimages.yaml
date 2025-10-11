@@ -16,7 +16,7 @@ val_data_path: s3://openimagesbf/openimages/validation  #data/cifar10/val
 batch_size: 128
 max_epochs: 6
 max_training_time_sec: null
-max_training_steps: null
+max_training_steps: 1000
 
 use_validation: False
 save_checkpoints : False
