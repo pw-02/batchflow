@@ -3,7 +3,7 @@ import re
 import statistics
 
 # Base path to search recursively
-base_path = r"C:\Users\pw\Desktop\bf-p38xlarge\logs\imagenet\nas\tensorsocket\2025-09-15_21-15-43"
+base_path = r"C:\Users\pw\Desktop\bf-p38xlarge\logs\openimages\nas\tensorsocket\2025-09-16_01-30-38"
 
 # Regex patterns
 cpu_pattern = re.compile(r"CPU:\s*([\d\.]+)%")

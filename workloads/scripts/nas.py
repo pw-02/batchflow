@@ -36,7 +36,7 @@ workloads_specs ={
             {"job_idx": 2, "job_id": "levit_128", "gpu": 2, "learning_rate": 0.1, "model_name": "levit_128", "sim_gpu_time": 0.33947309},
             {"job_idx": 3, "job_id": "mixer_b32_224", "gpu": 3, "learning_rate": 0.1, "model_name": "mixer_b32_224", "sim_gpu_time": 0.574980298},
         ],
-        "default_max_epochs": 2,
+        "default_max_epochs": 1,
         "default_batch_size": 128},
     "coco": {
         "jobs": [
@@ -59,8 +59,8 @@ def main():
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
-    WORKLOAD = "imagenet" #cifar10, imagenet, openimages, coco
-    DATALOADER = "coordl"  # tensorsocket, disdl, coordl, torch
+    WORKLOAD = "openimages" #cifar10, imagenet, openimages, coco
+    DATALOADER = "torch"  # tensorsocket, disdl, coordl, torch
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42
