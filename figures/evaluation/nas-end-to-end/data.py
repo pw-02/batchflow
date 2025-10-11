@@ -10,18 +10,6 @@ workloads = {
         "dataset": "ImageNet-1K",
         "task": "Image Classification",
         "dataloader_systems": {
-            "BatchFlow": {
-                "aggregate_metrics": {
-                    "throughput": 19.0325,
-                    "cost_efficiency": 0,
-                    "io_stalls_pct": 0.1024,
-                    "prep_stall_pct": 0.1203,
-                    "gpu_time_pct": 0.7773,
-                    "cache_hit_pct": 0.9988,
-                    "cpu_util": 46.50,
-                    "gpu_util": 76.10
-                }
-            },
             "TensorSocket": {
                 "aggregate_metrics": {
                     "throughput": 6.4946,
@@ -57,15 +45,9 @@ workloads = {
                     "cpu_util": 81.86,
                     "gpu_util": 38.25
                 }
-            }
-        }
-    },
-    "W2": {
-        "workload_id": "W2",
-        "dataset": "OpenImages",
-        "task": "Vision Transformer",
-        "dataloader_systems": {
-            "BatchFlow": {
+            },
+
+            "tf.data service": {
                 "aggregate_metrics": {
                     "throughput": 0,
                     "cost_efficiency": 0,
@@ -77,6 +59,39 @@ workloads = {
                     "gpu_util": 0
                 }
             },
+
+            "BatchFlow-torch": {
+                "aggregate_metrics": {
+                    "throughput": 19.0325,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0.1024,
+                    "prep_stall_pct": 0.1203,
+                    "gpu_time_pct": 0.7773,
+                    "cache_hit_pct": 0.9988,
+                    "cpu_util": 46.50,
+                    "gpu_util": 76.10
+                }
+            },
+
+             "BatchFlow-tf": {
+                "aggregate_metrics": {
+                    "throughput": 19.0325,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0.1024,
+                    "prep_stall_pct": 0.1203,
+                    "gpu_time_pct": 0.7773,
+                    "cache_hit_pct": 0.9988,
+                    "cpu_util": 46.50,
+                    "gpu_util": 76.10
+                }
+            },
+        }
+    },
+    "W2": {
+        "workload_id": "W2",
+        "dataset": "OpenImages",
+        "task": "Vision Transformer",
+        "dataloader_systems": {
             "TensorSocket": {
                 "aggregate_metrics": {
                     "throughput": 11.34639930212140,
@@ -112,7 +127,124 @@ workloads = {
                     "cpu_util": 0,
                     "gpu_util": 0
                 }
-            }
+            },
+             "tf.data service": {
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },
+            "BatchFlow-torch": {
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },
+
+             "BatchFlow-tf": {
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },  
+        }
+    },
+    "W3": {
+        "workload_id": "W3",
+        "dataset": "COCO",
+        "task": "Multi-modal (finetune)",
+        "dataloader_systems": {
+            "TensorSocket": {
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },  
+            "CoorDL":{
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },  
+            "PyTorch": {
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },
+             "tf.data service": {
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },
+            "BatchFlow-torch": {
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },
+
+             "BatchFlow-tf": {
+                "aggregate_metrics": {
+                    "throughput": 0,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 0,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },  
         }
     }
 }
