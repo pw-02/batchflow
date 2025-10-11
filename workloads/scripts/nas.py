@@ -16,7 +16,7 @@ workloads_specs ={
             {"job_idx": 0,"job_id": "mobilenet", "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.042516984},
             {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.104419951},
             {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
-            {"job_idx": 3, "job_id": "vgg16", "gpu": 3, "learning_rate": 0.1, "model_name": "vgg16", "sim_gpu_time": 0.574980298},
+            {"job_idx": 3, "job_id": "resnet34", "gpu": 3, "learning_rate": 0.1, "model_name": "resnet34", "sim_gpu_time": 0.574980298},
         ],
         "default_max_epochs": 1,
         "default_batch_size": 128},
@@ -25,7 +25,7 @@ workloads_specs ={
             {"job_idx": 0,"job_id": "mobilenet", "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.0042516984},
             {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.0104419951},
             {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.033947309},
-            {"job_idx": 3, "job_id": "vgg16", "gpu": 3, "learning_rate": 0.1, "model_name": "vgg16", "sim_gpu_time": 0.0574980298},
+            {"job_idx": 3, "job_id": "resnet34", "gpu": 3, "learning_rate": 0.1, "model_name": "resnet34", "sim_gpu_time": 0.0574980298},
         ],
         "default_max_epochs": 2,
         "default_batch_size": 128},
@@ -60,12 +60,12 @@ def main():
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
     WORKLOAD = "imagenet" #cifar10, imagenet, openimages, coco
-    DATALOADER = "tensorsocket"  # tensorsocket, disdl, coordl, torch
+    DATALOADER = "coordl"  # tensorsocket, disdl, coordl, torch
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42
     SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
-    NUM_TORCH_WORKERS = 32
+    NUM_TORCH_WORKERS = 8
     # Define jobs with only differing params
     jobs: list = workloads_specs[WORKLOAD]["jobs"]
 
