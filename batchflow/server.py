@@ -332,7 +332,7 @@ def serve(cfg: DictConfig):
         consider_bottleneck_sensitivity=dataset_info.get("consider_bottleneck_sensitivity", False),
         use_dynamic_partition_scheduling=dataset_info.get("use_dynamic_partition_scheduling", False),
         use_compression=dataset_info.get("use_compression", True),
-        use_prefetching=dataset_info.get("use_prefetching", False)
+        use_prefetching=dataset_info.get("use_prefetching", False),
     )
 
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=max_threads))

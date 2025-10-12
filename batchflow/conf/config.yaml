@@ -7,7 +7,7 @@ defaults:
 worker:
   host: localhost
   port: 50052
-  num_subprocs: 4
+  num_subprocs: 1
   max_threads: 16
 
 dispatcher:
@@ -16,7 +16,7 @@ dispatcher:
   max_threads: 16
 
 cache:
-  use_cache: true
+  use_cache: false
   host: 127.0.0.1
   port: 6379
   policy: benefit_aware

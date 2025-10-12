@@ -101,11 +101,7 @@ def main(cfg: DictConfig):
         checkpoint_root=cfg.workload.checkpoint_dir,
     )
 
-    # Route based on dataloader
-    if job_config.dataloader_name == "batchflow":
-        raise ValueError("BatchFlow dataloader not implemented yet")
-
-    elif job_config.dataloader_name == "tensorsocket":
+    if job_config.dataloader_name == "tensorsocket":
         data_config = TensorSocketConfig(
             name=cfg.dataloader.name,
             is_producer=cfg.dataloader.is_producer,
@@ -178,11 +174,14 @@ def main(cfg: DictConfig):
             dispatcher_port=cfg.dataloader.dispatcher_port,
             ssl_enabled=cfg.dataloader.ssl_enabled,
             use_compression=cfg.dataloader.use_compression,
-            num_workers=cfg.dataloader.num_workers,
+            num_workers=cfg.dataloader.num_torch_workers,
            
         )
+        train_logger, val_logger = setup_loggers(cfg, job_config)
 
         if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
+            
+            
             batchflow_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
 
 

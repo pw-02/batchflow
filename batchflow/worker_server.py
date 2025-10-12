@@ -193,7 +193,8 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
 
         # Cache
         self.local_cache: Dict[str, Tuple[bytes, List[str]]] = {}
-        self.cache_client = self._init_redis(cache_cfg)
+        self.cache_cfg = cache_cfg
+        self.cache_client = self._init_redis()
 
         # gRPC setup
         self._init_dispatcher()
@@ -203,11 +204,11 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
         threading.Thread(target=self._heartbeat_loop, daemon=True).start()
 
     # --- Init helpers ---
-    def _init_redis(self, cache_cfg: CacheConfig):
-        if not cache_cfg.use_cache:
+    def _init_redis(self):
+        if self.cache_client is not None or not self.cache_cfg.use_cache:
             return None
         try:
-            client = redis.Redis(host=cache_cfg.cache_host, port=cache_cfg.cache_port)
+            client = redis.Redis(host=self.cache_cfg.cache_host, port=self.cache_cfg.cache_port)
             client.ping()
             self.logger.info("Connected to Redis cache")
             return client
@@ -411,7 +412,8 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
             )
             self.local_cache[batch_id] = (blob, [job_id])
 
-            if request.cache_on_miss and self.cache_client:
+            if self.cache_cfg.use_cache and request.cache_on_miss:
+                self._init_redis()
                 is_cached = self._try_cache_batch_redis(batch_id, blob)
                 status = worker_pb2.CacheStatus.CACHED if is_cached else worker_pb2.CacheStatus.NOT_CACHED
             else:
@@ -433,7 +435,8 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
         blob = None
         if batch_id in self.local_cache:
             blob = self.local_cache[batch_id][0]
-        elif self.cache_client:
+        elif self.cache_cfg.use_cache:
+            self._init_redis()
             blob = self.cache_client.get(batch_id)
 
         if not blob:

@@ -271,4 +271,4 @@ class BatchFlowTorchDataset(IterableDataset):
                     grpc_overhead=grpc_overhead,
                     total_time=total_elapsed,
                 )
-                break
+               

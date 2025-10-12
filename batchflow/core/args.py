@@ -26,3 +26,4 @@ class DatasetConfig:
     consider_bottleneck_sensitivity: bool = False
     use_dynamic_partition_scheduling: bool = False
     use_prefetching: bool = False
+    use_caching: bool = False

@@ -17,10 +17,9 @@ from torchvision.models import get_model as get_torchvision_model
 
 from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
-from lightning.pytorch.core.saving import save_hparams_to_yaml
 from batchflow.client.batchflow_torch_dataset import BatchFlowTorchDataset
-from batchflow.protos import batchflow_pb2 as mbaas_pb2
-from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
+# from batchflow.protos import batchflow_pb2 as mbaas_pb2
+# from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 
 # from batchflow.client.batchflow_torch import BatchFlowTorchDataset
 from batchflow.client.batchflow_client import BatchFlowClient
@@ -83,6 +82,7 @@ def batchflow_train_image_classifier(
         train_dataloader=train_dataloader,
         train_logger=train_logger,
         val_logger=val_logger,
+        bf_client=bf_client
     )
 
     if bf_client is not None:
@@ -94,7 +94,7 @@ def batchflow_train_image_classifier(
 
 def _train_loop_driver(
     fabric: Fabric, model, optimizer, config: JobConfig, 
-    train_dataloader: DataLoader, val_dataloader: DataLoader, 
+    train_dataloader: DataLoader, 
     train_logger: CSVLogger, val_logger: CSVLogger,
     bf_client: BatchFlowClient
 

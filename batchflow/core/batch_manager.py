@@ -33,9 +33,6 @@ class BatchManager:
         self.use_dynamic_partition_scheduling = dataset_cfg.use_dynamic_partition_scheduling
         self.use_prefetching = dataset_cfg.use_prefetching
 
-        # Cache state
-        self.cache_cfg: CacheConfig = cache_cfg
-
         # Worker state
         self.worker_clients: Dict[str, WorkerClient] = {}   # "host:port" -> WorkerClient
         self.worker_loads: Dict[str, int] = {}              # "host:port" -> outstanding tasks
@@ -58,9 +55,10 @@ class BatchManager:
                 logger=self.logger
             )
 
+        # Cache state
+        self.cache_cfg: CacheConfig = cache_cfg
         # Cache setup
         if self.cache_cfg.use_cache:
-
             if self.cache_cfg.cache_host is None or self.cache_cfg.cache_port is None:
                 if simulated_cache is None:
                     raise ValueError("Cache host/port not provided and no simulated cache given.")

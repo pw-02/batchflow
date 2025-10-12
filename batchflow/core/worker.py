@@ -140,7 +140,7 @@ class BatchProducerWorker:
     def __init__(self, cfg: DictConfig, logger=None, worker_id: Optional[str] = None):
         self.worker_id  = get_ip() if worker_id is None else worker_id   # or f"worker-{get_ip()}"
         self.cfg = cfg
-        self.target = f"{cfg.grpc_host}:{cfg.grpc_port}"
+        self.target = f"{cfg.dispatcher.host}:{cfg.dispatcher.port}"
         self.channel = None
         self.stub = None
         self.logger: logging.Logger = logger
@@ -381,9 +381,15 @@ def main(cfg: DictConfig):
     )
 
     logger = logging.getLogger("worker")
-    num_workers = cfg.get("num_prefetch_workers", None)  # add this to config
-    if num_workers is None or num_workers < 1:
-        raise ValueError("num_prefetch_workers must be set to a positive integer in the config.")
+
+    num_workers = cfg.worker.num_subprocs
+    
+    logging.info(f"Starting {num_workers} worker processes...")
+
+    # if num_workers is None or num_workers < 1:
+    #         logging.warning("num_prefetch_workers must be set to a positive integer in the config. Defaulting to 1.")
+    #         num_workers = 1
+
     procs = []
     for i in range(num_workers):
         p = Process(target=run_worker, args=(cfg, i))

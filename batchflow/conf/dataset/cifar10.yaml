@@ -8,7 +8,7 @@ drop_last: false
 max_sampling_lookahead: 20
 consider_bottleneck_sensitivity: false
 use_dynamic_partition_scheduling: false
-use_prefetching: true
+use_prefetching: false
 
 transform_pipeline:
       resize: [32, 32]
