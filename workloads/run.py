@@ -15,8 +15,11 @@ from workloads.args import (
     CoorDLConfig,
     TensorSocketConfig,
     TorchConfig,
+    BatchFlowConfig
 )
 from workloads.baselines.torch_dataloader.torch_train_image_classifier import torch_train_image_classifier
+from workloads.baselines.batchflow.batchflow_train_image_classifier import batchflow_train_image_classifier
+
 
 
 def setup_logging(
@@ -162,7 +165,26 @@ def main(cfg: DictConfig):
 
         if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
             torch_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
-        
+    elif job_config.dataloader_name == "batchflow-tf":
+
+        raise ValueError("BatchFlow-tf dataloader not implemented yet")
+    elif job_config.dataloader_name == "batchflow":
+
+        data_config = BatchFlowConfig(
+            name=cfg.dataloader.name,
+            cache_host=cfg.dataloader.cache_host,
+            cache_port=cfg.dataloader.cache_port,
+            dispatcher_host=cfg.dataloader.dispatcher_host,
+            dispatcher_port=cfg.dataloader.dispatcher_port,
+            ssl_enabled=cfg.dataloader.ssl_enabled,
+            use_compression=cfg.dataloader.use_compression,
+            num_workers=cfg.dataloader.num_workers,
+           
+        )
+
+        if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
+            batchflow_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
+
 
     else:
         raise ValueError(f"Invalid dataloader name: {job_config.dataloader_name}")
