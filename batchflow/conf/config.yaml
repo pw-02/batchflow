@@ -7,7 +7,7 @@ defaults:
 worker:
   host: localhost
   port: 50052
-  num_subprocs: 4
+  num_subprocs: 16
   max_threads: 16
 
 dispatcher:
