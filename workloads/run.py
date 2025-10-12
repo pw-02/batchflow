@@ -173,7 +173,7 @@ def main(cfg: DictConfig):
             dispatcher_port=cfg.dataloader.dispatcher_port,
             ssl_enabled=cfg.dataloader.ssl_enabled,
             use_compression=cfg.dataloader.use_compression,
-            num_workers=cfg.dataloader.num_workers,
+            num_workers=cfg.dataloader.num_torch_workers,
            
         )
 
