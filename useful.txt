@@ -7,7 +7,7 @@ conda activate bf
 python batchflow/server.py
 python batchflow/worker_server.py
 
-
+python workloads/run.py
 
 python batchflow/core/worker.py
 python workloads/scripts/hpo.py

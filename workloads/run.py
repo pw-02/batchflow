@@ -100,12 +100,7 @@ def main(cfg: DictConfig):
         checkpoint_frequency=cfg.workload.checkpoint_frequency,
         checkpoint_root=cfg.workload.checkpoint_dir,
     )
-
-    # Route based on dataloader
-    if job_config.dataloader_name == "batchflow":
-        raise ValueError("BatchFlow dataloader not implemented yet")
-
-    elif job_config.dataloader_name == "tensorsocket":
+    if job_config.dataloader_name == "tensorsocket":
         data_config = TensorSocketConfig(
             name=cfg.dataloader.name,
             is_producer=cfg.dataloader.is_producer,
