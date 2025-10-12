@@ -15,6 +15,10 @@ from batchflow.protos import batchflow_pb2 as mbaas_pb2
 from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 from batchflow.protos import worker_pb2, worker_pb2_grpc
 
+options = [
+    ('grpc.max_send_message_length', 100 * 1024 * 1024),  # 100 MB
+    ('grpc.max_receive_message_length', 100 * 1024 * 1024),
+]
 
 # ----------------- Metrics -----------------
 @dataclass
@@ -157,7 +161,7 @@ class BatchFlowTorchDataset(IterableDataset):
 
     def _fetch_batch_from_worker(self, worker_addr, batch_id, max_retries=5,  backoff=0.2):
         if worker_addr not in self._worker_channels:
-            self._worker_channels[worker_addr] = grpc.insecure_channel(worker_addr)
+            self._worker_channels[worker_addr] = grpc.insecure_channel(worker_addr, options=options)
         worker_stub = worker_pb2_grpc.WorkerServiceStub(self._worker_channels[worker_addr])
         req = worker_pb2.BatchRequest(
             batch=worker_pb2.Batch(batch_id=batch_id),

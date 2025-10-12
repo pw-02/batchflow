@@ -4,7 +4,7 @@ type: image_folder
 batch_size: 128
 num_partitions: 1
 max_sampling_lookahead: 44
-trim_to_batches: 400 #Trim the dataset so it only contains enough samples for n_batches.
+trim_to_batches: null #400 #Trim the dataset so it only contains enough samples for n_batches.
 consider_bottleneck_sensitivity: false
 use_dynamic_partition_scheduling: false
 shuffle: false
@@ -14,18 +14,29 @@ use_prefetching: false
 use_compression: true
 
 transform_pipeline:
-  resize: [256, 256]
-  crop: [224, 224]
-  normalize:
-    mean: [0.485, 0.456, 0.406]
-    std: [0.229, 0.224, 0.225]
-  augmentations:
-    - RandomResizedCrop: {size: 224}
-    - RandomHorizontalFlip: {}
-    - ColorJitter:
-        brightness: 0.2
-        contrast: 0.2
-        saturation: 0.2
-        hue: 0.1
+      resize: [224, 224]
+      normalize:
+        mean: [0.4914, 0.4822, 0.4465]
+        std: [0.2470, 0.2435, 0.2616]
+      augmentations:
+        - RandomHorizontalFlip: {}
+        - RandomCrop: {size: 224}
+
+
+
+# transform_pipeline:
+#   resize: [256, 256]
+#   crop: [224, 224]
+#   normalize:
+#     mean: [0.485, 0.456, 0.406]
+#     std: [0.229, 0.224, 0.225]
+#   augmentations:
+#     - RandomResizedCrop: {size: 224}
+#     - RandomHorizontalFlip: {}
+#     - ColorJitter:
+#         brightness: 0.2
+#         contrast: 0.2
+#         saturation: 0.2
+#         hue: 0.1
 
     

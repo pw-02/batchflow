@@ -139,6 +139,7 @@ class BatchBuilder:
 
             return (batch_id, blob, elapsed_ms, True)   # True = success
         except Exception as e:
+            logging.error(f"Batch build failed for {batch_id}: {e}", exc_info=True)
             return (batch_id, b"", elapsed_ms, False)
 
 
