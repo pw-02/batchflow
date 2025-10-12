@@ -5,7 +5,7 @@ job_id: imagenet
 job_idx: 0
 seed: null
 
-model_name: resnet18
+model_name: mobilenetv3_small_075
 num_classes: 1000
 precision: 32
 learning_rate: 6e-4
