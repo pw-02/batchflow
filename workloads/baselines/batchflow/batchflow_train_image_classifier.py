@@ -188,11 +188,14 @@ def train_loop(
         total_train_loss += loss.item() * bs
         avg_loss = total_train_loss / total_samples
         global_step_count += 1
-        elapsed = time.perf_counter() - train_start_time
 
         if first_step_completed_time is None:
             first_step_completed_time = time.perf_counter()
-
+      # if bf_client:
+        #     bf_client.report_training_metrics(
+        #         wait_for_data_time=metrics['wait_for_data_time_s'],
+        #         gpu_processing_time=metrics['gpu_time_s'])
+        elapsed = time.perf_counter() - train_start_time
         metrics = OrderedDict(
               { 
                 "job_id": job_id,
@@ -237,10 +240,7 @@ def train_loop(
             f"batches/s:{(batch_idx+1) / time_since_first_step if time_since_first_step > 0 else 0:.2f}"
         )
 
-        # if bf_client:
-        #     bf_client.report_training_metrics(
-        #         wait_for_data_time=metrics['wait_for_data_time_s'],
-        #         gpu_processing_time=metrics['gpu_time_s'])
+  
 
         if (max_training_time and elapsed >= max_training_time) or (max_steps and global_step_count >= max_steps):
             break

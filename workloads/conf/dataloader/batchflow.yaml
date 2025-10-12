@@ -5,4 +5,4 @@ dispatcher_host: localhost #localhost
 dispatcher_port: 50051 #50051
 ssl_enabled: False
 use_compression: True
-num_torch_workers: 4
+num_torch_workers: 16
