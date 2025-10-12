@@ -226,6 +226,7 @@ def train_loop(
 
         fabric.print(
             f" Job {job_id} | Epoch:{metrics['epoch']}({metrics['batch_index']}/{len(train_dataloader)}) |"
+            f" grpc:{metrics['grpc_overhead_s']:.2f}s |"
             f" fetch:{metrics['fetch_time_s']:.2f}s |"
             f" transform:{metrics['transform_time_s']:.2f}s |"
             f" gpu:{metrics['gpu_time_s']:.2f}s |"
