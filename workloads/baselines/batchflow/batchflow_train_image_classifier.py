@@ -83,6 +83,7 @@ def batchflow_train_image_classifier(
         train_dataloader=train_dataloader,
         train_logger=train_logger,
         val_logger=val_logger,
+        bf_client=bf_client
     )
 
     if bf_client is not None:
@@ -94,7 +95,7 @@ def batchflow_train_image_classifier(
 
 def _train_loop_driver(
     fabric: Fabric, model, optimizer, config: JobConfig, 
-    train_dataloader: DataLoader, val_dataloader: DataLoader, 
+    train_dataloader: DataLoader, 
     train_logger: CSVLogger, val_logger: CSVLogger,
     bf_client: BatchFlowClient
 
