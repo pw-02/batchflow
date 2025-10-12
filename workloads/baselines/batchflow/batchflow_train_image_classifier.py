@@ -237,10 +237,10 @@ def train_loop(
             f"batches/s:{(batch_idx+1) / time_since_first_step if time_since_first_step > 0 else 0:.2f}"
         )
 
-        if bf_client:
-            bf_client.report_training_metrics(
-                wait_for_data_time=metrics['wait_for_data_time_s'],
-                gpu_processing_time=metrics['gpu_time_s'])
+        # if bf_client:
+        #     bf_client.report_training_metrics(
+        #         wait_for_data_time=metrics['wait_for_data_time_s'],
+        #         gpu_processing_time=metrics['gpu_time_s'])
 
         if (max_training_time and elapsed >= max_training_time) or (max_steps and global_step_count >= max_steps):
             break
