@@ -25,7 +25,7 @@ class PrefetchManager:
                  logger: logging.Logger,
                  interval: float = 0.1,
                  lookahead: int = 8,
-                 mode: str = "async"):
+                 mode: str = "sync"):
         """
         PrefetchManager dispatches prefetch requests to workers.
 
