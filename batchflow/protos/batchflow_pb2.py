@@ -25,49 +25,49 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import empty_pb2 as google_dot_protobuf_dot_empty__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0f\x62\x61tchflow.proto\x12\x14\x62\x61tchflow.dispatcher\x1a\x1bgoogle/protobuf/empty.proto\"\x86\x01\n\x12\x42\x61tchBuildResponse\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12\x37\n\x0c\x63\x61\x63he_status\x18\x03 \x01(\x0e\x32!.batchflow.dispatcher.CacheStatus\x12\x12\n\nbuild_time\x18\x04 \x01(\x02\"%\n\x11\x45victBatchRequest\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\"X\n\x12\x45victBatchResponse\x12\x17\n\x0f\x64id_evict_batch\x18\x01 \x01(\x08\x12\x18\n\x10\x65victed_batch_id\x18\x02 \x01(\t\x12\x0f\n\x07message\x18\x03 \x01(\t\"g\n\x1cReportTrainingMetricsRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x1a\n\x12wait_for_data_time\x18\x02 \x01(\x01\x12\x1b\n\x13gpu_processing_time\x18\x03 \x01(\x01\"K\n\x14ListDatasetsResponse\x12\x33\n\x08\x64\x61tasets\x18\x01 \x03(\x0b\x32!.batchflow.dispatcher.DatasetInfo\"\x8c\x01\n\x0b\x44\x61tasetInfo\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x10\n\x08location\x18\x02 \x01(\t\x12\x13\n\x0bnum_samples\x18\x03 \x01(\x05\x12\x13\n\x0bnum_batches\x18\x04 \x01(\x05\x12\x1a\n\x12transform_pipeline\x18\x05 \x01(\t\x12\x17\n\x0fuse_compression\x18\x06 \x01(\x08\"\r\n\x0bPingRequest\"\x1f\n\x0cPingResponse\x12\x0f\n\x07message\x18\x01 \x01(\t\"\"\n\x10NextBatchRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\"\x92\x01\n\x11NextBatchResponse\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12\x16\n\x0eworker_address\x18\x02 \x01(\t\x12\x14\n\x0c\x63\x61\x63he_status\x18\x03 \x01(\t\x12\x12\n\nredis_host\x18\x04 \x01(\t\x12\x12\n\nredis_port\x18\x05 \x01(\t\x12\x15\n\rerror_message\x18\x06 \x01(\t\"<\n\x13RegisterJobResponse\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x15\n\rerror_message\x18\x02 \x01(\t\"V\n\x1aNotifyBatchConsumedRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12\x16\n\x0eworker_address\x18\x03 \x01(\t\"i\n\x1dReportBatchUnavailableRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12\x16\n\x0eworker_address\x18\x03 \x01(\t\x12\x0e\n\x06reason\x18\x04 \x01(\t\"\x9d\x01\n\x05\x42\x61tch\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12-\n\x07samples\x18\x02 \x03(\x0b\x32\x1c.batchflow.dispatcher.Sample\x12\x1a\n\x12transform_pipeline\x18\x03 \x01(\t\x12\x37\n\x0c\x63\x61\x63he_status\x18\x04 \x01(\x0e\x32!.batchflow.dispatcher.CacheStatus\"\xb7\x01\n\x1aWorkerRequestBatchResponse\x12*\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x1b.batchflow.dispatcher.Batch\x12\x0e\n\x06job_id\x18\x02 \x01(\t\x12\x14\n\x0c\x64\x61taset_path\x18\x03 \x01(\t\x12\x17\n\x0fuse_compression\x18\x04 \x01(\x08\x12\x15\n\rcache_on_miss\x18\x05 \x01(\x08\x12\x17\n\x0f\x62\x61tch_available\x18\x06 \x01(\x08\"F\n\x19WorkerRequestBatchRequest\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12\x16\n\x0eworker_address\x18\x02 \x01(\t\"$\n\x06Sample\x12\x0b\n\x03uri\x18\x01 \x01(\t\x12\r\n\x05label\x18\x02 \x01(\x05*G\n\x0b\x43\x61\x63heStatus\x12\x0b\n\x07UNKNOWN\x10\x00\x12\x0e\n\nNOT_CACHED\x10\x01\x12\n\n\x06\x43\x41\x43HED\x10\x02\x12\x0f\n\x0bIN_PROGRESS\x10\x03\x32\x9a\x08\n\x10\x42\x61tchFlowService\x12M\n\x04Ping\x12!.batchflow.dispatcher.PingRequest\x1a\".batchflow.dispatcher.PingResponse\x12W\n\x13PrefetchBatchResult\x12(.batchflow.dispatcher.BatchBuildResponse\x1a\x16.google.protobuf.Empty\x12\x64\n\x0fRequestEviction\x12\'.batchflow.dispatcher.EvictBatchRequest\x1a(.batchflow.dispatcher.EvictBatchResponse\x12P\n\x0bRegisterJob\x12\x16.google.protobuf.Empty\x1a).batchflow.dispatcher.RegisterJobResponse\x12_\n\x0cGetNextBatch\x12&.batchflow.dispatcher.NextBatchRequest\x1a\'.batchflow.dispatcher.NextBatchResponse\x12_\n\x13NotifyBatchConsumed\x12\x30.batchflow.dispatcher.NotifyBatchConsumedRequest\x1a\x16.google.protobuf.Empty\x12\x63\n\x15ReportTrainingMetrics\x12\x32.batchflow.dispatcher.ReportTrainingMetricsRequest\x1a\x16.google.protobuf.Empty\x12R\n\x0cListDatasets\x12\x16.google.protobuf.Empty\x1a*.batchflow.dispatcher.ListDatasetsResponse\x12K\n\x0eGetDatasetInfo\x12\x16.google.protobuf.Empty\x1a!.batchflow.dispatcher.DatasetInfo\x12\x65\n\x16ReportBatchUnavailable\x12\x33.batchflow.dispatcher.ReportBatchUnavailableRequest\x1a\x16.google.protobuf.Empty\x12w\n\x12WorkerRequestBatch\x12/.batchflow.dispatcher.WorkerRequestBatchRequest\x1a\x30.batchflow.dispatcher.WorkerRequestBatchResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0f\x62\x61tchflow.proto\x12\x14\x62\x61tchflow.dispatcher\x1a\x1bgoogle/protobuf/empty.proto\"\x96\x01\n\x12\x42\x61tchBuildResponse\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12\x0e\n\x06job_id\x18\x02 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x03 \x01(\t\x12\x37\n\x0c\x63\x61\x63he_status\x18\x04 \x01(\x0e\x32!.batchflow.dispatcher.CacheStatus\x12\x12\n\nbuild_time\x18\x05 \x01(\x02\"%\n\x11\x45victBatchRequest\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\"X\n\x12\x45victBatchResponse\x12\x17\n\x0f\x64id_evict_batch\x18\x01 \x01(\x08\x12\x18\n\x10\x65victed_batch_id\x18\x02 \x01(\t\x12\x0f\n\x07message\x18\x03 \x01(\t\"g\n\x1cReportTrainingMetricsRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x1a\n\x12wait_for_data_time\x18\x02 \x01(\x01\x12\x1b\n\x13gpu_processing_time\x18\x03 \x01(\x01\"K\n\x14ListDatasetsResponse\x12\x33\n\x08\x64\x61tasets\x18\x01 \x03(\x0b\x32!.batchflow.dispatcher.DatasetInfo\"\x8c\x01\n\x0b\x44\x61tasetInfo\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x10\n\x08location\x18\x02 \x01(\t\x12\x13\n\x0bnum_samples\x18\x03 \x01(\x05\x12\x13\n\x0bnum_batches\x18\x04 \x01(\x05\x12\x1a\n\x12transform_pipeline\x18\x05 \x01(\t\x12\x17\n\x0fuse_compression\x18\x06 \x01(\x08\"\r\n\x0bPingRequest\"\x1f\n\x0cPingResponse\x12\x0f\n\x07message\x18\x01 \x01(\t\"\"\n\x10NextBatchRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\"\x92\x01\n\x11NextBatchResponse\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12\x16\n\x0eworker_address\x18\x02 \x01(\t\x12\x14\n\x0c\x63\x61\x63he_status\x18\x03 \x01(\t\x12\x12\n\nredis_host\x18\x04 \x01(\t\x12\x12\n\nredis_port\x18\x05 \x01(\t\x12\x15\n\rerror_message\x18\x06 \x01(\t\"<\n\x13RegisterJobResponse\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x15\n\rerror_message\x18\x02 \x01(\t\"V\n\x1aNotifyBatchConsumedRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12\x16\n\x0eworker_address\x18\x03 \x01(\t\"i\n\x1dReportBatchUnavailableRequest\x12\x0e\n\x06job_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12\x16\n\x0eworker_address\x18\x03 \x01(\t\x12\x0e\n\x06reason\x18\x04 \x01(\t\"\x9d\x01\n\x05\x42\x61tch\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12-\n\x07samples\x18\x02 \x03(\x0b\x32\x1c.batchflow.dispatcher.Sample\x12\x1a\n\x12transform_pipeline\x18\x03 \x01(\t\x12\x37\n\x0c\x63\x61\x63he_status\x18\x04 \x01(\x0e\x32!.batchflow.dispatcher.CacheStatus\"\xb7\x01\n\x1aWorkerRequestBatchResponse\x12*\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x1b.batchflow.dispatcher.Batch\x12\x0e\n\x06job_id\x18\x02 \x01(\t\x12\x14\n\x0c\x64\x61taset_path\x18\x03 \x01(\t\x12\x17\n\x0fuse_compression\x18\x04 \x01(\x08\x12\x15\n\rcache_on_miss\x18\x05 \x01(\x08\x12\x17\n\x0f\x62\x61tch_available\x18\x06 \x01(\x08\"F\n\x19WorkerRequestBatchRequest\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12\x16\n\x0eworker_address\x18\x02 \x01(\t\"$\n\x06Sample\x12\x0b\n\x03uri\x18\x01 \x01(\t\x12\r\n\x05label\x18\x02 \x01(\x05*G\n\x0b\x43\x61\x63heStatus\x12\x0b\n\x07UNKNOWN\x10\x00\x12\x0e\n\nNOT_CACHED\x10\x01\x12\n\n\x06\x43\x41\x43HED\x10\x02\x12\x0f\n\x0bIN_PROGRESS\x10\x03\x32\x9a\x08\n\x10\x42\x61tchFlowService\x12M\n\x04Ping\x12!.batchflow.dispatcher.PingRequest\x1a\".batchflow.dispatcher.PingResponse\x12W\n\x13PrefetchBatchResult\x12(.batchflow.dispatcher.BatchBuildResponse\x1a\x16.google.protobuf.Empty\x12\x64\n\x0fRequestEviction\x12\'.batchflow.dispatcher.EvictBatchRequest\x1a(.batchflow.dispatcher.EvictBatchResponse\x12P\n\x0bRegisterJob\x12\x16.google.protobuf.Empty\x1a).batchflow.dispatcher.RegisterJobResponse\x12_\n\x0cGetNextBatch\x12&.batchflow.dispatcher.NextBatchRequest\x1a\'.batchflow.dispatcher.NextBatchResponse\x12_\n\x13NotifyBatchConsumed\x12\x30.batchflow.dispatcher.NotifyBatchConsumedRequest\x1a\x16.google.protobuf.Empty\x12\x63\n\x15ReportTrainingMetrics\x12\x32.batchflow.dispatcher.ReportTrainingMetricsRequest\x1a\x16.google.protobuf.Empty\x12R\n\x0cListDatasets\x12\x16.google.protobuf.Empty\x1a*.batchflow.dispatcher.ListDatasetsResponse\x12K\n\x0eGetDatasetInfo\x12\x16.google.protobuf.Empty\x1a!.batchflow.dispatcher.DatasetInfo\x12\x65\n\x16ReportBatchUnavailable\x12\x33.batchflow.dispatcher.ReportBatchUnavailableRequest\x1a\x16.google.protobuf.Empty\x12w\n\x12WorkerRequestBatch\x12/.batchflow.dispatcher.WorkerRequestBatchRequest\x1a\x30.batchflow.dispatcher.WorkerRequestBatchResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'batchflow_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_CACHESTATUS']._serialized_start=1607
-  _globals['_CACHESTATUS']._serialized_end=1678
+  _globals['_CACHESTATUS']._serialized_start=1623
+  _globals['_CACHESTATUS']._serialized_end=1694
   _globals['_BATCHBUILDRESPONSE']._serialized_start=71
-  _globals['_BATCHBUILDRESPONSE']._serialized_end=205
-  _globals['_EVICTBATCHREQUEST']._serialized_start=207
-  _globals['_EVICTBATCHREQUEST']._serialized_end=244
-  _globals['_EVICTBATCHRESPONSE']._serialized_start=246
-  _globals['_EVICTBATCHRESPONSE']._serialized_end=334
-  _globals['_REPORTTRAININGMETRICSREQUEST']._serialized_start=336
-  _globals['_REPORTTRAININGMETRICSREQUEST']._serialized_end=439
-  _globals['_LISTDATASETSRESPONSE']._serialized_start=441
-  _globals['_LISTDATASETSRESPONSE']._serialized_end=516
-  _globals['_DATASETINFO']._serialized_start=519
-  _globals['_DATASETINFO']._serialized_end=659
-  _globals['_PINGREQUEST']._serialized_start=661
-  _globals['_PINGREQUEST']._serialized_end=674
-  _globals['_PINGRESPONSE']._serialized_start=676
-  _globals['_PINGRESPONSE']._serialized_end=707
-  _globals['_NEXTBATCHREQUEST']._serialized_start=709
-  _globals['_NEXTBATCHREQUEST']._serialized_end=743
-  _globals['_NEXTBATCHRESPONSE']._serialized_start=746
-  _globals['_NEXTBATCHRESPONSE']._serialized_end=892
-  _globals['_REGISTERJOBRESPONSE']._serialized_start=894
-  _globals['_REGISTERJOBRESPONSE']._serialized_end=954
-  _globals['_NOTIFYBATCHCONSUMEDREQUEST']._serialized_start=956
-  _globals['_NOTIFYBATCHCONSUMEDREQUEST']._serialized_end=1042
-  _globals['_REPORTBATCHUNAVAILABLEREQUEST']._serialized_start=1044
-  _globals['_REPORTBATCHUNAVAILABLEREQUEST']._serialized_end=1149
-  _globals['_BATCH']._serialized_start=1152
-  _globals['_BATCH']._serialized_end=1309
-  _globals['_WORKERREQUESTBATCHRESPONSE']._serialized_start=1312
-  _globals['_WORKERREQUESTBATCHRESPONSE']._serialized_end=1495
-  _globals['_WORKERREQUESTBATCHREQUEST']._serialized_start=1497
-  _globals['_WORKERREQUESTBATCHREQUEST']._serialized_end=1567
-  _globals['_SAMPLE']._serialized_start=1569
-  _globals['_SAMPLE']._serialized_end=1605
-  _globals['_BATCHFLOWSERVICE']._serialized_start=1681
-  _globals['_BATCHFLOWSERVICE']._serialized_end=2731
+  _globals['_BATCHBUILDRESPONSE']._serialized_end=221
+  _globals['_EVICTBATCHREQUEST']._serialized_start=223
+  _globals['_EVICTBATCHREQUEST']._serialized_end=260
+  _globals['_EVICTBATCHRESPONSE']._serialized_start=262
+  _globals['_EVICTBATCHRESPONSE']._serialized_end=350
+  _globals['_REPORTTRAININGMETRICSREQUEST']._serialized_start=352
+  _globals['_REPORTTRAININGMETRICSREQUEST']._serialized_end=455
+  _globals['_LISTDATASETSRESPONSE']._serialized_start=457
+  _globals['_LISTDATASETSRESPONSE']._serialized_end=532
+  _globals['_DATASETINFO']._serialized_start=535
+  _globals['_DATASETINFO']._serialized_end=675
+  _globals['_PINGREQUEST']._serialized_start=677
+  _globals['_PINGREQUEST']._serialized_end=690
+  _globals['_PINGRESPONSE']._serialized_start=692
+  _globals['_PINGRESPONSE']._serialized_end=723
+  _globals['_NEXTBATCHREQUEST']._serialized_start=725
+  _globals['_NEXTBATCHREQUEST']._serialized_end=759
+  _globals['_NEXTBATCHRESPONSE']._serialized_start=762
+  _globals['_NEXTBATCHRESPONSE']._serialized_end=908
+  _globals['_REGISTERJOBRESPONSE']._serialized_start=910
+  _globals['_REGISTERJOBRESPONSE']._serialized_end=970
+  _globals['_NOTIFYBATCHCONSUMEDREQUEST']._serialized_start=972
+  _globals['_NOTIFYBATCHCONSUMEDREQUEST']._serialized_end=1058
+  _globals['_REPORTBATCHUNAVAILABLEREQUEST']._serialized_start=1060
+  _globals['_REPORTBATCHUNAVAILABLEREQUEST']._serialized_end=1165
+  _globals['_BATCH']._serialized_start=1168
+  _globals['_BATCH']._serialized_end=1325
+  _globals['_WORKERREQUESTBATCHRESPONSE']._serialized_start=1328
+  _globals['_WORKERREQUESTBATCHRESPONSE']._serialized_end=1511
+  _globals['_WORKERREQUESTBATCHREQUEST']._serialized_start=1513
+  _globals['_WORKERREQUESTBATCHREQUEST']._serialized_end=1583
+  _globals['_SAMPLE']._serialized_start=1585
+  _globals['_SAMPLE']._serialized_end=1621
+  _globals['_BATCHFLOWSERVICE']._serialized_start=1697
+  _globals['_BATCHFLOWSERVICE']._serialized_end=2747
 # @@protoc_insertion_point(module_scope)

@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import List, Optional, Any, Set, TYPE_CHECKING
+from typing import Dict, List, Optional, Any, Set, TYPE_CHECKING
 import time
 import threading
 from batchflow.core.job import DLTrainingJob
@@ -42,12 +42,12 @@ class Batch:
 
         # Access info
         self.last_accessed: Optional[float] = None
-        self.assigned_worker: Optional[str] = None
+        self.assigned_workers: Dict[str, str] = {} #job_id -> worker_id
 
         # Fine-grained lock
 
-    def set_worker_assigned(self, worker_id: str):
-        self.assigned_worker = worker_id
+    def set_worker_assigned(self, job_id: str, worker_id: str):
+        self.assigned_workers[job_id] = worker_id
     # --- Cache status transitions ---
     def mark_not_cached(self):
         self.cache_status = BatchCacheStatus.NOT_CACHED

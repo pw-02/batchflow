@@ -72,6 +72,9 @@ def batchflow_train_image_classifier(
         pin_memory=config.accelerator != "cpu"
         # persistent_workers=True if config.dataloader.num_workers > 0 else False,
     )
+
+    train_dataloader = fabric.setup_dataloaders(train_dataloader, move_to_device=config.accelerator != "cpu")
+
     fabric.print(f"Training dataset size: {len(train_dataset)} samples, {len(train_dataloader)} batches per epoch.")
 
     # Core training loop

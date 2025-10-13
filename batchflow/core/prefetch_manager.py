@@ -69,7 +69,7 @@ class PrefetchManager:
     def _scheduler_loop(self):
      while not self._stop_event.is_set():
         with self.lock:
-            queued_ids = {entry[0].batch_id for entry in list(self.prefetch_queue.queue)}
+            queued_ids = {entry[0] for entry in list(self.prefetch_queue.queue)}
             inflight_ids = set(self.in_flight)
 
             for job in self.jobs.values():
@@ -84,18 +84,14 @@ class PrefetchManager:
                 )
 
                 total_queued_or_inflight = 0
-
                 for batch in job.pending_batches:
-
-                    if batch.assigned_worker is not None:
-                        continue  # already assigned to a worker
-
                     bid = batch.batch_id
-
-                    if bid in inflight_ids or bid in queued_ids:
+                    key = (job.job_id, bid)
+                    if key in inflight_ids or key in queued_ids:
                         total_queued_or_inflight += 1
                     else:
                         queue_entry = (
+                            key,
                             batch,
                             self.dataset.path,
                             self.dataset.transform_pipeline_json,
@@ -103,7 +99,7 @@ class PrefetchManager:
                             job.job_id,
                         )
                         self.prefetch_queue.put(queue_entry)
-                        queued_ids.add(bid)
+                        queued_ids.add(key)
                         total_queued_or_inflight += 1
 
                     if total_queued_or_inflight >= target_concurrency:
@@ -122,9 +118,9 @@ class PrefetchManager:
 
     def get_next_batch_for_prefetch_worker(self, worker_id: str) -> Optional[Tuple[str, str]]:
         try:
-            batch, dataset_prefix, transform_pipeline, use_compression, job_id = self.prefetch_queue.get(timeout=1.0)
-            batch.set_worker_assigned(worker_id)
-            self.in_flight.add(batch.batch_id)
+            key, batch, dataset_prefix, transform_pipeline, use_compression, job_id = self.prefetch_queue.get(timeout=1.0)
+            batch.set_worker_assigned(job_id, worker_id)
+            self.in_flight.add(key)
             return batch, dataset_prefix, transform_pipeline, use_compression, job_id
         except queue.Empty:
             return None, None, None, None, None

@@ -240,6 +240,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         worker_address = request.worker_id
         batch_id = request.batch_id
         cache_status = request.cache_status
+        job_id = request.job_id
         try:
             status_str = pb.CacheStatus.Name(cache_status)
             self.logger.info(
@@ -250,6 +251,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             # Update internal batch manager state
             self.batch_manager.notify_is_batched_cached(
                 batch_id=batch_id,
+                job_id=job_id,
                 is_cached=status_str == 'CACHED',
                 worker_address=worker_address
             )

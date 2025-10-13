@@ -222,39 +222,42 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                 batch_id = resp.batch.batch_id
                 job_id = resp.job_id
                 self.logger.info(f"[Worker-{self.worker_id}] got work: {batch_id}")
-                self.fetch_in_progress.add(batch_id)
-                if self._batch_exists_in_redis(batch_id):
-                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.CACHED, start_time)
                 
-                if batch_id in self.local_cache:
+                self.fetch_in_progress.add(batch_id)
+                
+                if self._batch_exists_in_redis(batch_id):
+                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.CACHED, start_time, job_id=job_id)
+                
+                elif batch_id in self.local_cache:
                     blob, jobs = self.local_cache[batch_id]
                     if job_id not in jobs:
                         jobs.append(job_id)
-                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.NOT_CACHED, start_time)
+                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.NOT_CACHED, start_time, job_id=job_id)
 
                 # Cache miss → build synchronously
-                try:
-                    batch_id, blob, elapsed_ms, success = BatchBuilder.build_batch(
-                        resp.batch.batch_id,
-                        parse_samples(resp.batch.samples),
-                        resp.batch.transform_pipeline,
-                        resp.dataset_path,
-                        resp.use_compression,
-                        resp.dataset_path == "dummy-dataset",
-                    )
+                else: 
+                    try:
+                        batch_id, blob, elapsed_ms, success = BatchBuilder.build_batch(
+                            resp.batch.batch_id,
+                            parse_samples(resp.batch.samples),
+                            resp.batch.transform_pipeline,
+                            resp.dataset_path,
+                            resp.use_compression,
+                            resp.dataset_path == "dummy-dataset",
+                        )
 
-                    self.local_cache[batch_id] = (blob, [job_id])
+                        self.local_cache[batch_id] = (blob, [job_id])
 
-                    if resp.cache_on_miss and self.cache_client:
-                        is_cached = self._try_cache_batch_redis(batch_id, blob)
-                        status = batchflow_pb2.CacheStatus.CACHED if is_cached else batchflow_pb2.CacheStatus.NOT_CACHED
-                    else:
-                        status = batchflow_pb2.CacheStatus.NOT_CACHED
+                        if resp.cache_on_miss and self.cache_client:
+                            is_cached = self._try_cache_batch_redis(batch_id, blob)
+                            status = batchflow_pb2.CacheStatus.CACHED if is_cached else batchflow_pb2.CacheStatus.NOT_CACHED
+                        else:
+                            status = batchflow_pb2.CacheStatus.NOT_CACHED
 
-                    response = self._make_batch_build_response(batch_id, status, start_time)
-                except Exception as e:
-                    self.logger.error(f"[Worker-{self.worker_id}] failed to build {batch_id}: {e}", exc_info=True)
-                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.FAILED, start_time)
+                        response = self._make_batch_build_response(batch_id, status, start_time, job_id=job_id)
+                    except Exception as e:
+                        self.logger.error(f"[Worker-{self.worker_id}] failed to build {batch_id}: {e}", exc_info=True)
+                        response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.FAILED, start_time, job_id=job_id)
 
                 # Send response
                 response = dispatcher.PrefetchBatchResult(response, timeout=30)
@@ -410,10 +413,11 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
         return self.cache_client and self.cache_client.exists(batch_id)
 
 
-    def _make_batch_build_response(self, batch_id: str, status: batchflow_pb2.CacheStatus, start_time: float):
+    def _make_batch_build_response(self, batch_id: str, status: batchflow_pb2.CacheStatus, start_time: float, job_id: Optional[str] = None):
         elapsed = time.perf_counter() - start_time
         return batchflow_pb2.BatchBuildResponse(
             worker_id=self.worker_id,
+            job_id=job_id or "",
             batch_id=batch_id,
             cache_status=status,
             build_time=elapsed,

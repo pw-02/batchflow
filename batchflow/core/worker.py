@@ -137,7 +137,7 @@ def get_ip():
     return ip
 
 class BatchProducerWorker:
-    def __init__(self, cfg: DictConfig, logger=None, worker_id: Optional[str] = None):
+    def __init__(self, cfg: DictConfig, logger=None, worker_id: Optional[str] = None, s3_bucket: Optional[str] = None):
         self.worker_id  = get_ip() if worker_id is None else worker_id   # or f"worker-{get_ip()}"
         self.cfg = cfg
         self.target = f"{cfg.grpc_host}:{cfg.grpc_port}"
@@ -150,6 +150,7 @@ class BatchProducerWorker:
         self.s3_loader = None
         self.dataset_path = None
         self.use_compression = False
+        self.s3_bucket = s3_bucket
         pass
 
     def connect(self):
@@ -285,9 +286,9 @@ class BatchProducerWorker:
         img, label = pair
         return transform(img), label
     
-    def sent_worker_result(self,batch_id, is_cached):
+    def sent_worker_result(self,batch_id, is_cached, s3_key=None):
         def _call():
-            req = mbaas_pb2.NotifyBatchIsCachedRequest(batch_id=batch_id, is_cached=is_cached)
+            req = mbaas_pb2.NotifyBatchIsCachedRequest(batch_id=batch_id, is_cached=is_cached, s3_key=s3_key)
             self.stub.NotifyBatchIsCached(req)
         try:
             self.safe_grpc_call(_call, action=f"NotifyBatchIsCachedRequest", max_retries=3)
@@ -354,13 +355,24 @@ class BatchProducerWorker:
             serialized_batch = self.serialize(batch_inputs, batch_labels)
             batch_is_cached = self.set_cached_batch(batch_id, serialized_batch)
 
-            self.sent_worker_result(batch_id, batch_is_cached)
+            #upload to s3 bucket if specified
+            if self.s3_bucket is not None:
+                s3 = boto3.client("s3", config=config)
+                s3_key = f"{self.s3_bucket}/{batch_id}.pt.lz4" if self.use_compression else f"{self.s3_bucket}/{batch_id}.pt"
+                try:
+                    s3.put_object(Bucket=self.s3_bucket, Key=s3_key, Body=serialized_batch)
+                    self.logger.info(f"Uploaded batch {batch_id} to S3 at {s3_key}")
+                except Exception as e:
+                    self.logger.error(f"Failed to upload batch {batch_id} to S3: {e}", exc_info=True)
+
+            self.sent_worker_result(batch_id, batch_is_cached , s3_key)
 
         except Exception as e:
             self.logger.error(f"Error during worker batch processing: {e}", exc_info=True)
             self.sent_worker_result(
                 batch_id,
-                is_cached=False
+                is_cached=False,
+                s3_key=None
             )
 
     def run(self):
