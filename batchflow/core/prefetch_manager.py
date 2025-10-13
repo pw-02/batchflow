@@ -71,19 +71,14 @@ class PrefetchManager:
         # with self.lock:
             queued_ids = {entry[0] for entry in list(self.prefetch_queue.queue)}
             inflight_ids = set(self.in_flight)
-
             for job in self.jobs.values():
                 if not job.is_active():
                     continue
-
                 avg_gpu_time = max(job.average_gpu_time(), 1e-3)
                 max_batches_per_second = 1.0 / avg_gpu_time
-                target_concurrency = max(
-                    1,
-                    math.ceil(max_batches_per_second * self.average_prefetch_time())
-                )
-
+                target_concurrency = max(1, math.ceil(max_batches_per_second * self.average_prefetch_time()))
                 total_queued_or_inflight = 0
+                
                 for batch in job.pending_batches:
                     bid = batch.batch_id
                     key = (job.job_id, bid)
