@@ -52,7 +52,7 @@ class DLTrainingJob:
 
     def mark_batch_consumed(self, batch: "Batch"):
         """Job has consumed this batch."""
-        self.pending_batches.remove(batch)
+        # self.pending_batches.remove(batch)
         self.currently_processing_batches.discard(batch.batch_id)
         self.num_batches_processed += 1
         # batch.remove_waiting_job(self)

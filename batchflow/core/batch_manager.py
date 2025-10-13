@@ -227,6 +227,7 @@ class BatchManager:
                     job.currently_processing_batches.add(candidate.batch_id)
                     next_batch = candidate
                     break
+        job.pending_batches.remove(next_batch)
         return next_batch
 
     # -------- Batch Operations --------
