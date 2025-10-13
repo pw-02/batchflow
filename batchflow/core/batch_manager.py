@@ -220,13 +220,15 @@ class BatchManager:
         
         # --- Selection policy ---
         next_batch = None
-    
+        loop_started = time.perf_counter()
         while next_batch is None and job.pending_batches:
             for candidate in job.pending_batches:
                 if job.job_id in candidate.assigned_workers and candidate.batch_id not in job.currently_processing_batches:
                     job.currently_processing_batches.add(candidate.batch_id)
                     next_batch = candidate
                     break
+        loop_ended = time.perf_counter()
+        print(f"Batch selection took {loop_ended - loop_started:.4f} seconds")
         job.pending_batches.remove(next_batch)
         return next_batch
 
