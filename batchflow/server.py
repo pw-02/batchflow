@@ -241,6 +241,9 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         batch_id = request.batch_id
         cache_status = request.cache_status
         job_id = request.job_id
+        build_time = request.build_time
+
+        self.logger.info(f"[Dispatcher] Prefetch result for batch {batch_id}, build_time={build_time:.2f}s")
         
         try:
             status_str = pb.CacheStatus.Name(cache_status)
