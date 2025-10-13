@@ -313,8 +313,6 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
         self.logger.info(f"[Worker {self.worker_id}] Shutting down...")
         self._stop_event.set()
 
-        self.cpu_executor.shutdown(wait=True)
-
         if self.channel:
             self.channel.close()
 
