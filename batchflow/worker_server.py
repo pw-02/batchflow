@@ -221,7 +221,7 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
 
                 batch_id = resp.batch.batch_id
                 job_id = resp.job_id
-                self.logger.info(f"[Worker-{self.worker_id}] got work: {batch_id}")
+                self.logger.info(f"[Worker-{self.worker_id}] got work: {batch_id}, job: {job_id}")
                 
                 self.fetch_in_progress.add(batch_id)
                 
