@@ -74,7 +74,7 @@ class Batch:
 
     def remove_waiting_job(self, job: DLTrainingJob):
         self.waiting_jobs.discard(job)
-        self.compute_benefit_score()
+        # self.compute_benefit_score()
 
     # --- Benefit scoring ---
     def _compute_benefit_score_from_jobs(self, jobs_to_include: Set[DLTrainingJob]) -> float:
