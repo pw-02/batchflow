@@ -24,31 +24,17 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cworker.proto\x12\x10\x62\x61tchflow.worker\"$\n\x06Sample\x12\x0b\n\x03uri\x18\x01 \x01(\t\x12\r\n\x05label\x18\x02 \x01(\t\"\x95\x01\n\x05\x42\x61tch\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12)\n\x07samples\x18\x02 \x03(\x0b\x32\x18.batchflow.worker.Sample\x12\x1a\n\x12transform_pipeline\x18\x03 \x01(\t\x12\x33\n\x0c\x63\x61\x63he_status\x18\x04 \x01(\x0e\x32\x1d.batchflow.worker.CacheStatus\"o\n\x14PrefetchBatchRequest\x12&\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x17.batchflow.worker.Batch\x12\x16\n\x0e\x64\x61taset_prefix\x18\x02 \x01(\t\x12\x17\n\x0fuse_compression\x18\x03 \x01(\x08\"\x82\x01\n\x12\x42\x61tchBuildResponse\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12\x33\n\x0c\x63\x61\x63he_status\x18\x03 \x01(\x0e\x32\x1d.batchflow.worker.CacheStatus\x12\x12\n\nbuild_time\x18\x04 \x01(\x02\"F\n\rBatchBuildAck\x12\x11\n\tworker_id\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61tch_id\x18\x02 \x01(\t\x12\x10\n\x08\x61\x63\x63\x65pted\x18\x03 \x01(\x08\"\x9b\x01\n\x19PrepareBatchForJobRequest\x12&\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x17.batchflow.worker.Batch\x12\x0e\n\x06job_id\x18\x02 \x01(\t\x12\x16\n\x0e\x64\x61taset_prefix\x18\x03 \x01(\t\x12\x17\n\x0fuse_compression\x18\x04 \x01(\x08\x12\x15\n\rcache_on_miss\x18\x05 \x01(\x08\"\x93\x01\n\x0c\x42\x61tchRequest\x12&\n\x05\x62\x61tch\x18\x01 \x01(\x0b\x32\x17.batchflow.worker.Batch\x12\x1a\n\x12transform_pipeline\x18\x02 \x01(\t\x12\x16\n\x0e\x64\x61taset_prefix\x18\x03 \x01(\t\x12\x0e\n\x06job_id\x18\x04 \x01(\t\x12\x17\n\x0fuse_compression\x18\x05 \x01(\x08\"_\n\tBatchData\x12\x14\n\x0ctensor_chunk\x18\x01 \x01(\x0c\x12\x13\n\x0b\x63hunk_index\x18\x02 \x01(\x03\x12\x12\n\nlast_chunk\x18\x03 \x01(\x08\x12\x13\n\x0b\x63ompression\x18\x04 \x01(\t*G\n\x0b\x43\x61\x63heStatus\x12\x0b\n\x07UNKNOWN\x10\x00\x12\x0e\n\nNOT_CACHED\x10\x01\x12\n\n\x06\x43\x41\x43HED\x10\x02\x12\x0f\n\x0bIN_PROGRESS\x10\x03\x32\xf5\x03\n\rWorkerService\x12\x61\n\x11PrefetchBatchSync\x12&.batchflow.worker.PrefetchBatchRequest\x1a$.batchflow.worker.BatchBuildResponse\x12]\n\x12PrefetchBatchAsync\x12&.batchflow.worker.PrefetchBatchRequest\x1a\x1f.batchflow.worker.BatchBuildAck\x12k\n\x16PrepareBatchForJobSync\x12+.batchflow.worker.PrepareBatchForJobRequest\x1a$.batchflow.worker.BatchBuildResponse\x12g\n\x17PrepareBatchForJobAsync\x12+.batchflow.worker.PrepareBatchForJobRequest\x1a\x1f.batchflow.worker.BatchBuildAck\x12L\n\x0bStreamBatch\x12\x1e.batchflow.worker.BatchRequest\x1a\x1b.batchflow.worker.BatchData0\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cworker.proto\x12\x10\x62\x61tchflow.worker\"0\n\x0c\x42\x61tchRequest\x12\x10\n\x08\x62\x61tch_id\x18\x01 \x01(\t\x12\x0e\n\x06job_id\x18\x04 \x01(\t\"_\n\tBatchData\x12\x14\n\x0ctensor_chunk\x18\x01 \x01(\x0c\x12\x13\n\x0b\x63hunk_index\x18\x02 \x01(\x03\x12\x12\n\nlast_chunk\x18\x03 \x01(\x08\x12\x13\n\x0b\x63ompression\x18\x04 \x01(\t2]\n\rWorkerService\x12L\n\x0bStreamBatch\x12\x1e.batchflow.worker.BatchRequest\x1a\x1b.batchflow.worker.BatchData0\x01\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'worker_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_CACHESTATUS']._serialized_start=947
-  _globals['_CACHESTATUS']._serialized_end=1018
-  _globals['_SAMPLE']._serialized_start=34
-  _globals['_SAMPLE']._serialized_end=70
-  _globals['_BATCH']._serialized_start=73
-  _globals['_BATCH']._serialized_end=222
-  _globals['_PREFETCHBATCHREQUEST']._serialized_start=224
-  _globals['_PREFETCHBATCHREQUEST']._serialized_end=335
-  _globals['_BATCHBUILDRESPONSE']._serialized_start=338
-  _globals['_BATCHBUILDRESPONSE']._serialized_end=468
-  _globals['_BATCHBUILDACK']._serialized_start=470
-  _globals['_BATCHBUILDACK']._serialized_end=540
-  _globals['_PREPAREBATCHFORJOBREQUEST']._serialized_start=543
-  _globals['_PREPAREBATCHFORJOBREQUEST']._serialized_end=698
-  _globals['_BATCHREQUEST']._serialized_start=701
-  _globals['_BATCHREQUEST']._serialized_end=848
-  _globals['_BATCHDATA']._serialized_start=850
-  _globals['_BATCHDATA']._serialized_end=945
-  _globals['_WORKERSERVICE']._serialized_start=1021
-  _globals['_WORKERSERVICE']._serialized_end=1522
+  _globals['_BATCHREQUEST']._serialized_start=34
+  _globals['_BATCHREQUEST']._serialized_end=82
+  _globals['_BATCHDATA']._serialized_start=84
+  _globals['_BATCHDATA']._serialized_end=179
+  _globals['_WORKERSERVICE']._serialized_start=181
+  _globals['_WORKERSERVICE']._serialized_end=274
 # @@protoc_insertion_point(module_scope)

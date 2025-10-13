@@ -15,6 +15,10 @@ class BatchCacheStatus(Enum):
     IN_PROGRESS = "IN_PROGRESS"
     NOT_CACHED = "NOT_CACHED"
 
+class BatchReadyStatus(Enum):
+    READY = "READY"
+    NOT_READY = "NOT_READY"
+
 
 # ----------------------------
 # Batch
@@ -38,9 +42,12 @@ class Batch:
 
         # Access info
         self.last_accessed: Optional[float] = None
+        self.assigned_worker: Optional[str] = None
 
         # Fine-grained lock
 
+    def set_worker_assigned(self, worker_id: str):
+        self.assigned_worker = worker_id
     # --- Cache status transitions ---
     def mark_not_cached(self):
         self.cache_status = BatchCacheStatus.NOT_CACHED

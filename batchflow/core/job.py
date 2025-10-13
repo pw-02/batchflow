@@ -43,6 +43,7 @@ class DLTrainingJob:
         self.recent_gpu_times: Deque[float] = deque(maxlen=50)
         self.data_bottleneck_sensitivity_score: float = 1.0
 
+
     # --- Batch bookkeeping ---
     def add_pending_batch(self, batch: "Batch"):
         """Attach a batch to this job."""
@@ -92,3 +93,13 @@ class DLTrainingJob:
 
     def is_active(self) -> bool:
         return self.status == JobStatus.ACTIVE
+    
+    def average_data_wait(self) -> float:
+        if len(self.recent_data_waits) == 0:
+            return 0.0
+        return sum(self.recent_data_waits) / len(self.recent_data_waits)
+    
+    def average_gpu_time(self) -> float:
+        if len(self.recent_gpu_times) == 0:
+            return 0.5
+        return sum(self.recent_gpu_times) / len(self.recent_gpu_times)

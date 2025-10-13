@@ -8,18 +8,8 @@ package batchflow.worker;
 
 // ---------- Data Types ----------
 
-message Sample {
-  string uri = 1;   // path to sample (e.g. S3, file://, gs://)
-  string label = 2; // label for the sample
-}
 
-enum CacheStatus {
-  UNKNOWN = 0;
-  NOT_CACHED = 1;
-  CACHED = 2;
-  IN_PROGRESS = 3;
-}
-
+/*
 message Batch {
   string batch_id = 1;
   repeated Sample samples = 2;
@@ -35,12 +25,7 @@ message PrefetchBatchRequest {
   bool use_compression = 3;
 }
 
-message BatchBuildResponse {
-  string worker_id = 1;
-  string batch_id = 2;
-  CacheStatus cache_status = 3;
-  float build_time = 4;
-}
+
 
 message BatchBuildAck {
   string worker_id = 1;
@@ -57,15 +42,13 @@ message PrepareBatchForJobRequest {
   bool use_compression = 4;
   bool cache_on_miss = 5;
 }
+*/
 
 // ---------- Stream Batch RPC ----------
 
 message BatchRequest {
-  Batch batch = 1;
-  string transform_pipeline = 2;
-  string dataset_prefix = 3;
+  string batch_id = 1;
   string job_id = 4;
-  bool use_compression = 5;
 }
 
 message BatchData {
@@ -79,12 +62,12 @@ message BatchData {
 
 service WorkerService {
   // Prefetch — sync vs async
-  rpc PrefetchBatchSync(PrefetchBatchRequest) returns (BatchBuildResponse);
-  rpc PrefetchBatchAsync(PrefetchBatchRequest) returns (BatchBuildAck);
+  //rpc PrefetchBatchSync(PrefetchBatchRequest) returns (BatchBuildResponse);
+  //rpc PrefetchBatchAsync(PrefetchBatchRequest) returns (BatchBuildAck);
 
   // PrepareBatchForJob — sync vs async
-  rpc PrepareBatchForJobSync(PrepareBatchForJobRequest) returns (BatchBuildResponse);
-  rpc PrepareBatchForJobAsync(PrepareBatchForJobRequest) returns (BatchBuildAck);
+  //rpc PrepareBatchForJobSync(PrepareBatchForJobRequest) returns (BatchBuildResponse);
+  //rpc PrepareBatchForJobAsync(PrepareBatchForJobRequest) returns (BatchBuildAck);
 
   // Trainer → Worker: stream batch data
   rpc StreamBatch(BatchRequest) returns (stream BatchData);

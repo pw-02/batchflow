@@ -77,6 +77,7 @@ class BatchFlowTorchDataset(IterableDataset):
         return self._redis_client
 
     def _request_next_batch_metadata(self):
+        time_start = time.perf_counter()
         req = mbaas_pb2.NextBatchRequest(job_id=self.job_id)
         try:
             resp = self.dispatcher_stub.GetNextBatch(req)
@@ -87,6 +88,8 @@ class BatchFlowTorchDataset(IterableDataset):
                 resp = self.dispatcher_stub.GetNextBatch(req)
             else:
                 raise
+        time_elapsed = time.perf_counter() - time_start
+        print(f"GetNextBatch took {time_elapsed:.3f}s")
         return resp.batch_id, resp.worker_address, resp.cache_status, resp.redis_host, resp.redis_port
 
 
@@ -164,8 +167,7 @@ class BatchFlowTorchDataset(IterableDataset):
             self._worker_channels[worker_addr] = grpc.insecure_channel(worker_addr, options=options)
         worker_stub = worker_pb2_grpc.WorkerServiceStub(self._worker_channels[worker_addr])
         req = worker_pb2.BatchRequest(
-            batch=worker_pb2.Batch(batch_id=batch_id),
-            dataset_prefix="",
+            batch_id=batch_id,
             job_id=self.job_id,
             )
         
@@ -187,12 +189,15 @@ class BatchFlowTorchDataset(IterableDataset):
     
     #  --- Step 4: Notify server ---
     def _notify_batch_consumed(self, batch_id, worker_address):
+        time_start = time.perf_counter()
         req = mbaas_pb2.NotifyBatchConsumedRequest(
             job_id=self.job_id,
             batch_id=batch_id,
             worker_address=worker_address,
         )
         self.dispatcher_stub.NotifyBatchConsumed(req)
+        time_elapsed = time.perf_counter() - time_start
+        print(f"NotifyBatchConsumed took {time_elapsed:.3f}s")
 
     def _report_batch_unavailable(self, batch_id, worker_address, reason: str):
         req = mbaas_pb2.ReportBatchUnavailableRequest(
@@ -233,15 +238,15 @@ class BatchFlowTorchDataset(IterableDataset):
 
                 try:
                     if cache_status.lower() != 'not_cached':
-                        polling_time, blob = self.get_cached_batch(batch_id, max_retries=200, retry_interval=0.05)
+                        polling_time, blob = self.get_cached_batch(batch_id, max_retries=1, retry_interval=0.05)
                         total_polling_time += polling_time
                         cache_hit = blob is not None
 
                     if blob is None:
                         self.logger.debug(f"Cache miss for {batch_id}, fetching from worker {worker_addr}")
-                        request_start = time.perf_counter()
+                        # request_start = time.perf_counter()
                         polling_time, blob = self._fetch_batch_from_worker(worker_addr, batch_id)
-                        grpc_overhead += time.perf_counter() - request_start
+                        # grpc_overhead += time.perf_counter() - request_start
                         total_polling_time += polling_time
 
                     if blob is None:
@@ -259,6 +264,7 @@ class BatchFlowTorchDataset(IterableDataset):
                 inputs, labels = self._deserialize_batch(blob)
                 transform_elapsed = time.perf_counter() - transform_start
                 total_elapsed = time.perf_counter() - fetch_start
+
                 request_start = time.perf_counter()
                 self._notify_batch_consumed(batch_id, worker_addr)
                 grpc_overhead += time.perf_counter() - request_start

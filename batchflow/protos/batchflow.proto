@@ -7,21 +7,21 @@ syntax = "proto3";
 package batchflow.dispatcher;
 
 import "google/protobuf/empty.proto";
-import "worker.proto";
 
 // Dispatcher service (runs at coordinator side)
 service BatchFlowService {
   rpc Ping(PingRequest) returns (PingResponse);
 
   // Worker → Dispatcher: async results
-  rpc PrefetchBatchResult(batchflow.worker.BatchBuildResponse) returns (google.protobuf.Empty);
-  rpc PrepareBatchForJobResult(batchflow.worker.BatchBuildResponse) returns (google.protobuf.Empty);
+  rpc PrefetchBatchResult(BatchBuildResponse) returns (google.protobuf.Empty);
+
+  //rpc PrepareBatchForJobResult(batchflow.worker.BatchBuildResponse) returns (google.protobuf.Empty);
 
   // Worker → Dispatcher: eviction
   rpc RequestEviction(EvictBatchRequest) returns (EvictBatchResponse);
 
   // Worker heartbeat
-  rpc WorkerHeartbeat(WorkerHeartbeatRequest) returns (google.protobuf.Empty);
+  //rpc WorkerHeartbeat(WorkerHeartbeatRequest) returns (google.protobuf.Empty);
 
   // Training job lifecycle
   rpc RegisterJob(google.protobuf.Empty) returns (RegisterJobResponse);
@@ -35,13 +35,16 @@ service BatchFlowService {
 
   // Error case: job could not consume assigned batch
   rpc ReportBatchUnavailable(ReportBatchUnavailableRequest) returns (google.protobuf.Empty);  
+
+  // Worker asks coordinator for the next batch job
+  rpc WorkerRequestBatch(WorkerRequestBatchRequest) returns (WorkerRequestBatchResponse);
 }
 
-// -------- Messages --------
-
-message WorkerHeartbeatRequest {
-  string worker_address = 1;
-  int32 num_workers = 2;
+message BatchBuildResponse {
+  string worker_id = 1;
+  string batch_id = 2;
+  CacheStatus cache_status = 3;
+  float build_time = 4;
 }
 
 message EvictBatchRequest { string batch_id = 1; }
@@ -51,6 +54,12 @@ message EvictBatchResponse {
   string message = 3;
 }
 
+enum CacheStatus {
+  UNKNOWN = 0;
+  NOT_CACHED = 1;
+  CACHED = 2;
+  IN_PROGRESS = 3;
+}
 
 message ReportTrainingMetricsRequest {
   string job_id = 1;
@@ -101,3 +110,28 @@ message ReportBatchUnavailableRequest {
   string worker_address = 3;
   string reason = 4; // optional human-readable error message
 }
+message Batch {
+  string batch_id = 1;
+  repeated Sample samples = 2;
+  string transform_pipeline = 3;
+  CacheStatus cache_status = 4;
+}
+message WorkerRequestBatchResponse {
+  Batch batch = 1;
+  string job_id = 2;
+  string dataset_path = 3;
+  bool use_compression = 4;
+  bool cache_on_miss = 5;
+  bool batch_available = 6;
+}
+
+message WorkerRequestBatchRequest {
+  string worker_id = 1;
+  string worker_address = 2;
+}
+
+message Sample {
+  string uri = 1;   // path to sample (e.g. S3, file://, gs://)
+  int32 label = 2; // label for the sample
+}
+

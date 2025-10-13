@@ -6,6 +6,7 @@ import threading
 import time
 import io
 from typing import Any, Dict, List, Optional, Tuple
+from venv import logger
 
 import grpc
 from concurrent import futures
@@ -175,45 +176,116 @@ def parse_samples(sample_msgs) -> List[tuple]:
             parsed.append((s.uri, -1))  # fallback
     return parsed
 
-# ------------------- Worker Service -------------------
+
 class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
-    def __init__(self, worker_id: str, dispatcher_address: str,
-                 cache_cfg: CacheConfig, num_subprocs: int = 4,
-                 logger: Optional[logging.Logger] = None,
-                 heartbeat_interval: int = 30):
+    def __init__(self, worker_id, dispatcher_address, cache_cfg: CacheConfig, logger=None):
         self.worker_id = worker_id
         self.dispatcher_address = dispatcher_address
-        self.num_subprocs = num_subprocs
-        self.heartbeat_interval = heartbeat_interval
-
         self.logger = logger or logging.getLogger("worker_service")
-        self.serializer = Serializer()
 
-        # Executors
-        self.cpu_executor = ProcessPoolExecutor(max_workers=num_subprocs)
-
-        # Cache
+        # Do NOT create grpc or redis connections yet
+        self.channel = None
+        self.dispatcher_stub = None
         self.local_cache: Dict[str, Tuple[bytes, List[str]]] = {}
+        self.cache_cfg = cache_cfg
         self.cache_client = self._init_redis(cache_cfg)
 
-        # gRPC setup
+        self.fetch_in_progress = set()
+
+           # gRPC setup
         self._init_dispatcher()
 
-        # Heartbeat
+        # worker loop
         self._stop_event = threading.Event()
-        threading.Thread(target=self._heartbeat_loop, daemon=True).start()
+        threading.Thread(target=self.worker_loop_entry, daemon=True).start()
+
+        # self.logger.info(f"[Worker {self.worker_id}] Spawned {self.num_subprocs} subprocesses.")
+
+    def worker_loop_entry(self):
+        self.logger.info(f"[Worker-{self.worker_id}] process started (pid={os.getpid()})")
+        # Init connections inside this process
+        channel = grpc.insecure_channel(self.dispatcher_address)
+        dispatcher = batchflow_pb2_grpc.BatchFlowServiceStub(channel)
+
+        # Now your loop can run safely
+        while True:
+            try:
+                req = batchflow_pb2.WorkerRequestBatchRequest(worker_id=f"{self.worker_id}")
+                resp = dispatcher.WorkerRequestBatch(req)
+                if not resp or not resp.HasField("batch"):
+                    self.logger.info(f"[Worker-{self.worker_id}] no work available, sleeping...")
+                    time.sleep(5)
+                    continue
+                start_time = time.perf_counter()
+
+                batch_id = resp.batch.batch_id
+                job_id = resp.job_id
+                self.logger.info(f"[Worker-{self.worker_id}] got work: {batch_id}")
+                self.fetch_in_progress.add(batch_id)
+                if self._batch_exists_in_redis(batch_id):
+                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.CACHED, start_time)
+                
+                if batch_id in self.local_cache:
+                    blob, jobs = self.local_cache[batch_id]
+                    if job_id not in jobs:
+                        jobs.append(job_id)
+                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.NOT_CACHED, start_time)
+
+                # Cache miss → build synchronously
+                try:
+                    batch_id, blob, elapsed_ms, success = BatchBuilder.build_batch(
+                        resp.batch.batch_id,
+                        parse_samples(resp.batch.samples),
+                        resp.batch.transform_pipeline,
+                        resp.dataset_path,
+                        resp.use_compression,
+                        resp.dataset_path == "dummy-dataset",
+                    )
+
+                    self.local_cache[batch_id] = (blob, [job_id])
+
+                    if resp.cache_on_miss and self.cache_client:
+                        is_cached = self._try_cache_batch_redis(batch_id, blob)
+                        status = batchflow_pb2.CacheStatus.CACHED if is_cached else batchflow_pb2.CacheStatus.NOT_CACHED
+                    else:
+                        status = batchflow_pb2.CacheStatus.NOT_CACHED
+
+                    response = self._make_batch_build_response(batch_id, status, start_time)
+                except Exception as e:
+                    self.logger.error(f"[Worker-{self.worker_id}] failed to build {batch_id}: {e}", exc_info=True)
+                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.FAILED, start_time)
+
+                # Send response
+                response = dispatcher.PrefetchBatchResult(response, timeout=30)
+
+                self.logger.info(f"[Worker-{self.worker_id}] processed {batch_id}: {status}")
+                
+            except grpc.RpcError as e:
+                self.logger.error(f"[Worker-{self.worker_id}] gRPC error: {e}")
+                time.sleep(10)
+            except KeyboardInterrupt:
+                self.logger.info(f"[Worker-{self.worker_id}] shutting down")
+                break
+            except Exception as e:
+                self.logger.error(f"[Worker-{self.worker_id}] failed: {e}", exc_info=True)
+                time.sleep(5)
+
+            except grpc.RpcError as e:
+                self.logger.error(f"[Worker-{self.worker_id}] gRPC error: {e}")
+                time.sleep(5)
+
 
     # --- Init helpers ---
     def _init_redis(self, cache_cfg: CacheConfig):
-        if not cache_cfg.use_cache:
+        if not cache_cfg.use_cache or self.cache_client is not None:
             return None
         try:
             client = redis.Redis(host=cache_cfg.cache_host, port=cache_cfg.cache_port)
             client.ping()
-            self.logger.info("Connected to Redis cache")
+            self.logger.info(f"[Worker-{self.worker_id}] connected to Redis cache")
             return client
         except redis.RedisError as e:
-            self.logger.warning(f"Redis disabled: {e}")
+            self.logger.warning(f"[Worker-{self.worker_id}] Redis disabled: {e}")
             return None
 
     def _init_dispatcher(self):
@@ -259,184 +331,27 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
             return self.cache_client.exists(batch_id) > 0
         return False
 
-    def PrefetchBatchSync(self, request, context):
-        """Dispatcher calls this in sync mode → return PrefetchBatchResponse directly."""
-        start_time = time.perf_counter()
-        batch_id = request.batch.batch_id
-        # Cache hit
-        if self._batch_exists_in_redis(batch_id):
-            return self._make_batch_build_response(batch_id, worker_pb2.CacheStatus.CACHED, start_time)
-        
-        # Cache miss → build synchronously
-        try:
-            batch_id, blob, elapsed_ms, success = BatchBuilder.build_batch(
-                request.batch.batch_id,
-                parse_samples(request.batch.samples),
-                request.batch.transform_pipeline,
-                request.dataset_prefix,
-                request.use_compression,
-                request.dataset_prefix == "dummy-dataset",
-            )
-
-            # 3. Cache in Redis if success
-            if success:
-                is_cached = self._try_cache_batch_redis(batch_id, blob)
-                status = worker_pb2.CacheStatus.CACHED if is_cached else worker_pb2.CacheStatus.NOT_CACHED
-            else:
-                status = worker_pb2.CacheStatus.NOT_CACHED
-            
-            return self._make_batch_build_response(batch_id, status, start_time)
-        
-        except Exception as e:
-            self.logger.error(f"Build failed for {batch_id}: {e}", exc_info=True)
-            return self._make_batch_build_response(batch_id, worker_pb2.CacheStatus.NOT_CACHED, start_time)
-    
-    def PrefetchBatchAsync(self, request, context):
-        """
-        Dispatcher calls this in async mode → return Ack immediately, run build in background process.
-        """
-        batch_id = request.batch.batch_id
-        start_time = time.perf_counter()
-
-        # If already cached → shortcut
-        if self._batch_exists_in_redis(batch_id):
-            resp = self._make_batch_build_response(batch_id, worker_pb2.CacheStatus.CACHED, start_time)
-            self.dispatcher_stub.PrefetchBatchResult(resp)
-            return worker_pb2.BatchBuildAck(worker_id=self.worker_id, batch_id=batch_id, accepted=True)
-
-        # Submit to ProcessPoolExecutor
-        future = self.cpu_executor.submit(BatchBuilder.build_batch,
-                                           batch_id,
-                                           parse_samples(request.batch.samples),
-                                           request.batch.transform_pipeline,
-                                           request.dataset_prefix,
-                                           request.use_compression,
-                                           request.dataset_prefix == "dummy-dataset",
-                                           )
-
-        # When done → send result to dispatcher
-        def send_result(fut):
-            try:
-                batch_id, blob, elapsed_ms, success = fut.result()
-                if success:
-                    # Cache in parent (safe)
-                    is_cached = self._try_cache_batch_redis(batch_id, blob)
-                    status = worker_pb2.CacheStatus.CACHED if is_cached else worker_pb2.CacheStatus.NOT_CACHED
-                else:
-                    status = worker_pb2.CacheStatus.NOT_CACHED
-
-                resp = self._make_batch_build_response(batch_id, status, start_time)
-                self.dispatcher_stub.PrefetchBatchResult(resp)
-            
-            except Exception as e:
-                self.logger.error(f"Async PrefetchBatch failed for {batch_id}: {e}", exc_info=True)
-
-        future.add_done_callback(send_result)
-
-        # Return Ack immediately
-        return worker_pb2.BatchBuildAck(worker_id=self.worker_id, batch_id=batch_id, accepted=True)
-    
-    def PrepareBatchForJobAync(self, request, context):
-        batch_id = request.batch.batch_id
-        job_id = request.job_id
-        start_time = time.perf_counter()
-
-        if self._batch_exists_in_redis(batch_id):
-            resp = self._make_batch_build_response(batch_id, worker_pb2.CacheStatus.CACHED, start_time)
-            self.dispatcher_stub.PrepareBatchForJobResult(resp)
-            return worker_pb2.BatchBuildAck(worker_id=self.worker_id, batch_id=batch_id, accepted=True)
-        
-        if batch_id in self.local_cache:
-            blob, jobs = self.local_cache[batch_id]
-            if job_id not in jobs:
-                jobs.append(job_id)
-            resp = self._make_batch_build_response(batch_id, worker_pb2.CacheStatus.NOT_CACHED, start_time)
-            self.dispatcher_stub.PrepareBatchForJobResult(resp)
-            return worker_pb2.BatchBuildAck(worker_id=self.worker_id, batch_id=batch_id, accepted=True)
-        
-        # Submit to ProcessPoolExecutor
-        future = self.cpu_executor.submit(
-            BatchBuilder.build_batch,
-            batch_id,
-            parse_samples(request.batch.samples),
-            request.batch.transform_pipeline,
-            request.dataset_prefix,
-            request.use_compression,
-            request.dataset_prefix == "dummy-dataset",
-            )
-        # When done → send result to dispatcher
-        def send_result(fut):
-            try:
-                batch_id, blob, elapsed_ms, success = fut.result()
-                if request.cache_on_miss and self.cache_client:
-                    # Cache in parent (safe)
-                    is_cached = self._try_cache_batch_redis(batch_id, blob)
-                    status = worker_pb2.CacheStatus.CACHED if is_cached else worker_pb2.CacheStatus.NOT_CACHED
-                else:
-                    status = worker_pb2.CacheStatus.NOT_CACHED
-
-                resp =  self._make_batch_build_response(batch_id, status, start_time)
-                self.dispatcher_stub.PrepareBatchForJobResult(resp)
-            
-            except Exception as e:
-                self.logger.error(f"Async PrefetchBatch failed for {batch_id}: {e}", exc_info=True)
-
-        future.add_done_callback(send_result)
-        # Return Ack immediately
-        return worker_pb2.BatchBuildAck(worker_id=self.worker_id, batch_id=batch_id, accepted=True)
-    
-        
-    def PrepareBatchForJobSync(self, request, context):
-        batch_id = request.batch.batch_id
-        job_id = request.job_id
-        start_time = time.perf_counter()
-
-        if self._batch_exists_in_redis(batch_id):
-            return self._make_batch_build_response(batch_id, worker_pb2.CacheStatus.CACHED, start_time)
-        
-        if batch_id in self.local_cache:
-            blob, jobs = self.local_cache[batch_id]
-            if job_id not in jobs:
-                jobs.append(job_id)
-            return self._make_batch_build_response(batch_id, worker_pb2.CacheStatus.NOT_CACHED, start_time)
-        
-        # Cache miss → build synchronously
-        try:
-            batch_id, blob, elapsed_ms, success = BatchBuilder.build_batch(
-                request.batch.batch_id,
-                parse_samples(request.batch.samples),
-                request.batch.transform_pipeline,
-                request.dataset_prefix,
-                request.use_compression,
-                request.dataset_prefix == "dummy-dataset",
-            )
-            self.local_cache[batch_id] = (blob, [job_id])
-
-            if request.cache_on_miss and self.cache_client:
-                is_cached = self._try_cache_batch_redis(batch_id, blob)
-                status = worker_pb2.CacheStatus.CACHED if is_cached else worker_pb2.CacheStatus.NOT_CACHED
-            else:
-                status = worker_pb2.CacheStatus.NOT_CACHED
-
-            return self._make_batch_build_response(batch_id, status, start_time)
-
-        except Exception as e:
-            self.logger.error(f"Build failed for {batch_id}: {e}", exc_info=True)
-            return self._make_batch_build_response(batch_id, worker_pb2.CacheStatus.NOT_CACHED, start_time)
-    
-
     # --- StreamBatch ---
     def StreamBatch(self, request, context):
-        batch_id = request.batch.batch_id
+        batch_id = request.batch_id
         job_id = request.job_id
         self.logger.info(f"[Worker] StreamBatch for {batch_id}")
+
+        if batch_id in self.fetch_in_progress:
+            # Wait until fetch is done
+            wait_start = time.perf_counter()
+            while batch_id not in self.local_cache:
+                if time.perf_counter() - wait_start > 30:
+                    self.logger.warning(f"[Worker] Timeout waiting for batch {batch_id} to be ready")
+                    break
+                time.sleep(0.1)
 
         blob = None
         if batch_id in self.local_cache:
             blob = self.local_cache[batch_id][0]
-        elif self.cache_client:
-            blob = self.cache_client.get(batch_id)
-
+        # elif self.cache_client:
+        #     blob = self.cache_client.get(batch_id)
+        
         if not blob:
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details(f"Batch {batch_id} not found")
@@ -492,9 +407,9 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
         return self.cache_client and self.cache_client.exists(batch_id)
 
 
-    def _make_batch_build_response(self, batch_id: str, status: worker_pb2.CacheStatus, start_time: float):
+    def _make_batch_build_response(self, batch_id: str, status: batchflow_pb2.CacheStatus, start_time: float):
         elapsed = time.perf_counter() - start_time
-        return worker_pb2.BatchBuildResponse(
+        return batchflow_pb2.BatchBuildResponse(
             worker_id=self.worker_id,
             batch_id=batch_id,
             cache_status=status,
@@ -530,7 +445,6 @@ def serve(cfg: DictConfig):
         worker_id=worker_id,
         dispatcher_address=dispatcher_addr,
         cache_cfg=cache_cfg,
-        num_subprocs=cfg.worker.num_subprocs,
         logger=logger,
     )
 

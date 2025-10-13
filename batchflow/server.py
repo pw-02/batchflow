@@ -7,6 +7,7 @@ import grpc
 from omegaconf import DictConfig, OmegaConf
 from batchflow.protos import batchflow_pb2 as pb
 from batchflow.protos import batchflow_pb2_grpc as pb_grpc
+
 import os
 from threading import Lock
 from batchflow.core.args import CacheConfig, DatasetConfig
@@ -195,6 +196,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return pb.EvictBatchResponse(success=False, evicted_batch_id="", message=str(e))
         
+
     def WorkerRequestBatch(self, request, context):
         """Handle worker requesting the next batch to build/cache."""
         worker_id = request.worker_id
@@ -202,9 +204,8 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         try:
             batch = None
 
-            if self.batch_manager.use_remote_prefetching and self.batch_manager.prefetch_manager:
             # Ask the prefetch manager for the next task
-                batch = self.batch_manager.assign_batch_to_worker(worker_id)
+            batch, dataset_path, transform_pipeline_json, use_compression, job_id = self.batch_manager.prefetch_manager.get_next_batch_for_prefetch_worker(worker_id)
             
             if not batch:
                 # No work available right now → return empty task
@@ -216,16 +217,17 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             return pb.WorkerRequestBatchResponse(
                 batch=pb.Batch(
                         batch_id=batch.batch_id,
-                        samples=json.dumps(batch.samples),
+                        samples=[pb.Sample(uri=s[0], label=s[1]) for s in batch.samples],
+                        transform_pipeline=transform_pipeline_json,
                         cache_status=batch.cache_status.name  # Convert enum to string
                     ),
-                transform_pipeline=json.dumps(OmegaConf.to_container(self.batch_manager.dataset.transform_pipeline, resolve=True)),
-                dataset_path=self.batch_manager.dataset.path,
-                cache_host=self.batch_manager.cache_host,
-                cache_port=self.batch_manager.cache_port,
-                use_compression=True,
+                cache_on_miss=False,
+                dataset_path=dataset_path,
+                use_compression=use_compression,
+                job_id=job_id,
                 batch_available=True
             )
+        
         except Exception as e:
             self.logger.error(f"Error in WorkerRequestBatch: {e}", exc_info=True)
             context.set_code(grpc.StatusCode.INTERNAL)
@@ -233,15 +235,13 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             return pb.WorkerRequestBatchResponse(
                 batch_available=False)
     
-
     def PrefetchBatchResult(self, request, context):
         """Dispatcher receives prefetch completion report from a worker."""
         worker_address = request.worker_id
         batch_id = request.batch_id
         cache_status = request.cache_status
-
         try:
-            status_str = worker_pb2.CacheStatus.Name(cache_status)
+            status_str = pb.CacheStatus.Name(cache_status)
             self.logger.info(
                 f"[Dispatcher] Worker {worker_address} reported prefetch result "
                 f"for batch {batch_id}: {status_str}"
@@ -262,26 +262,26 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return empty_pb2.Empty()
 
-    def PrepareBatchForJobResult(self, request, context):
-        worker_address = request.worker_id
-        batch_id = request.batch_id
-        cache_status = request.cache_status
+    # def PrepareBatchForJobResult(self, request, context):
+    #     worker_address = request.worker_id
+    #     batch_id = request.batch_id
+    #     cache_status = request.cache_status
 
-        try:
-            status_str = worker_pb2.CacheStatus.Name(cache_status)
+    #     try:
+    #         status_str = worker_pb2.CacheStatus.Name(cache_status)
         
-            # Update internal batch manager state
-            self.batch_manager.notify_is_batched_cached(
-                batch_id=batch_id,
-                is_cached=status_str == 'CACHED',
-                worker_address=worker_address
-            )
-            return empty_pb2.Empty()
-        except Exception as e:
-            self.logger.error(f"[Dispatcher] Error handling PrepareBatchForJobResult: {e}", exc_info=True)
-            context.set_details(str(e))
-            context.set_code(grpc.StatusCode.INTERNAL)
-            return empty_pb2.Empty()
+    #         # Update internal batch manager state
+    #         self.batch_manager.notify_is_batched_cached(
+    #             batch_id=batch_id,
+    #             is_cached=status_str == 'CACHED',
+    #             worker_address=worker_address
+    #         )
+    #         return empty_pb2.Empty()
+    #     except Exception as e:
+    #         self.logger.error(f"[Dispatcher] Error handling PrepareBatchForJobResult: {e}", exc_info=True)
+    #         context.set_details(str(e))
+    #         context.set_code(grpc.StatusCode.INTERNAL)
+    #         return empty_pb2.Empty()
 
 
 
