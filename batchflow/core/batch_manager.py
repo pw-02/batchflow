@@ -223,7 +223,8 @@ class BatchManager:
     
         while next_batch is None and job.pending_batches:
             for candidate in job.pending_batches:
-                if candidate.assigned_worker is not None:
+                if candidate.assigned_worker is not None and candidate.batch_id not in job.currently_processing_batches:
+                    job.currently_processing_batches.add(candidate.batch_id)
                     next_batch = candidate
                     break
         # for candidate in job.pending_batches:
