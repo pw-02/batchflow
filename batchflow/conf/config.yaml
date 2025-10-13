@@ -5,7 +5,7 @@ defaults:
   - override hydra/job_logging: disabled
 
 worker:
-  host: localhost
+  host: 172.31.63.159
   base_port: 50052
   num_workers: 10
   max_threads: 32
