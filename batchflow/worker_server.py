@@ -263,7 +263,7 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                 # Send response
                 response = dispatcher.PrefetchBatchResult(response, timeout=30)
 
-                self.logger.info(f"[Worker-{self.worker_id}] processed {batch_id}, job {job_id}, status={response.cache_status.name}")
+                self.logger.info(f"[Worker-{self.worker_id}] processed {batch_id}, job {job_id}")
                 
             except grpc.RpcError as e:
                 self.logger.error(f"[Worker-{self.worker_id}] gRPC error: {e}")
