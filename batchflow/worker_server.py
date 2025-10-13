@@ -343,7 +343,7 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                 if time.perf_counter() - wait_start > 30:
                     self.logger.warning(f"[Worker] Timeout waiting for batch {batch_id} to be ready")
                     break
-                time.sleep(0.1)
+                time.sleep(0.05)
 
         blob = None
         if batch_id in self.local_cache:
@@ -355,6 +355,10 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details(f"Batch {batch_id} not found")
             return
+        
+        #if there ar no jobs associated with this batch after this job, remove it from local cache
+        if len(self.local_cache[batch_id][1]) == 1 and self.local_cache[batch_id][1][0] == job_id:
+            del self.local_cache[batch_id]
 
         chunk_size = 4 * 1024 * 1024
         for i in range(0, len(blob), chunk_size):

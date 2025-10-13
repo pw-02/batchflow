@@ -89,7 +89,7 @@ class BatchFlowTorchDataset(IterableDataset):
             else:
                 raise
         time_elapsed = time.perf_counter() - time_start
-        print(f"GetNextBatch took {time_elapsed:.3f}s")
+        # print(f"GetNextBatch took {time_elapsed:.3f}s")
         return resp.batch_id, resp.worker_address, resp.cache_status, resp.redis_host, resp.redis_port
 
 
@@ -197,7 +197,7 @@ class BatchFlowTorchDataset(IterableDataset):
         )
         self.dispatcher_stub.NotifyBatchConsumed(req)
         time_elapsed = time.perf_counter() - time_start
-        print(f"NotifyBatchConsumed took {time_elapsed:.3f}s")
+        # print(f"NotifyBatchConsumed took {time_elapsed:.3f}s")
 
     def _report_batch_unavailable(self, batch_id, worker_address, reason: str):
         req = mbaas_pb2.ReportBatchUnavailableRequest(
