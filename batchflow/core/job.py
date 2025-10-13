@@ -55,7 +55,7 @@ class DLTrainingJob:
         self.pending_batches.remove(batch)
         self.currently_processing_batches.discard(batch.batch_id)
         self.num_batches_processed += 1
-        batch.remove_waiting_job(self)
+        # batch.remove_waiting_job(self)
     
     def mark_batch_consumption_failed(self, batch: "Batch"):
         """Mark a batch as failed."""
