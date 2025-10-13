@@ -241,6 +241,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         batch_id = request.batch_id
         cache_status = request.cache_status
         job_id = request.job_id
+        
         try:
             status_str = pb.CacheStatus.Name(cache_status)
             self.logger.info(
