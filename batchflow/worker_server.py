@@ -475,7 +475,7 @@ def serve(cfg: DictConfig):
 
     processes = []
     for i in range(num_instances):
-        p = multiprocessing.Process(target=launch_single_worker, args=(cfg, i, logger), daemon=True)
+        p = multiprocessing.Process(target=launch_single_worker, args=(cfg, i), daemon=True)
         p.start()
         processes.append(p)
         time.sleep(0.5)  # stagger startup slightly to avoid Redis/gRPC races
