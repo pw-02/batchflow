@@ -42,9 +42,9 @@ service BatchFlowService {
 
 message BatchBuildResponse {
   string worker_id = 1;
-  string batch_id = 3;
-  CacheStatus cache_status = 4;
-  float build_time = 5;
+  string batch_id = 2;
+  CacheStatus cache_status = 3;
+  float build_time = 4;
 }
 
 message EvictBatchRequest { string batch_id = 1; }

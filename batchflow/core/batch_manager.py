@@ -233,7 +233,7 @@ class BatchManager:
         return next_batch
 
     # -------- Batch Operations --------
-    def assign_next_batch_to_job(self, job_id: str, is_for_sim=False):
+    def assign_next_batch_to_job(self, job_id: str):
         """Assign the next batch."""
         with self.global_lock:
             job = self.jobs.get(job_id)
@@ -270,7 +270,10 @@ class BatchManager:
             #         cache_on_miss = False
    
             # self._mark_worker_done(worker)
-        return next_batch
+            dataset_prefix = self.dataset.path
+            transform_pipeline_json = self.dataset.transform_pipeline_json
+            use_compression = self.dataset.use_compression
+        return next_batch, dataset_prefix, transform_pipeline_json, use_compression
     
 
     def mark_batch_consumed_by_job(self, job_id: str, batch_id: str):

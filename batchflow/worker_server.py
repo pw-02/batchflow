@@ -31,27 +31,27 @@ import time
 from collections import OrderedDict
 import threading
 
+
 class FIFOCache(OrderedDict):
+    """A simple fixed-size FIFO cache."""
+
     def __init__(self, max_items=100):
         super().__init__()
         self.max_items = max_items
-        self.lock = threading.Lock()
 
     def put(self, key, value):
-        with self.lock:
-            if key in self:
-                self.move_to_end(key)
-            self[key] = value
-            if len(self) > self.max_items:
-                self.popitem(last=False)  # FIFO eviction
+        # If key exists, update its value (keep FIFO order)
+        if key in self:
+            del self[key]
+        elif len(self) >= self.max_items:
+            self.popitem(last=False)
+        self[key] = value
 
-    def get(self, key):
-        with self.lock:
-            return super().get(key)
+    def get(self, key, default=None):
+        return self.get(key, default)
+
         
-    def __contains__(self, key):
-        with self.lock:
-            return key in self  #
+
 
 
 # ------------------- Logging -------------------
@@ -377,7 +377,7 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                 if time.perf_counter() - wait_start > 10:
                     self.logger.warning(f"[Worker] Timeout waiting for batch {batch_id} to be ready")
                     break
-                time.sleep(0.05)
+                time.sleep(0.2)
             if batch_id in self.local_cache:
                 blob = self.local_cache.get(batch_id)
 
@@ -404,10 +404,6 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details(f"Batch {batch_id} not found")
             return
-        
-        #if there ar no jobs associated with this batch after this job, remove it from local cache
-        if len(self.local_cache[batch_id][1]) == 1 and self.local_cache[batch_id][1][0] == job_id:
-            del self.local_cache[batch_id]
 
         chunk_size = 4 * 1024 * 1024
         for i in range(0, len(blob), chunk_size):
@@ -459,11 +455,10 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
         return self.cache_client and self.cache_client.exists(batch_id)
 
 
-    def _make_batch_build_response(self, batch_id: str, status: batchflow_pb2.CacheStatus, start_time: float, job_id: Optional[str] = None):
-        elapsed = time.perf_counter() - start_time
+    def _make_batch_build_response(self, batch_id: str, status: batchflow_pb2.CacheStatus, start_time: Optional[str] = None):
+        elapsed = time.perf_counter() - start_time if start_time else 0
         return batchflow_pb2.BatchBuildResponse(
             worker_id=self.worker_id,
-            job_id=job_id or "",
             batch_id=batch_id,
             cache_status=status,
             build_time=elapsed,

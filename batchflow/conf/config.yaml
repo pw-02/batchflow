@@ -5,14 +5,14 @@ defaults:
   - override hydra/job_logging: disabled
 
 worker:
-  host: 172.31.63.159
+  host: localhost
   base_port: 50052
-  num_workers: 5
+  num_workers: 1
   max_threads: 8
   s3_bucket: minibatchstore
 
 dispatcher:
-  host: 172.31.63.159
+  host: localhost
   port: 50051
   max_threads: 48
 

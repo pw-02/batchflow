@@ -82,7 +82,7 @@ class PrefetchManager:
                 for batch in job.pending_batches:
                     bid = batch.batch_id
 
-                    if batch.assigned_workers is not None:
+                    if batch.assigned_worker is not None:
                         continue  # already assigned to this job
 
                     if bid in inflight_ids or bid in queued_ids:

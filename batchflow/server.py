@@ -145,7 +145,6 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
             next_batch, dataset_prefix, transform_pipeline_json, use_compression = self.batch_manager.assign_next_batch_to_job(request.job_id)
-            next_batch:Batch = next_batch
 
             if next_batch is not None:
                   # Build response with batch metadata
@@ -268,7 +267,8 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             self.batch_manager.notify_is_batched_cached(
                 batch_id=batch_id,
                 is_cached=status_str == 'CACHED',
-                worker_address=worker_address
+                worker_address=worker_address,
+                build_time=build_time
             )
 
             return empty_pb2.Empty()

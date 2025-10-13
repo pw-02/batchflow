@@ -254,7 +254,7 @@ class BatchFlowTorchDataset(IterableDataset):
                 batch, dataset_path, worker_address, use_compression, cache_status, redis_host, redis_port = self._request_next_batch_metadata()
                 batch_id = batch.batch_id
                 samples = self.parse_samples(batch.samples)
-                transform_pipeline = batch.transform_pipeline_json
+                transform_pipeline = batch.transform_pipeline
                 
                 grpc_overhead += time.perf_counter() - request_start
 
@@ -269,10 +269,10 @@ class BatchFlowTorchDataset(IterableDataset):
                 cache_hit = False
 
                 try:
-                    if cache_status.lower() != 'not_cached':
-                        polling_time, blob = self.get_cached_batch(batch_id, max_retries=1, retry_interval=0.05)
-                        total_polling_time += polling_time
-                        cache_hit = blob is not None
+                    # if cache_status.lower() != 'not_cached':
+                    #     polling_time, blob = self.get_cached_batch(batch_id, max_retries=1, retry_interval=0.05)
+                    #     total_polling_time += polling_time
+                    #     cache_hit = blob is not None
 
                     if blob is None:
                         self.logger.debug(f"Cache miss for {batch_id}, fetching from worker {worker_address}")
