@@ -14,9 +14,9 @@ workloads_specs ={
     "imagenet": {
         "jobs": [
             {"job_idx": 0,"job_id": "mobilenet", "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.042516984},
-            # {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.104419951},
-            # {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
-            # {"job_idx": 3, "job_id": "resnet34", "gpu": 3, "learning_rate": 0.1, "model_name": "resnet34", "sim_gpu_time": 0.574980298},
+            {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.104419951},
+            {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
+            {"job_idx": 3, "job_id": "resnet34", "gpu": 3, "learning_rate": 0.1, "model_name": "resnet34", "sim_gpu_time": 0.574980298},
         ],
         "default_max_epochs": 1,
         "default_batch_size": 128},
