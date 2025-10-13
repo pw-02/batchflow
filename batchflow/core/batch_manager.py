@@ -242,12 +242,12 @@ class BatchManager:
     # -------- Batch Operations --------
     def assign_next_batch_to_job(self, job_id: str, is_for_sim=False):
         """Assign the next batch."""
-        with self.global_lock:
-            job = self.jobs.get(job_id)
-            next_batch = self._select_next_batch_for_job(job)
+        # with self.global_lock:
+        job = self.jobs.get(job_id)
+        next_batch = self._select_next_batch_for_job(job)
             # Pick worker with the most free slots
             # worker = max(self.worker_clients.values(), key=lambda c: c.free_slots)
-            use_async = False
+           
 
             # if next_batch.cache_status == BatchCacheStatus.NOT_CACHED:
             #     # should_cache = True #todo: need to add a check in here with cache manager use_async=(self.prefetch_manager.mode == "async")
@@ -280,8 +280,8 @@ class BatchManager:
             #         cache_on_miss = False
    
             # self._mark_worker_done(worker)
-            assigned_worker = next_batch.assigned_workers.get(job.job_id)
-            return (next_batch.batch_id,  assigned_worker, next_batch.cache_status)
+        assigned_worker = next_batch.assigned_workers.get(job.job_id)
+        return (next_batch.batch_id,  assigned_worker, next_batch.cache_status)
     
 
     def mark_batch_consumed_by_job(self, job_id: str, batch_id: str):
