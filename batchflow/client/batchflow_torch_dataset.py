@@ -261,6 +261,7 @@ class BatchFlowTorchDataset(IterableDataset):
 
                 fetch_elapsed = time.perf_counter() - fetch_start
                 transform_start = time.perf_counter()
+                
                 inputs, labels = self._deserialize_batch(blob)
                 transform_elapsed = time.perf_counter() - transform_start
                 total_elapsed = time.perf_counter() - fetch_start
