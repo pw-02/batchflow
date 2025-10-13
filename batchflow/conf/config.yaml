@@ -14,7 +14,7 @@ worker:
 dispatcher:
   host: 127.0.0.1
   port: 50051
-  max_threads: 16
+  max_threads: 48
 
 cache:
   use_cache: false
