@@ -25,7 +25,8 @@ from batchflow.core.args import CacheConfig
 from batchflow.protos import worker_pb2, worker_pb2_grpc
 from batchflow.protos import batchflow_pb2, batchflow_pb2_grpc
 from batchflow.core.s3helper import ImageFolderS3Loader
-
+import multiprocessing
+import time
 
 # ------------------- Logging -------------------
 def setup_logger(name: str,
@@ -124,7 +125,7 @@ class BatchBuilder:
 
             transforms = TransformRegistry.build(pipeline_cfg)
 
-            loader = ImageFolderS3Loader(dataset_location=dataset_prefix,use_local_folder=False,num_workers=4)
+            loader = ImageFolderS3Loader(dataset_location=dataset_prefix,use_local_folder=False, num_workers=os.cpu_count() or 8)
             batch_samples = loader.load_samples(samples)
 
             with ThreadPoolExecutor(max_workers=os.cpu_count() or 8) as executor:
@@ -426,12 +427,10 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
 
 
 
-# ------------------- Entrypoint -------------------
-@hydra.main(config_path="./conf", config_name="config", version_base="1.1")
-def serve(cfg: DictConfig):
-    logger = setup_logger("worker", log_file=cfg.logging.file, level=getattr(logging, cfg.logging.level))
-
-    worker_id = f"{cfg.worker.host}:{cfg.worker.port}"
+def launch_single_worker(cfg: DictConfig, port_offset: int):
+    """Launch one gRPC WorkerService instance."""
+    worker_port = cfg.worker.base_port + port_offset
+    worker_id = f"{cfg.worker.host}:{worker_port}"
     dispatcher_addr = f"{cfg.dispatcher.host}:{cfg.dispatcher.port}"
 
     cache_cfg = CacheConfig(
@@ -440,6 +439,7 @@ def serve(cfg: DictConfig):
         cache_port=cfg.cache.port,
         cache_policy=cfg.cache.policy,
     )
+    logger = setup_logger(f"worker_{worker_id}", log_file=cfg.logging.file, level=getattr(logging, cfg.logging.level))
 
     worker_service = WorkerService(
         worker_id=worker_id,
@@ -447,20 +447,85 @@ def serve(cfg: DictConfig):
         cache_cfg=cache_cfg,
         logger=logger,
     )
+    #create a new logger for each worker
 
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=cfg.worker.max_threads))
     worker_pb2_grpc.add_WorkerServiceServicer_to_server(worker_service, server)
-    listen_addr = f"{cfg.worker.host}:{cfg.worker.port}"
+    listen_addr = f"{cfg.worker.host}:{worker_port}"
     server.add_insecure_port(listen_addr)
     server.start()
 
-    logger.info(f"[Worker] Listening on {listen_addr}")
+    logger.info(f"[Worker {worker_id}] Listening on {listen_addr}")
     try:
         server.wait_for_termination()
     except KeyboardInterrupt:
-        logger.warning("[Worker] Shutting down...")
+        logger.warning(f"[Worker {worker_id}] Shutting down...")
         worker_service.stop()
         server.stop(0)
+
+
+@hydra.main(config_path="./conf", config_name="config", version_base="1.1")
+def serve(cfg: DictConfig):
+    logger = setup_logger("worker_manager", log_file=cfg.logging.file, level=getattr(logging, cfg.logging.level))
+
+    num_instances = cfg.worker.num_workers
+    base_port = cfg.worker.base_port
+
+    logger.info(f"Starting {num_instances} worker(s) from base port {base_port}...")
+
+    processes = []
+    for i in range(num_instances):
+        p = multiprocessing.Process(target=launch_single_worker, args=(cfg, i, logger), daemon=True)
+        p.start()
+        processes.append(p)
+        time.sleep(0.5)  # stagger startup slightly to avoid Redis/gRPC races
+
+    try:
+        for p in processes:
+            p.join()
+    except KeyboardInterrupt:
+        logger.warning("Shutting down all workers...")
+        for p in processes:
+            p.terminate()
+        for p in processes:
+            p.join()
+
+
+# # ------------------- Entrypoint -------------------
+# @hydra.main(config_path="./conf", config_name="config", version_base="1.1")
+# def serve(cfg: DictConfig):
+#     logger = setup_logger("worker", log_file=cfg.logging.file, level=getattr(logging, cfg.logging.level))
+
+#     worker_id = f"{cfg.worker.host}:{cfg.worker.port}"
+#     dispatcher_addr = f"{cfg.dispatcher.host}:{cfg.dispatcher.port}"
+
+#     cache_cfg = CacheConfig(
+#         use_cache=cfg.cache.use_cache,
+#         cache_host=cfg.cache.host,
+#         cache_port=cfg.cache.port,
+#         cache_policy=cfg.cache.policy,
+#     )
+
+#     worker_service = WorkerService(
+#         worker_id=worker_id,
+#         dispatcher_address=dispatcher_addr,
+#         cache_cfg=cache_cfg,
+#         logger=logger,
+#     )
+
+#     server = grpc.server(futures.ThreadPoolExecutor(max_workers=cfg.worker.max_threads))
+#     worker_pb2_grpc.add_WorkerServiceServicer_to_server(worker_service, server)
+#     listen_addr = f"{cfg.worker.host}:{cfg.worker.port}"
+#     server.add_insecure_port(listen_addr)
+#     server.start()
+
+#     logger.info(f"[Worker] Listening on {listen_addr}")
+#     try:
+#         server.wait_for_termination()
+#     except KeyboardInterrupt:
+#         logger.warning("[Worker] Shutting down...")
+#         worker_service.stop()
+#         server.stop(0)
 
 
 if __name__ == "__main__":

@@ -351,6 +351,7 @@ class BatchManager:
             
             batch = self.batch_id_to_batch.get(batch_id)
             batch.set_worker_assigned(worker_address)
+            self.prefetch_manager.in_flight.discard(batch_id)
     
             if self.cache_cfg.use_cache:
                 if not is_cached:

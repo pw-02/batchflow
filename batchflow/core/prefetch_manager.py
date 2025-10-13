@@ -25,16 +25,16 @@ class PrefetchManager:
                  jobs: Dict[str, DLTrainingJob],
                  logger: logging.Logger,
                  interval: float = 2,
-                 lookahead: int = 8):
+                 ):
 
         self.partition_epoch_batches = partition_epoch_batches
         self.batch_id_to_batch = batch_id_to_batch
         self.cache_manager = cache_manager
         self.jobs = jobs
-        self.logger = logger
+        self.logger: logging.Logger = logger
         self.dataset = dataset
         self.interval = interval
-        self.lookahead = lookahead
+        # self.lookahead = lookahead
         self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._scheduler_loop, daemon=True)
         self._warmup_batches = 0
@@ -63,39 +63,57 @@ class PrefetchManager:
         if not self._prefetch_times:
             return 2.0
         return sum(self._prefetch_times) / len(self._prefetch_times)
+        
 
 
     def _scheduler_loop(self):
-        while True:
-            with self.lock:
-              # 1. Job-driven prefetch
-              for job in self.jobs.values():
+     while not self._stop_event.is_set():
+        with self.lock:
+            queued_ids = {entry[0].batch_id for entry in list(self.prefetch_queue.queue)}
+            inflight_ids = set(self.in_flight)
+
+            for job in self.jobs.values():
                 if not job.is_active():
-                    continue 
-
-              # compute how many new prefetches we can issue
-                avg_gpu_time = max(job.average_gpu_time(), 1e-3)
-                max_batches_per_second = 1.0 / avg_gpu_time
-                target_concurrency = math.ceil(max_batches_per_second * self.average_prefetch_time())
-                target_concurrency = max(1, min(target_concurrency, self.lookahead))
-
-                # count global concurrency
-                queued = sum(1 for (_, _, _, _, jid) in list(self.prefetch_queue.queue) if jid == job.job_id)
-
-                missing = target_concurrency - queued
-                if missing <= 0:
                     continue
 
-                  # find next batches for this job
-                next_batches = list(job.pending_batches)[:missing]
-                for batch in next_batches:
-                    if batch.batch_id in self.in_flight:
-                        continue
+                avg_gpu_time = max(job.average_gpu_time(), 1e-3)
+                max_batches_per_second = 1.0 / avg_gpu_time
+                target_concurrency = max(
+                    1,
+                    math.ceil(max_batches_per_second * self.average_prefetch_time())
+                )
 
-                    queue_entry = (batch, self.dataset.path, self.dataset.transform_pipeline_json, self.dataset.use_compression, job.job_id)
-                    if queue_entry not in list(self.prefetch_queue.queue):
+                total_queued_or_inflight = 0
+
+                for batch in job.pending_batches:
+                    bid = batch.batch_id
+
+                    if bid in inflight_ids or bid in queued_ids:
+                        total_queued_or_inflight += 1
+                    else:
+                        queue_entry = (
+                            batch,
+                            self.dataset.path,
+                            self.dataset.transform_pipeline_json,
+                            self.dataset.use_compression,
+                            job.job_id,
+                        )
                         self.prefetch_queue.put(queue_entry)
-                       
+                        queued_ids.add(bid)
+                        total_queued_or_inflight += 1
+
+                    if total_queued_or_inflight >= target_concurrency:
+                        break
+
+                self.logger.info(
+                    f"[{job.job_id}] target={target_concurrency}, "
+                    f"active={total_queued_or_inflight}, "
+                    f"queued={len(queued_ids)}, "
+                    f"inflight={len(inflight_ids)}"
+                )
+
+        time.sleep(self.interval)
+
 
 
     def get_next_batch_for_prefetch_worker(self, worker_id: str) -> Optional[Tuple[str, str]]:

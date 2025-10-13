@@ -191,10 +191,10 @@ def train_loop(
 
         if first_step_completed_time is None:
             first_step_completed_time = time.perf_counter()
-      # if bf_client:
-        #     bf_client.report_training_metrics(
-        #         wait_for_data_time=metrics['wait_for_data_time_s'],
-        #         gpu_processing_time=metrics['gpu_time_s'])
+        if bf_client:
+                bf_client.report_training_metrics(
+                    wait_for_data_time=[wait_for_data_time],
+                    gpu_processing_time=[gpu_time])
         elapsed = time.perf_counter() - train_start_time
         metrics = OrderedDict(
               { 

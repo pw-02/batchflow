@@ -87,7 +87,7 @@ class BatchFlowClient:
 
         request = mbaas_pb2.ReportTrainingMetricsRequest(
             job_id=self.job_id,
-            gpu_processing_time=gpu_processing_time,
-            wait_for_data_time=wait_for_data_time
+            gpu_processing_time=gpu_processing_time[0],
+            wait_for_data_time=wait_for_data_time[0]
         )
         self.dispatcher_stub.ReportTrainingMetrics(request)
