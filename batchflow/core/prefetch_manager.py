@@ -87,6 +87,11 @@ class PrefetchManager:
                 for batch in job.pending_batches:
                     bid = batch.batch_id
                     key = (job.job_id, bid)
+
+                    if batch.assigned_workers is not None and job.job_id in batch.assigned_workers:
+                        continue  # already assigned to this job
+
+
                     if key in inflight_ids or key in queued_ids:
                         total_queued_or_inflight += 1
                     else:
