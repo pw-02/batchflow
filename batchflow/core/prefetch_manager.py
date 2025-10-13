@@ -68,7 +68,7 @@ class PrefetchManager:
 
     def _scheduler_loop(self):
      while not self._stop_event.is_set():
-        with self.lock:
+        # with self.lock:
             queued_ids = {entry[0] for entry in list(self.prefetch_queue.queue)}
             inflight_ids = set(self.in_flight)
 
@@ -90,7 +90,6 @@ class PrefetchManager:
 
                     if batch.assigned_workers is not None and job.job_id in batch.assigned_workers:
                         continue  # already assigned to this job
-
 
                     if key in inflight_ids or key in queued_ids:
                         total_queued_or_inflight += 1
@@ -117,7 +116,7 @@ class PrefetchManager:
                     f"inflight={len(inflight_ids)}"
                 )
 
-        time.sleep(self.interval)
+            time.sleep(self.interval)
 
 
 

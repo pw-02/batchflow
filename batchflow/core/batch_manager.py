@@ -227,27 +227,14 @@ class BatchManager:
                     job.currently_processing_batches.add(candidate.batch_id)
                     next_batch = candidate
                     break
-                # if candidate.assigned_worker is not None and candidate.batch_id not in job.currently_processing_batches:
-                    
-                #     job.currently_processing_batches.add(candidate.batch_id)
-                #     next_batch = candidate
-                #     break
-        # for candidate in job.pending_batches:
-        #     if candidate.batch_id not in job.currently_processing_batches:
-        #         job.currently_processing_batches.add(candidate.batch_id)
-        #         next_batch = candidate
-        #         break
         return next_batch
 
     # -------- Batch Operations --------
     def assign_next_batch_to_job(self, job_id: str, is_for_sim=False):
         """Assign the next batch."""
-        # with self.global_lock:
-        job = self.jobs.get(job_id)
-        next_batch = self._select_next_batch_for_job(job)
-            # Pick worker with the most free slots
-            # worker = max(self.worker_clients.values(), key=lambda c: c.free_slots)
-           
+        with self.global_lock:
+            job = self.jobs.get(job_id)
+            next_batch = self._select_next_batch_for_job(job)
 
             # if next_batch.cache_status == BatchCacheStatus.NOT_CACHED:
             #     # should_cache = True #todo: need to add a check in here with cache manager use_async=(self.prefetch_manager.mode == "async")
