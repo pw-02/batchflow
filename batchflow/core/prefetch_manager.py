@@ -61,7 +61,7 @@ class PrefetchManager:
 
     def average_prefetch_time(self) -> float:
         if not self._prefetch_times:
-            return 2.0
+            return 3.5  # default to 3.5s if no dataoints
         return sum(self._prefetch_times) / len(self._prefetch_times)
         
 
