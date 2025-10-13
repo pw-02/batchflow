@@ -8,7 +8,7 @@ worker:
   host: localhost
   base_port: 50052
   num_workers: 12
-  max_threads: 8
+  max_threads: 16
 
 dispatcher:
   host: 127.0.0.1
