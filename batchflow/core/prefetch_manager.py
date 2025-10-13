@@ -86,6 +86,10 @@ class PrefetchManager:
                 total_queued_or_inflight = 0
 
                 for batch in job.pending_batches:
+
+                    if batch.assigned_worker is not None:
+                        continue  # already assigned to a worker
+
                     bid = batch.batch_id
 
                     if bid in inflight_ids or bid in queued_ids:
