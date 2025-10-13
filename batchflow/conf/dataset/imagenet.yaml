@@ -11,7 +11,7 @@ shuffle: false
 drop_last: false
 use_prefetching: false
 
-use_compression: true
+use_compression: false
 
 transform_pipeline:
       resize: [224, 224]
