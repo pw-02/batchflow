@@ -42,7 +42,6 @@ service BatchFlowService {
 
 message BatchBuildResponse {
   string worker_id = 1;
-  string job_id = 2;
   string batch_id = 3;
   CacheStatus cache_status = 4;
   float build_time = 5;
@@ -85,13 +84,15 @@ message PingResponse { string message = 1; }
 message NextBatchRequest { string job_id = 1; }
 
 message NextBatchResponse {
-  string batch_id = 1;
-  string worker_address = 2;
-  string cache_status = 3;
-  string redis_host = 4;
-  string redis_port = 5;
-  string error_message = 6;
+  Batch batch = 1;
+  string dataset_path = 2;
+  bool use_compression = 3;
+  string worker_address = 4;
+  string redis_host = 5;
+  string redis_port = 6;
+  string error_message = 7;
 }
+
 
 message RegisterJobResponse {
   string job_id = 1;
@@ -119,11 +120,10 @@ message Batch {
 }
 message WorkerRequestBatchResponse {
   Batch batch = 1;
-  string job_id = 2;
-  string dataset_path = 3;
-  bool use_compression = 4;
-  bool cache_on_miss = 5;
-  bool batch_available = 6;
+  string dataset_path = 2;
+  bool use_compression = 3;
+  bool cache_on_miss = 4;
+  bool batch_available = 5;
 }
 
 message WorkerRequestBatchRequest {

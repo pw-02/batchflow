@@ -81,24 +81,22 @@ class PrefetchManager:
                 
                 for batch in job.pending_batches:
                     bid = batch.batch_id
-                    key = (job.job_id, bid)
 
-                    if batch.assigned_workers is not None and job.job_id in batch.assigned_workers:
+                    if batch.assigned_workers is not None:
                         continue  # already assigned to this job
 
-                    if key in inflight_ids or key in queued_ids:
+                    if bid in inflight_ids or bid in queued_ids:
                         total_queued_or_inflight += 1
                     else:
                         queue_entry = (
-                            key,
+                            bid,
                             batch,
                             self.dataset.path,
                             self.dataset.transform_pipeline_json,
                             self.dataset.use_compression,
-                            job.job_id,
                         )
                         self.prefetch_queue.put(queue_entry)
-                        queued_ids.add(key)
+                        queued_ids.add(bid)
                         total_queued_or_inflight += 1
 
                     if total_queued_or_inflight >= target_concurrency:
@@ -117,12 +115,12 @@ class PrefetchManager:
 
     def get_next_batch_for_prefetch_worker(self, worker_id: str) -> Optional[Tuple[str, str]]:
         try:
-            key, batch, dataset_prefix, transform_pipeline, use_compression, job_id = self.prefetch_queue.get(timeout=1.0)
-            batch.set_worker_assigned(job_id, worker_id)
-            self.in_flight.add(key)
-            return batch, dataset_prefix, transform_pipeline, use_compression, job_id
+            key, batch, dataset_prefix, transform_pipeline, use_compression = self.prefetch_queue.get(timeout=1.0)
+            batch.set_worker_assigned(worker_id)
+            self.in_flight.add(batch.batch_id)
+            return batch, dataset_prefix, transform_pipeline, use_compression
         except queue.Empty:
-            return None, None, None, None, None
+            return None, None, None, None
     
 
 

@@ -5,6 +5,7 @@ from omegaconf import DictConfig
 from concurrent import futures
 import grpc
 from omegaconf import DictConfig, OmegaConf
+from batchflow.core import batch
 from batchflow.protos import batchflow_pb2 as pb
 from batchflow.protos import batchflow_pb2_grpc as pb_grpc
 
@@ -143,27 +144,37 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def GetNextBatch(self, request, context):
         try:
             self.logger.debug(f"Received request for next batch for job {request.job_id}")
-            next_batch_id, worker_address, cache_status = self.batch_manager.assign_next_batch_to_job(request.job_id)
-            if next_batch_id:
-                # next_batch should be a dict/object with fields matching your proto (batch_id, samples, is_cached, etc.)
+            next_batch, dataset_prefix, transform_pipeline_json, use_compression = self.batch_manager.assign_next_batch_to_job(request.job_id)
+            next_batch:Batch = next_batch
+
+            if next_batch is not None:
+                  # Build response with batch metadata
                 return pb.NextBatchResponse(
-                    batch_id=next_batch_id,
-                    worker_address=worker_address,
-                    cache_status=cache_status.name,
+                    batch=pb.Batch(
+                            batch_id=next_batch.batch_id,
+                            samples=[pb.Sample(uri=s[0], label=s[1]) for s in next_batch.samples],
+                            transform_pipeline=transform_pipeline_json,
+                            cache_status=next_batch.cache_status.name  # Convert enum to string
+                        ),
+                    dataset_path=dataset_prefix,
+                    use_compression=use_compression,
+                    worker_address=next_batch.assigned_worker,  
                     redis_host=self.cache_cfg.cache_host or "",
                     redis_port=str(self.cache_cfg.cache_port) or "",
                     error_message=""
-                )
+                )   
             else:
                 # No batch could be assigned
                 self.logger.warning(f"No batch available for job {request.job_id}")
+
                 return pb.NextBatchResponse(
-                    batch_id="",
+                    batch = None,
+                    dataset_path="",
+                    use_compression=False,
                     worker_address="",
-                    cache_status="",
                     redis_host=self.cache_cfg.cache_host or "",
                     redis_port=str(self.cache_cfg.cache_port) or "",
-                    error_message="No batch available for the requested job."
+                    error_message="No batch available for the requested job." 
                 )
 
         except Exception as e:
@@ -171,13 +182,15 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
             return pb.NextBatchResponse(
-                batch_id="",
-                worker_address="",
-                cache_status="",
-                redis_host=self.cache_cfg.cache_host,
-                redis_port=str(self.cache_cfg.cache_port),
-                error_message=str(e)
-            )
+                    batch = None,
+                    dataset_path="",
+                    use_compression=False,
+                    worker_address="",
+                    redis_host=self.cache_cfg.cache_host or "",
+                    redis_port=str(self.cache_cfg.cache_port) or "",
+                    error_message="No batch available for the requested job." 
+                )
+
     
     def RequestEviction(self, request, context):
         batch_id = request.batch_id
@@ -206,7 +219,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             batch = None
 
             # Ask the prefetch manager for the next task
-            batch, dataset_path, transform_pipeline_json, use_compression, job_id = self.batch_manager.prefetch_manager.get_next_batch_for_prefetch_worker(worker_id)
+            batch, dataset_path, transform_pipeline_json, use_compression = self.batch_manager.prefetch_manager.get_next_batch_for_prefetch_worker(worker_id)
             
             if not batch:
                 # No work available right now → return empty task
@@ -225,7 +238,6 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                 cache_on_miss=False,
                 dataset_path=dataset_path,
                 use_compression=use_compression,
-                job_id=job_id,
                 batch_available=True
             )
         
@@ -241,7 +253,6 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         worker_address = request.worker_id
         batch_id = request.batch_id
         cache_status = request.cache_status
-        job_id = request.job_id
         build_time = request.build_time
 
         self.logger.info(f"[Dispatcher] Prefetch result for batch {batch_id}, build_time={build_time:.2f}s")
@@ -256,7 +267,6 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             # Update internal batch manager state
             self.batch_manager.notify_is_batched_cached(
                 batch_id=batch_id,
-                job_id=job_id,
                 is_cached=status_str == 'CACHED',
                 worker_address=worker_address
             )

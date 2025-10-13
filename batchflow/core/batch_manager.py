@@ -223,7 +223,7 @@ class BatchManager:
         loop_started = time.perf_counter()
         while next_batch is None and job.pending_batches:
             for candidate in job.pending_batches:
-                if job.job_id in candidate.assigned_workers and candidate.batch_id not in job.currently_processing_batches:
+                if candidate.assigned_worker is not None and candidate.batch_id not in job.currently_processing_batches:
                     job.currently_processing_batches.add(candidate.batch_id)
                     next_batch = candidate
                     break
@@ -270,8 +270,7 @@ class BatchManager:
             #         cache_on_miss = False
    
             # self._mark_worker_done(worker)
-        assigned_worker = next_batch.assigned_workers.get(job.job_id)
-        return (next_batch.batch_id,  assigned_worker, next_batch.cache_status)
+        return next_batch
     
 
     def mark_batch_consumed_by_job(self, job_id: str, batch_id: str):
@@ -344,11 +343,12 @@ class BatchManager:
                 
 
 
-    def notify_is_batched_cached(self, batch_id: str, is_cached: bool, worker_address:str, job_id: str) -> bool:
-            
+    def notify_is_batched_cached(self, batch_id: str, is_cached: bool, worker_address:str, build_time: float) -> bool:
+
             batch = self.batch_id_to_batch.get(batch_id)
-            batch.set_worker_assigned(job_id, worker_address)
-            self.prefetch_manager.in_flight.discard((job_id, batch_id))
+            batch.set_worker_assigned(worker_address)
+            self.prefetch_manager.in_flight.discard(batch_id)
+            self.prefetch_manager._prefetch_times.append(build_time)
     
             if self.cache_cfg.use_cache:
                 if not is_cached:

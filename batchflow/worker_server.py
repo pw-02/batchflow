@@ -28,6 +28,32 @@ from batchflow.core.s3helper import ImageFolderS3Loader
 import multiprocessing
 import time
 
+from collections import OrderedDict
+import threading
+
+class FIFOCache(OrderedDict):
+    def __init__(self, max_items=100):
+        super().__init__()
+        self.max_items = max_items
+        self.lock = threading.Lock()
+
+    def put(self, key, value):
+        with self.lock:
+            if key in self:
+                self.move_to_end(key)
+            self[key] = value
+            if len(self) > self.max_items:
+                self.popitem(last=False)  # FIFO eviction
+
+    def get(self, key):
+        with self.lock:
+            return super().get(key)
+        
+    def __contains__(self, key):
+        with self.lock:
+            return key in self  #
+
+
 # ------------------- Logging -------------------
 def setup_logger(name: str,
                  log_file: str = "batchflow.log",
@@ -187,7 +213,10 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
         # Do NOT create grpc or redis connections yet
         self.channel = None
         self.dispatcher_stub = None
-        self.local_cache: Dict[str, Tuple[bytes, List[str]]] = {}
+
+        #FIFIO local cache queue
+        self.local_cache = FIFOCache(max_items=50)
+
         self.cache_cfg = cache_cfg
         self.cache_client = self._init_redis(cache_cfg)
 
@@ -198,11 +227,13 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
 
         # worker loop
         self._stop_event = threading.Event()
-        threading.Thread(target=self.worker_loop_entry, daemon=True).start()
+        threading.Thread(target=self.worker_prefetch_entry, daemon=True).start()
+
+        self.use_any_local_cached_batch = True
 
         # self.logger.info(f"[Worker {self.worker_id}] Spawned {self.num_subprocs} subprocesses.")
 
-    def worker_loop_entry(self):
+    def worker_prefetch_entry(self):
         self.logger.info(f"[Worker-{self.worker_id}] process started (pid={os.getpid()})")
         # Init connections inside this process
         channel = grpc.insecure_channel(self.dispatcher_address)
@@ -218,24 +249,18 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                     time.sleep(5)
                     continue
                 start_time = time.perf_counter()
-
                 batch_id = resp.batch.batch_id
-                job_id = resp.job_id
-                self.logger.info(f"[Worker-{self.worker_id}] got work: {batch_id}, job: {job_id}")
-                
-                self.fetch_in_progress.add(batch_id)
-                
-                if self._batch_exists_in_redis(batch_id):
-                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.CACHED, start_time, job_id=job_id)
-                
-                elif batch_id in self.local_cache:
-                    blob, jobs = self.local_cache[batch_id]
-                    if job_id not in jobs:
-                        jobs.append(job_id)
-                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.NOT_CACHED, start_time, job_id=job_id)
 
-                # Cache miss → build synchronously
-                else: 
+                self.logger.info(f"[Worker-{self.worker_id}] got work: {batch_id}")
+
+                if batch_id in self.local_cache:
+                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.NOT_CACHED, start_time)
+                
+                elif self._batch_exists_in_redis(batch_id):
+                    response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.CACHED, start_time)
+                else:
+                    self.fetch_in_progress.add(batch_id)
+                    #must create the batch
                     try:
                         batch_id, blob, elapsed_ms, success = BatchBuilder.build_batch(
                             resp.batch.batch_id,
@@ -246,7 +271,7 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                             resp.dataset_path == "dummy-dataset",
                         )
 
-                        self.local_cache[batch_id] = (blob, [job_id])
+                        self.local_cache.put(batch_id, blob)
                         self.fetch_in_progress.remove(batch_id)
 
                         if resp.cache_on_miss and self.cache_client:
@@ -255,15 +280,15 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                         else:
                             status = batchflow_pb2.CacheStatus.NOT_CACHED
 
-                        response = self._make_batch_build_response(batch_id, status, start_time, job_id=job_id)
+                        response = self._make_batch_build_response(batch_id, status, start_time)
                     except Exception as e:
                         self.logger.error(f"[Worker-{self.worker_id}] failed to build {batch_id}: {e}", exc_info=True)
-                        response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.FAILED, start_time, job_id=job_id)
+                        response = self._make_batch_build_response(batch_id, batchflow_pb2.CacheStatus.FAILED, start_time)
 
                 # Send response
                 response = dispatcher.PrefetchBatchResult(response, timeout=30)
 
-                self.logger.info(f"[Worker-{self.worker_id}] processed {batch_id}, job {job_id}")
+                self.logger.info(f"[Worker-{self.worker_id}] processed {batch_id}")
                 
             except grpc.RpcError as e:
                 self.logger.error(f"[Worker-{self.worker_id}] gRPC error: {e}")
@@ -336,25 +361,45 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
 
     # --- StreamBatch ---
     def StreamBatch(self, request, context):
-        batch_id = request.batch_id
-        job_id = request.job_id
-        self.logger.info(f"[Worker] StreamBatch for {batch_id}, job {job_id}")
 
-        if batch_id in self.fetch_in_progress:
-            # Wait until fetch is done
+        batch = request.batch
+        batch_id = batch.batch_id
+
+        if batch_id in self.local_cache:
+            blob = self.local_cache.get(batch_id)
+
+        elif self.use_any_local_cached_batch and len(self.local_cache) > 0:
+            blob = next(iter(self.local_cache.values()))
+    
+        elif batch_id in self.fetch_in_progress:
             wait_start = time.perf_counter()
             while batch_id not in self.local_cache:
-                if time.perf_counter() - wait_start > 30:
+                if time.perf_counter() - wait_start > 10:
                     self.logger.warning(f"[Worker] Timeout waiting for batch {batch_id} to be ready")
                     break
                 time.sleep(0.05)
+            if batch_id in self.local_cache:
+                blob = self.local_cache.get(batch_id)
 
-        blob = None
-        if batch_id in self.local_cache:
-            blob = self.local_cache[batch_id][0]
-        # elif self.cache_client:
-        #     blob = self.cache_client.get(batch_id)
-        
+        if not blob and self.cache_client:
+            try:
+                blob = self.cache_client.get(batch_id)
+            except redis.RedisError as e:
+                self.logger.error(f"[Worker] Redis error fetching {batch_id}: {e}")
+                blob = None
+
+        if not blob:
+            batch_id, blob, elapsed_ms, success = BatchBuilder.build_batch(
+                            batch_id,
+                            parse_samples(batch.samples),
+                            batch.transform_pipeline,
+                            request.dataset_path,
+                            request.use_compression,
+                            request.dataset_path == "dummy-dataset")
+
+        self.logger.info(f"[Worker] StreamBatch for {batch_id}")
+
+
         if not blob:
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details(f"Batch {batch_id} not found")

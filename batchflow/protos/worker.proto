@@ -45,10 +45,20 @@ message PrepareBatchForJobRequest {
 */
 
 // ---------- Stream Batch RPC ----------
+message Sample {
+  string uri = 1;   // path to sample (e.g. S3, file://, gs://)
+  int32 label = 2; // label for the sample
+}
+message Batch {
+  string batch_id = 1;
+  repeated Sample samples = 2;
+  string transform_pipeline = 3;
+}
 
 message BatchRequest {
-  string batch_id = 1;
-  string job_id = 4;
+  Batch batch = 1;
+  string dataset_path = 2;
+  bool use_compression = 3;
 }
 
 message BatchData {
