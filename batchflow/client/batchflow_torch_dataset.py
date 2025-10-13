@@ -114,8 +114,8 @@ class BatchFlowTorchDataset(IterableDataset):
 
     # ---------- Tensor decode ----------
     def _deserialize_batch(self, blob, compression="lz4"):
-        if compression == "lz4":
-            blob = lz4.frame.decompress(blob)
+        # if compression == "lz4":
+        #     blob = lz4.frame.decompress(blob)
         with io.BytesIO(blob) as buffer:
             return torch.load(buffer, map_location="cpu")
 
