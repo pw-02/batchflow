@@ -482,7 +482,7 @@ def serve(cfg: DictConfig):
         for p in processes:
             p.join()
     except KeyboardInterrupt:
-        logger.warning("Shutting down all workers...")
+        logger.warning("⛔ Shutting down all workers...")
         for p in processes:
             p.terminate()
         for p in processes:
