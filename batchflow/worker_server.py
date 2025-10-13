@@ -125,10 +125,10 @@ class BatchBuilder:
 
             transforms = TransformRegistry.build(pipeline_cfg)
 
-            loader = ImageFolderS3Loader(dataset_location=dataset_prefix,use_local_folder=False, num_workers=os.cpu_count() or 8)
+            loader = ImageFolderS3Loader(dataset_location=dataset_prefix,use_local_folder=False, num_workers=4)
             batch_samples = loader.load_samples(samples)
 
-            with ThreadPoolExecutor(max_workers=os.cpu_count() or 8) as executor:
+            with ThreadPoolExecutor(max_workers=4) as executor:
                 results = list(executor.map(lambda p: (transforms(p[0]), p[1]), batch_samples))
             batch_inputs, batch_labels = zip(*results)
 
