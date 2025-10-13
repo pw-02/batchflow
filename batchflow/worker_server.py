@@ -247,6 +247,7 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                         )
 
                         self.local_cache[batch_id] = (blob, [job_id])
+                        self.fetch_in_progress.remove(batch_id)
 
                         if resp.cache_on_miss and self.cache_client:
                             is_cached = self._try_cache_batch_redis(batch_id, blob)
@@ -262,7 +263,7 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
                 # Send response
                 response = dispatcher.PrefetchBatchResult(response, timeout=30)
 
-                self.logger.info(f"[Worker-{self.worker_id}] processed {batch_id}: {status}")
+                self.logger.info(f"[Worker-{self.worker_id}] processed {batch_id}, job {job_id} in {response.build_time:.2f}s, status={response.cache_status.name}")
                 
             except grpc.RpcError as e:
                 self.logger.error(f"[Worker-{self.worker_id}] gRPC error: {e}")
@@ -337,7 +338,7 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
     def StreamBatch(self, request, context):
         batch_id = request.batch_id
         job_id = request.job_id
-        self.logger.info(f"[Worker] StreamBatch for {batch_id}")
+        self.logger.info(f"[Worker] StreamBatch for {batch_id}, job {job_id}")
 
         if batch_id in self.fetch_in_progress:
             # Wait until fetch is done
