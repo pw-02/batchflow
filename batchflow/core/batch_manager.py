@@ -242,9 +242,9 @@ class BatchManager:
     # -------- Batch Operations --------
     def assign_next_batch_to_job(self, job_id: str, is_for_sim=False):
         """Assign the next batch."""
-        # with self.global_lock:
-        job = self.jobs.get(job_id)
-        next_batch = self._select_next_batch_for_job(job)
+        with self.global_lock:
+            job = self.jobs.get(job_id)
+            next_batch = self._select_next_batch_for_job(job)
             # Pick worker with the most free slots
             # worker = max(self.worker_clients.values(), key=lambda c: c.free_slots)
            
@@ -286,11 +286,11 @@ class BatchManager:
 
     def mark_batch_consumed_by_job(self, job_id: str, batch_id: str):
         """Mark a batch as consumed by a job."""
-            # with self.global_lock:
-        job = self.jobs.get(job_id)
-        batch = self.batch_id_to_batch.get(batch_id)
-        if job and batch:
-            job.mark_batch_consumed(batch)
+        with self.global_lock: 
+            job = self.jobs.get(job_id)
+            batch = self.batch_id_to_batch.get(batch_id)
+            if job and batch:
+                job.mark_batch_consumed(batch)
 
     def mark_consumption_failed_for_job(self, job_id: str, batch_id: str):
         """Mark a batch as unavailable for a job."""

@@ -98,6 +98,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
         
     # Normal path: trainer consumed the batch successfully
     def NotifyBatchConsumed(self, request, context):
+        
         job_id = request.job_id
         batch_id = request.batch_id
         worker_address = request.worker_address

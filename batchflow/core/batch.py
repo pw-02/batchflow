@@ -70,7 +70,7 @@ class Batch:
     # --- Waiting job management ---
     def add_waiting_job(self, job: DLTrainingJob):
         self.waiting_jobs.add(job)
-        self.compute_benefit_score()
+        # self.compute_benefit_score()
 
     def remove_waiting_job(self, job: DLTrainingJob):
         self.waiting_jobs.discard(job)
