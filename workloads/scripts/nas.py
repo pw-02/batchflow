@@ -59,13 +59,13 @@ def main():
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "nas"
-    WORKLOAD = "openimages" #cifar10, imagenet, openimages, coco
-    DATALOADER = "torch"  # tensorsocket, disdl, coordl, torch
+    WORKLOAD = "imagenet" #cifar10, imagenet, openimages, coco
+    DATALOADER = "batchflow"  # tensorsocket, disdl, coordl, torch
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42
     SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
-    NUM_TORCH_WORKERS = 8
+    NUM_TORCH_WORKERS = 4
     # Define jobs with only differing params
     jobs: list = workloads_specs[WORKLOAD]["jobs"]
 
