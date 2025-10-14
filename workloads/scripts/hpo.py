@@ -11,14 +11,14 @@ RESOURCE_LOGGER = "workloads/scripts/resource_logger.py"  # your monitor script
 MONITOR_INTERVAL = "3"  # seconds, as a string
 
 #mobilenetv3_small_075, resnet18, resnet50, resnet34, vgg16, shufflenet_v2_x2_0
-
+model_name = "resnet50" #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
 workloads_specs ={
     "imagenet": {
         "jobs": [
-            {"job_idx": 0,"job_id": "1", "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.042516984},
-            {"job_idx": 1, "job_id": "2", "gpu": 1, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.104419951},
-            {"job_idx": 2, "job_id": "3", "gpu": 2, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.33947309},
-            {"job_idx": 3, "job_id": "4", "gpu": 3, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.574980298},
+            {"job_idx": 0,"job_id": "1", "gpu": 0, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.042516984},
+            {"job_idx": 1, "job_id": "2", "gpu": 1, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.104419951},
+            {"job_idx": 2, "job_id": "3", "gpu": 2, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.33947309},
+            {"job_idx": 3, "job_id": "4", "gpu": 3, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.574980298},
         ],
         "default_max_epochs": 1,
         "default_batch_size": 128},
