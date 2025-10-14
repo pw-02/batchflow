@@ -96,6 +96,7 @@ def main(model_name):
             cmd = [
                 python_cmd,
                 "workloads/run.py",
+                f"workload={WORKLOAD}",
                 *(f"workload.{k}={v}" for k, v in job_params.items()),
                 f"dataloader={DATALOADER}",
                 f"log_dir={base_log_dir}/{job['job_id']}",
