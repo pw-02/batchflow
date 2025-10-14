@@ -1,6 +1,6 @@
 # Data
 
-pytorch_label = "PyTorch Dataloader"
+pytorch_label = "PyTorch"
 coordl_label = "CoordL"
 batchflow_label = "BatchFlow"
 tensorsocket_label = "TensorSocket"
@@ -15,21 +15,21 @@ hpo_results = {
     mobilenet_label: {"Throughput": {
         pytorch_label: 7.01505044479339,
         coordl_label: 7.28797720225152,
-        tensorsocket_label: 0,
+        tensorsocket_label: 10.5705794145473,
         batchflow_label: 0,
         optimal_label: 49.8225904703047,
     }},
     resnet18_label: {"Throughput": {
         pytorch_label: 7.02408633907227,
         coordl_label: 7.14456651375137,
-        tensorsocket_label: 0,
+        tensorsocket_label: 10.9140041401867,
         batchflow_label: 0,
         optimal_label: 35.2274974744097,
     }},
     resnet50_label: {"Throughput": {
         pytorch_label: 6.82734011021935,
         coordl_label: 7.2016431773782,
-        tensorsocket_label: 0,
+        tensorsocket_label: 10.3736831001571,
         batchflow_label: 0,
         optimal_label: 11.351094672314,
     }},

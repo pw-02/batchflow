@@ -3,7 +3,7 @@ import numpy as np
 import matplotlib
 from data import hpo_results
 
-pytorch_label = "PyTorch Dataloader"
+pytorch_label = "PyTorch"
 coordl_label = "CoordL"
 batchflow_label = "BatchFlow"
 tensorsocket_label = "TensorSocket"
