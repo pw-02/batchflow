@@ -11,21 +11,21 @@ resnet18_label = "ResNet18"
 resnet50_label = "ResNet50"
 shufflenet_label = "ShuffleNetV2"
 vgg16_label = "VGG16"
-
+vit_small_patch32_224_label = "ViT-Small"
 hpo_results = {
     mobilenet_label: {"Throughput": {
         pytorch_label: 7.01505044479339,
         coordl_label: 7.28797720225152,
         tensorsocket_label: 10.5705794145473,
         batchflow_label: 0,
-        optimal_label: 49.8225904703047,
+        optimal_label: 28.8225904703047,
     }},
     resnet18_label: {"Throughput": {
         pytorch_label: 7.02408633907227,
         coordl_label: 7.14456651375137,
         tensorsocket_label: 10.9140041401867,
         batchflow_label: 0,
-        optimal_label: 35.2274974744097,
+        optimal_label: 20.2274974744097,
     }},
     resnet50_label: {"Throughput": {
         pytorch_label: 6.82734011021935,
@@ -34,19 +34,26 @@ hpo_results = {
         batchflow_label: 0,
         optimal_label: 11.351094672314,
     }},
-    shufflenet_label: {"Throughput": {
-        pytorch_label: 7.03192296599806,
-        coordl_label: 7.36633896926937,
-        tensorsocket_label: 0,
-        batchflow_label: 0,
-        optimal_label: 31.13901104,
-    }},
+    # shufflenet_label: {"Throughput": {
+    #     pytorch_label: 7.03192296599806,
+    #     coordl_label: 7.36633896926937,
+    #     tensorsocket_label: 0,
+    #     batchflow_label: 0,
+    #     optimal_label: 31.13901104,
+    # }},
      vgg16_label: {"Throughput": {
         pytorch_label: 6.48026520790642,
         coordl_label: 6.4943053878802,
         tensorsocket_label: 6.4534613362287,
         batchflow_label: 0,
         optimal_label: 6.52300752476818,
+    }},
+       vit_small_patch32_224_label: {"Throughput": {
+        pytorch_label: 6.51012351183651,
+        coordl_label: 0,
+        tensorsocket_label: 0,
+        batchflow_label: 0,
+        optimal_label: 0,
     }},
 }
 
