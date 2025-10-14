@@ -11,7 +11,7 @@ val_data_path: s3://coco-dataset/coco_val.json #data/cifar10/val
 batch_size: 128
 max_epochs: 1
 max_training_time_sec: null
-max_training_steps: null
+max_training_steps: 1000
 num_classes: null
 
 use_validation: False
