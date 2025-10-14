@@ -49,3 +49,33 @@ hpo_results = {
         optimal_label:6.58262415703302,
     }}
 }
+
+
+
+
+# results = {
+#     "MobNV3": {"Throughput": {
+#         pytorch_label: 5.866762283,
+#         coordl_label: 8.674217882,
+#         batchflow_label: 29.52903939,
+#         optimal_label: 29.5090197059718,
+#     }},
+#     "RN18": {"Throughput": {
+#         pytorch_label: 5.882838473,
+#         coordl_label: 9.111463893,
+#         batchflow_label: 29.55293648,
+#         optimal_label: 29.886380190516,
+#     }},
+#     "RN50": {"Throughput": {
+#         pytorch_label: 5.765160491,
+#         coordl_label: 9.16005427,
+#         batchflow_label: 11.31041034,
+#         optimal_label: 11.3412652681111,
+#     }},
+#     "ShufNV2": {"Throughput": {
+#         pytorch_label: 5.909713327,
+#         coordl_label: 9.860837808,
+#         batchflow_label: 27.4404514403475,
+#         optimal_label: 27.5160864759889,
+#     }},
+# }
