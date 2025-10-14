@@ -11,8 +11,16 @@ RESOURCE_LOGGER = "workloads/scripts/resource_logger.py"  # your monitor script
 MONITOR_INTERVAL = "3"  # seconds, as a string
 
 #mobilenetv3_small_075, resnet18, resnet50, resnet34, vgg16, shufflenet_v2_x2_0
-model_name = "mobilenetv3_small_075" #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
-workloads_specs ={
+# model_name = "mobilenetv3_small_075" #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
+
+
+def utc_stamp():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
+
+
+def main(model_name):
+
+    workloads_specs ={
     "imagenet": {
         "jobs": [
             {"job_idx": 0,"job_id": "1", "gpu": 0, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.042516984},
@@ -22,41 +30,10 @@ workloads_specs ={
         ],
         "default_max_epochs": 1,
         "default_batch_size": 128},
-    "cifar10": {
-        "jobs": [
-            {"job_idx": 0,"job_id": "mobilenet", "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.0042516984},
-            {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.0104419951},
-            {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.033947309},
-            {"job_idx": 3, "job_id": "resnet34", "gpu": 3, "learning_rate": 0.1, "model_name": "resnet34", "sim_gpu_time": 0.0574980298},
-        ],
-        "default_max_epochs": 2,
-        "default_batch_size": 128},
-    "openimages": {
-        "jobs": [
-            {"job_idx": 0,"job_id": "vit_b_32", "gpu": 0, "learning_rate": 0.1, "model_name": "vit_b_32", "sim_gpu_time": 0.042516984},
-            {"job_idx": 1, "job_id": "vit_small_patch32_224", "gpu": 1, "learning_rate": 0.1, "model_name": "vit_small_patch32_224", "sim_gpu_time": 0.104419951},
-            {"job_idx": 2, "job_id": "levit_128", "gpu": 2, "learning_rate": 0.1, "model_name": "levit_128", "sim_gpu_time": 0.33947309},
-            {"job_idx": 3, "job_id": "mixer_b32_224", "gpu": 3, "learning_rate": 0.1, "model_name": "mixer_b32_224", "sim_gpu_time": 0.574980298},
-        ],
-        "default_max_epochs": 1,
-        "default_batch_size": 128},
-    "coco": {
-        "jobs": [
-            {"job_idx": 0,"job_id": "albef1", "gpu": 0, "learning_rate": 0.1, "model_name": "albef1", "sim_gpu_time": 0.39, "config_file": "coco1"},
-            {"job_idx": 1, "job_id": "albef2", "gpu": 1, "learning_rate": 0.1, "model_name": "albef2", "sim_gpu_time": 0.22, "config_file": "coco2"},
-            {"job_idx": 2, "job_id": "albef3", "gpu": 2, "learning_rate": 0.1, "model_name": "albef3", "sim_gpu_time": 0.20, "config_file": "coco3"},
-            {"job_idx": 3, "job_id": "albef4", "gpu": 3, "learning_rate": 0.1, "model_name": "albef4", "sim_gpu_time": 0.29, "config_file": "coco4"},
-        ],
-        "default_max_epochs": 2,
-        "default_batch_size": 128
     }
-}
-
-def utc_stamp():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
 
 
-def main():
+
     started = time.perf_counter()
     # Global constants
     ROOT_LOG_DIR = "logs"
@@ -190,4 +167,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    for model_name in ["mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"]:
+        main(model_name)

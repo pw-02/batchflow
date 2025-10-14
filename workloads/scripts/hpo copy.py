@@ -4,58 +4,84 @@ import time
 import shlex
 import subprocess
 from datetime import datetime, timezone
-from lightning.pytorch.core.saving import save_hparams_to_yaml
-
-from omegaconf import DictConfig, OmegaConf
-import yaml
 
 from reporting.process_reports import gen_workload_level_report
 
 RESOURCE_LOGGER = "workloads/scripts/resource_logger.py"  # your monitor script
 MONITOR_INTERVAL = "3"  # seconds, as a string
 
+#mobilenetv3_small_075, resnet18, resnet50, resnet34, vgg16, shufflenet_v2_x2_0
+model_name = "mobilenetv3_small_075" #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
+workloads_specs ={
+    "imagenet": {
+        "jobs": [
+            {"job_idx": 0,"job_id": "1", "gpu": 0, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.042516984},
+            {"job_idx": 1, "job_id": "2", "gpu": 1, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.104419951},
+            {"job_idx": 2, "job_id": "3", "gpu": 2, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.33947309},
+            {"job_idx": 3, "job_id": "4", "gpu": 3, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.574980298},
+        ],
+        "default_max_epochs": 1,
+        "default_batch_size": 128},
+    "cifar10": {
+        "jobs": [
+            {"job_idx": 0,"job_id": "mobilenet", "gpu": 0, "learning_rate": 0.1, "model_name": "mobilenetv3_small_075", "sim_gpu_time": 0.0042516984},
+            {"job_idx": 1, "job_id": "resnet18", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.0104419951},
+            {"job_idx": 2, "job_id": "resnet50", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.033947309},
+            {"job_idx": 3, "job_id": "resnet34", "gpu": 3, "learning_rate": 0.1, "model_name": "resnet34", "sim_gpu_time": 0.0574980298},
+        ],
+        "default_max_epochs": 2,
+        "default_batch_size": 128},
+    "openimages": {
+        "jobs": [
+            {"job_idx": 0,"job_id": "vit_b_32", "gpu": 0, "learning_rate": 0.1, "model_name": "vit_b_32", "sim_gpu_time": 0.042516984},
+            {"job_idx": 1, "job_id": "vit_small_patch32_224", "gpu": 1, "learning_rate": 0.1, "model_name": "vit_small_patch32_224", "sim_gpu_time": 0.104419951},
+            {"job_idx": 2, "job_id": "levit_128", "gpu": 2, "learning_rate": 0.1, "model_name": "levit_128", "sim_gpu_time": 0.33947309},
+            {"job_idx": 3, "job_id": "mixer_b32_224", "gpu": 3, "learning_rate": 0.1, "model_name": "mixer_b32_224", "sim_gpu_time": 0.574980298},
+        ],
+        "default_max_epochs": 1,
+        "default_batch_size": 128},
+    "coco": {
+        "jobs": [
+            {"job_idx": 0,"job_id": "albef1", "gpu": 0, "learning_rate": 0.1, "model_name": "albef1", "sim_gpu_time": 0.39, "config_file": "coco1"},
+            {"job_idx": 1, "job_id": "albef2", "gpu": 1, "learning_rate": 0.1, "model_name": "albef2", "sim_gpu_time": 0.22, "config_file": "coco2"},
+            {"job_idx": 2, "job_id": "albef3", "gpu": 2, "learning_rate": 0.1, "model_name": "albef3", "sim_gpu_time": 0.20, "config_file": "coco3"},
+            {"job_idx": 3, "job_id": "albef4", "gpu": 3, "learning_rate": 0.1, "model_name": "albef4", "sim_gpu_time": 0.29, "config_file": "coco4"},
+        ],
+        "default_max_epochs": 2,
+        "default_batch_size": 128
+    }
+}
+
 def utc_stamp():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
 
-def load_batchflow_cfg(config_path: str) -> DictConfig:
-        """Load a saved batchflow_config.yaml as a Hydra-style DictConfig."""
-        with open(config_path, "r") as f:
-            raw_cfg = yaml.safe_load(f)
-        return OmegaConf.create(raw_cfg)  # gives you a DictConfig
 
-def main(model_name):
+def main():
     started = time.perf_counter()
-
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "hpo"
-    WORKLOAD = "imagenet" #cifar10, imagenet
-    DATALOADER = "batchflow"  # batchflow, coordl, torch, tensorsocket
-    DEFAULT_BATCH_SIZE = 128
-    DEFAULT_MAX_EPOCHS = 1
+    WORKLOAD = "imagenet" #cifar10, imagenet, openimages, coco
+    DATALOADER = "torch"  # tensorsocket, disdl, coordl, torch
+    DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
+    DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
     DEFAULT_SEED = 42
     SIMULATED_GPU_MODE = False  # True for quick testing/debugging, False for real training
-    MODEL_NAME = model_name #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
-    MODEL_GPU_TIME = 0.042516984
     NUM_TORCH_WORKERS = 8
     # Define jobs with only differing params
-    jobs = [
-        {"job_id": 0, "gpu": 0, "learning_rate": 0.1, "model_name": MODEL_NAME, "sim_gpu_time": MODEL_GPU_TIME},
-        {"job_id": 1, "gpu": 1, "learning_rate": 0.1, "model_name": MODEL_NAME, "sim_gpu_time": MODEL_GPU_TIME},
-        {"job_id": 2, "gpu": 2, "learning_rate": 0.1, "model_name": MODEL_NAME, "sim_gpu_time": MODEL_GPU_TIME},
-        {"job_id": 3, "gpu": 3, "learning_rate": 0.1, "model_name": MODEL_NAME, "sim_gpu_time": MODEL_GPU_TIME},
-    ]
+    jobs: list = workloads_specs[WORKLOAD]["jobs"]
+
+    if DATALOADER == 'tensorsocket':
+        #add in an extra job for the producer
+        if WORKLOAD == "coco":
+            jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 3, "learning_rate": 0.1, "model_name": "albef4", "sim_gpu_time": 0.39, "config_file": "coco4"})
+        else:
+            jobs.insert(0, {"job_idx": -1,"job_id": "producer", "gpu": 0, "learning_rate": 0.1, "model_name": jobs[0]['model_name'], "sim_gpu_time": 0.0})
 
     # Create global log directory with timestamp
     start_timestamp = utc_stamp()
-    base_log_dir = os.path.join(ROOT_LOG_DIR, WORKLOAD, WORKLOAD_TYPE, DATALOADER, MODEL_NAME, start_timestamp)
+    base_log_dir = os.path.join(ROOT_LOG_DIR, WORKLOAD, WORKLOAD_TYPE, DATALOADER, start_timestamp, jobs[1]['model_name'])
     os.makedirs(base_log_dir, exist_ok=True)
-
-    if DATALOADER == "batchflow":
-        bf_config = load_batchflow_cfg("batchflow/conf/config.yaml")
-        save_hparams_to_yaml(os.path.join(base_log_dir, "batchflowh.yaml"), bf_config)
-
-
 
     # Start resource logging/heartbeat processes ---
     python_cmd = sys.executable
@@ -75,11 +101,11 @@ def main(model_name):
         for job in jobs:
             # Per-job parameters (Hydra overrides must be strings)
             job_params = {
+                "job_idx": job["job_idx"],
                 "job_id": str(job["job_id"]),
                 # IMPORTANT: we set CUDA_VISIBLE_DEVICES per-process, so the visible GPU is index 0 in that child.
                 # Keep gpu_id=0 inside the process to avoid mismatches.
                 # "gpu_id": "0",
-                "gpu_id": job["gpu"],
                 "seed": str(DEFAULT_SEED),
                 "model_name": job["model_name"],
                 "learning_rate": str(job.get("learning_rate", 0.1)),
@@ -95,16 +121,34 @@ def main(model_name):
                 "workloads/run.py",
                 *(f"workload.{k}={v}" for k, v in job_params.items()),
                 f"dataloader={DATALOADER}",
-                f"dataloader.num_torch_workers={NUM_TORCH_WORKERS}",
-                f"log_dir={base_log_dir}",
-                f"num_jobs={len(jobs)}",
-                f"workload={WORKLOAD}",
-                f"simulation_mode={SIMULATED_GPU_MODE}"
+                f"log_dir={base_log_dir}/{job['job_id']}",
+                f"num_jobs={len(jobs) - (1 if DATALOADER=='tensorsocket' else 0)}",  # exclude producer from num_jobs
+                f"simulation_mode={SIMULATED_GPU_MODE}",
+                f"dataloader.num_torch_workers={NUM_TORCH_WORKERS}"
             ]
 
+            if WORKLOAD == "coco":
+                config_file = job.get("config_file", None)
+                cmd.append(f"workload={config_file}")
+            else:
+                f"workload={WORKLOAD}",
+
+
+
+
+            if DATALOADER == 'tensorsocket':
+                if job["job_id"] == "producer":
+                    cmd.append("dataloader.is_producer=True")
+                    # cmd.append("accelerator=cpu")  # force CPU for producer
+                else:
+                    cmd.append("dataloader.is_producer=False")
+            if DATALOADER == 'coordl':
+                cmd.append(f"dataloader.num_jobs={len(jobs)}")
+
             # Per-process env: isolate the assigned GPU
+            
             env = os.environ.copy()
-            env["CUDA_VISIBLE_DEVICES"] = str(job["gpu"])
+            env["CUDA_VISIBLE_DEVICES"] = str(job["gpu"]) if job["job_id"] != "producer" else "0"
             env["HYDRA_FULL_ERROR"] = "1"
 
             print(f"Launching job {job['job_id']} on physical GPU {job['gpu']} with command:\n{shlex.join(cmd)}")
@@ -145,8 +189,5 @@ def main(model_name):
     print("Reports generated successfully. Exiting...")
 
 
-
 if __name__ == "__main__":
-    # for model_name in ["mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"]:
-    #   main(model_name)
-      main("mobilenetv3_small_075")
+    main()
