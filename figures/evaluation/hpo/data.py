@@ -10,6 +10,7 @@ mobilenet_label = "MobileNetV3"
 resnet18_label = "ResNet18"
 resnet50_label = "ResNet50"
 shufflenet_label = "ShuffleNetV2"
+vgg16_label = "VGG16"
 
 hpo_results = {
     mobilenet_label: {"Throughput": {
@@ -39,6 +40,13 @@ hpo_results = {
         tensorsocket_label: 0,
         batchflow_label: 0,
         optimal_label: 31.13901104,
+    }},
+     vgg16_label: {"Throughput": {
+        pytorch_label: 6.48026520790642,
+        coordl_label: 6.4943053878802,
+        tensorsocket_label: 6.4534613362287,
+        batchflow_label: 0,
+        optimal_label: 6.52300752476818,
     }},
 }
 
