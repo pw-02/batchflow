@@ -60,10 +60,10 @@ hpo_results = {
     
        albef_label: {"Throughput": {
         pytorch_label: 0,
-        coordl_label: 0,
+        coordl_label: 4.61875799487009,
         tensorsocket_label: 0,
-        batchflow_label: 0,
-        optimal_label: 16,
+        batchflow_label: 14.4,
+        optimal_label: 14.8605970342096,
     }},
 }
 
