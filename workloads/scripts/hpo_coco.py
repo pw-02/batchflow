@@ -168,5 +168,5 @@ def main(model_name):
 
 if __name__ == "__main__":
     #"mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"
-    for model_name in ["albef1"]:
+    for model_name in ["coco1"]:
         main(model_name)
