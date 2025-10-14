@@ -15,10 +15,10 @@ MONITOR_INTERVAL = "3"  # seconds, as a string
 workloads_specs ={
     "imagenet": {
         "jobs": [
-            {"job_idx": 0,"job_id": "1", "gpu": 0, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.042516984},
-            {"job_idx": 1, "job_id": "2", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.104419951},
-            {"job_idx": 2, "job_id": "3", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.33947309},
-            {"job_idx": 3, "job_id": "4", "gpu": 3, "learning_rate": 0.1, "model_name": "resnet18", "sim_gpu_time": 0.574980298},
+            {"job_idx": 0,"job_id": "1", "gpu": 0, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.042516984},
+            {"job_idx": 1, "job_id": "2", "gpu": 1, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.104419951},
+            {"job_idx": 2, "job_id": "3", "gpu": 2, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.33947309},
+            {"job_idx": 3, "job_id": "4", "gpu": 3, "learning_rate": 0.1, "model_name": "resnet50", "sim_gpu_time": 0.574980298},
         ],
         "default_max_epochs": 1,
         "default_batch_size": 128},
@@ -80,7 +80,7 @@ def main():
 
     # Create global log directory with timestamp
     start_timestamp = utc_stamp()
-    base_log_dir = os.path.join(ROOT_LOG_DIR, WORKLOAD, WORKLOAD_TYPE, DATALOADER, start_timestamp)
+    base_log_dir = os.path.join(ROOT_LOG_DIR, WORKLOAD, WORKLOAD_TYPE, DATALOADER, start_timestamp, jobs[1]['model_name'])
     os.makedirs(base_log_dir, exist_ok=True)
 
     # Start resource logging/heartbeat processes ---
