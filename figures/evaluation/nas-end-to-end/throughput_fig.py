@@ -13,8 +13,9 @@ visual_map_plot = {
     coordl_label: {"color": "#A3B6CE", "hatch": ""},
     tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
     batchflow_label: {"color": "#127A7A", "hatch": ""},
-    ideal_label: {"color": "#555555", "hatch": ""},
     pytorch_label: {"color": "#e0e1e1", "hatch": ""},
+    ideal_label: {"color": "#555555", "hatch": ""},
+
     # tfdata_label: {"color": "#91cf60", "hatch": ""},
 }
 

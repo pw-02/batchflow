@@ -49,19 +49,6 @@ workloads = {
                 }
             },
 
-            "Ideal": {
-                "aggregate_metrics": {
-                    "throughput": 19.5540418137589,
-                    "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 1,
-                    "cache_hit_pct": 0,
-                    "cpu_util": 0,
-                    "gpu_util": 0
-                }
-            },
-
             "BatchFlow": {
                 "aggregate_metrics": {
                     "throughput": 18.0325,
@@ -74,6 +61,19 @@ workloads = {
                     "gpu_util": 76.10
                 }
             },
+                "Ideal": {
+                "aggregate_metrics": {
+                    "throughput": 19.5540418137589,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 1,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
+                }
+            },
+
 
         }
     },
@@ -119,18 +119,7 @@ workloads = {
                     "gpu_util":33.76
                 }
             },
-             "Ideal": {
-                "aggregate_metrics": {
-                    "throughput": 19.0082821543631,
-                    "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 1,
-                    "cache_hit_pct": 0,
-                    "cpu_util": 0,
-                    "gpu_util": 0
-                }
-            },
+           
             "BatchFlow": {
                 "aggregate_metrics": {
                     "throughput": 18.64999465,
@@ -141,6 +130,17 @@ workloads = {
                     "cache_hit_pct": 0,
                     "cpu_util": 51,
                     "gpu_util": 67.84053156146179
+                }
+            },  "Ideal": {
+                "aggregate_metrics": {
+                    "throughput": 19.0082821543631,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 1,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
                 }
             },
  
@@ -188,18 +188,7 @@ workloads = {
                     "gpu_util": 0
                 }
             },  
-             "Ideal": {
-                "aggregate_metrics": {
-                    "throughput": 12.1748922472601,
-                    "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 1,
-                    "cache_hit_pct": 0,
-                    "cpu_util": 0,
-                    "gpu_util": 0
-                }
-            },
+            
             "BatchFlow": {
                 "aggregate_metrics": {
                     "throughput": 11.76470588,
@@ -210,6 +199,18 @@ workloads = {
                     "cache_hit_pct": 80,
                     "cpu_util":  60.86549912434317,
                     "gpu_util": 80.873467600700526
+                }
+            }, 
+            "Ideal": {
+                "aggregate_metrics": {
+                    "throughput": 12.1748922472601,
+                    "cost_efficiency": 0,
+                    "io_stalls_pct": 0,
+                    "prep_stall_pct": 0,
+                    "gpu_time_pct": 1,
+                    "cache_hit_pct": 0,
+                    "cpu_util": 0,
+                    "gpu_util": 0
                 }
             },
 
