@@ -21,7 +21,7 @@ def utc_stamp():
 def main(model_name):
 
     workloads_specs ={
-    "coco": {
+    "coco1": {
         "jobs": [
             {"job_idx": 0,"job_id": "1", "gpu": 0, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.042516984},
             {"job_idx": 1, "job_id": "2", "gpu": 1, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.104419951},
