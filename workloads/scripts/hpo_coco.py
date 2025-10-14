@@ -38,7 +38,7 @@ def main(model_name):
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "hpo"
-    WORKLOAD = "coco" #cifar10, imagenet, openimages, coco
+    WORKLOAD = "coco1" #cifar10, imagenet, openimages, coco
     DATALOADER = "torch"  # tensorsocket, disdl, coordl, torch
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
@@ -168,5 +168,5 @@ def main(model_name):
 
 if __name__ == "__main__":
     #"mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"
-    for model_name in ["coco1"]:
+    for model_name in ["albef1"]:
         main(model_name)
