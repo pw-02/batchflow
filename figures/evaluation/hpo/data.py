@@ -11,7 +11,9 @@ resnet18_label = "ResNet18"
 resnet50_label = "ResNet50"
 shufflenet_label = "ShuffleNetV2"
 vgg16_label = "VGG16"
+albef_label = "ALBEF"
 vit_small_patch32_224_label = "ViT-Small"
+
 hpo_results = {
     mobilenet_label: {"Throughput": {
         pytorch_label: 7.01505044479339,
@@ -54,6 +56,14 @@ hpo_results = {
         tensorsocket_label: 10.5555322018072,
         batchflow_label: 17.7692307692308,
         optimal_label: 18.4937276629987,
+    }},
+    
+       albef_label: {"Throughput": {
+        pytorch_label: 0,
+        coordl_label: 0,
+        tensorsocket_label: 0,
+        batchflow_label: 0,
+        optimal_label: 16,
     }},
 }
 

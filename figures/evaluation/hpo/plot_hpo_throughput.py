@@ -45,7 +45,7 @@ throughput_data = np.array([
 ])
 
 x = np.arange(len(models))
-bar_width = 0.15
+bar_width = 0.18
 
 fig, ax = plt.subplots(figsize=(8, 3.2))
 
@@ -61,10 +61,7 @@ ax.set_xticklabels(models, rotation=0)
 ax.set_ylabel("Throughput (batches/s)")
 ax.set_ylim(bottom=0)
 ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7, zorder=0)
-
-# --- Legend ---
-ax.legend(frameon=True, loc="upper center", ncol=len(loaders),
-          bbox_to_anchor=(0.5, 1.25))
+ax.legend(frameon=True,  loc="upper center", ncol=3)
 
 plt.tight_layout(rect=[0, 0, 1, 0.93])
 plt.savefig("fig_throughput_hpo.pdf", bbox_inches="tight", pad_inches=0.05)
