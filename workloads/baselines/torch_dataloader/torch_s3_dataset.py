@@ -34,7 +34,10 @@ class TorchS3Dataset(torch.utils.data.Dataset):
         self.logger = logger or logging.getLogger(__name__)
         self.transform = transform or T.ToTensor()
         s3_loader = self._init_s3_loader()
-        self.samples = s3_loader.load_openimages_sample_list()
+        if 'openimages' in dataset_dir:
+            self.samples = s3_loader.load_openimages_sample_list()
+        else:
+            self.samples = s3_loader.load_samples()
         self.s3_loader: Optional[ImageFolderS3Loader] = None
 
       # --- helpers ---

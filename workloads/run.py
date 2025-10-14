@@ -160,6 +160,7 @@ def main(cfg: DictConfig):
         train_logger, val_logger = setup_loggers(cfg, job_config)
 
         if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
+            print("training image classifier with torch dataloader")
             torch_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
 
         elif "coco" in job_config.workload_name:
