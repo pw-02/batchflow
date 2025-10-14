@@ -3,21 +3,22 @@ import numpy as np
 from data import workloads
 
 # --- Custom system appearance map ---
+# --- Custom system appearance map ---
 coordl_label = "CoorDL"
 tensorsocket_label = "TensorSocket"
-batchflow_label = "BatchFlow-torch"
+batchflow_label = "BatchFlow"
 pytorch_label = "PyTorch"
-tfdata_label = "tf.data service"
-batchflow_tf_label = "BatchFlow-tf"
+ideal_label = "Ideal"
 
 visual_map_plot = {
     coordl_label: {"color": "#A3B6CE", "hatch": ""},
-    tensorsocket_label: {"color": "#EB9B07", "hatch": ".."},
-    batchflow_label: {"color": "#008080", "hatch": "//"},
-    batchflow_tf_label: {"color": "#555555", "hatch": "\\"},
-    pytorch_label: {"color": "#4575b4", "hatch": "xx"},
-    tfdata_label: {"color": "#91cf60", "hatch": ""},
+    tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
+    batchflow_label: {"color": "#127A7A", "hatch": ""},
+    ideal_label: {"color": "#555555", "hatch": ""},
+    pytorch_label: {"color": "#e0e1e1", "hatch": ""},
+    # tfdata_label: {"color": "#91cf60", "hatch": ""},
 }
+
 
 # --- Matplotlib style for publication ---
 plt.rcParams.update({
@@ -38,6 +39,10 @@ plt.rcParams.update({
 COST_PER_HOUR = 12.24   # USD per hour for EC2 instance
 SECONDS_PER_HOUR = 3600
 
+COST_PER_HOUR_FOR_BATCHFLOW = 12.24 + (2.04 *1) +  3.12
+
+# USD per hour for EC2 instance
+# bar_width = 0.65
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
 fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.8), sharey=True)
@@ -51,9 +56,14 @@ for i, wid in enumerate(workload_ids):
     # Compute cost efficiency (batches per dollar)
     cost_efficiency = []
     for sys in systems:
-        throughput = wdata["dataloader_systems"][sys]["aggregate_metrics"]["throughput"]
-        efficiency = (throughput * SECONDS_PER_HOUR) / COST_PER_HOUR
-        cost_efficiency.append(efficiency)
+        if sys == batchflow_label:
+            throughput = wdata["dataloader_systems"][sys]["aggregate_metrics"]["throughput"]
+            efficiency = (throughput * SECONDS_PER_HOUR) / COST_PER_HOUR_FOR_BATCHFLOW
+            cost_efficiency.append(efficiency)
+        else:
+            throughput = wdata["dataloader_systems"][sys]["aggregate_metrics"]["throughput"]
+            efficiency = (throughput * SECONDS_PER_HOUR) / COST_PER_HOUR
+            cost_efficiency.append(efficiency)
 
     # Bar chart — custom colors & hatches
     x = np.arange(len(systems))
@@ -61,7 +71,8 @@ for i, wid in enumerate(workload_ids):
         props = visual_map_plot.get(sys, {"color": "#999999", "hatch": ""})
         ax.bar(xi, cost_efficiency[systems.index(sys)],
                color=props["color"], hatch=props["hatch"],
-               edgecolor="black", linewidth=2.0)
+               edgecolor="black", linewidth=2.0,
+               )
 
     # --- Axis labels and formatting ---
     ax.set_xticks([np.mean(x)])

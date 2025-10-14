@@ -371,15 +371,15 @@ class WorkerService(worker_pb2_grpc.WorkerServiceServicer):
         elif self.use_any_local_cached_batch and len(self.local_cache) > 0:
             blob = next(iter(self.local_cache.values()))
     
-        elif batch_id in self.fetch_in_progress:
-            wait_start = time.perf_counter()
-            while batch_id not in self.local_cache:
-                if time.perf_counter() - wait_start > 10:
-                    self.logger.warning(f"[Worker] Timeout waiting for batch {batch_id} to be ready")
-                    break
-                time.sleep(0.2)
-            if batch_id in self.local_cache:
-                blob = self.local_cache.get(batch_id)
+        # elif batch_id in self.fetch_in_progress:
+        #     wait_start = time.perf_counter()
+        #     while batch_id not in self.local_cache:
+        #         if time.perf_counter() - wait_start > 10:
+        #             self.logger.warning(f"[Worker] Timeout waiting for batch {batch_id} to be ready")
+        #             break
+        #         time.sleep(0.2)
+        #     if batch_id in self.local_cache:
+        #         blob = self.local_cache.get(batch_id)
 
         if not blob and self.cache_client:
             try:

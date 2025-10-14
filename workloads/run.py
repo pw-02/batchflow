@@ -18,6 +18,7 @@ from workloads.args import (
     BatchFlowConfig
 )
 from workloads.baselines.torch_dataloader.torch_train_image_classifier import torch_train_image_classifier
+from workloads.baselines.torch_dataloader.torch_finetune_retrieval import torch_finetune_retrieval
 from workloads.baselines.batchflow.batchflow_train_image_classifier import batchflow_train_image_classifier
 
 
@@ -160,6 +161,9 @@ def main(cfg: DictConfig):
 
         if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
             torch_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
+
+        elif "coco" in job_config.workload_name:
+            torch_finetune_retrieval(job_config, data_config, logger, train_logger, config=cfg)
     elif job_config.dataloader_name == "batchflow-tf":
 
         raise ValueError("BatchFlow-tf dataloader not implemented yet")

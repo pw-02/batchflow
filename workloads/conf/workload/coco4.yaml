@@ -1,6 +1,6 @@
 # conf/workload/cifar10_single_job.yaml
-name: coco
-job_id: coco
+name: coco4
+job_id: coco4
 job_idx: 0
 seed: null
 

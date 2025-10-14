@@ -5,18 +5,17 @@ from data import workloads
 # --- Custom system appearance map (same colors as throughput plot) ---
 coordl_label = "CoorDL"
 tensorsocket_label = "TensorSocket"
-batchflow_label = "BatchFlow-torch"
+batchflow_label = "BatchFlow"
 pytorch_label = "PyTorch"
-tfdata_label = "tf.data service"
-batchflow_tf_label = "BatchFlow-tf"
+ideal_label = "Ideal"
 
 visual_map_plot = {
-    coordl_label: {"color": "#A3B6CE"},
-    tensorsocket_label: {"color": "#EB9B07"},
-    batchflow_label: {"color": "#008080"},
-    batchflow_tf_label: {"color": "#555555"},
-    pytorch_label: {"color": "#4575b4"},
-    tfdata_label: {"color": "#91cf60"},
+    coordl_label: {"color": "#A3B6CE", "hatch": ""},
+    tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
+    batchflow_label: {"color": "#127A7A", "hatch": ""},
+    ideal_label: {"color": "#555555", "hatch": ""},
+    pytorch_label: {"color": "#e0e1e1", "hatch": ""},
+    # tfdata_label: {"color": "#91cf60", "hatch": ""},
 }
 
 # --- Hatching map for time breakdown components ---

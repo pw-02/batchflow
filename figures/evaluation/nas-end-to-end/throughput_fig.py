@@ -5,18 +5,17 @@ from data import workloads
 # --- Custom system appearance map ---
 coordl_label = "CoorDL"
 tensorsocket_label = "TensorSocket"
-batchflow_label = "BatchFlow-torch"
+batchflow_label = "BatchFlow"
 pytorch_label = "PyTorch"
-tfdata_label = "tf.data service"
-batchflow_tf_label = "BatchFlow-tf"
+ideal_label = "Ideal"
 
 visual_map_plot = {
     coordl_label: {"color": "#A3B6CE", "hatch": ""},
-    tensorsocket_label: {"color": "#EB9B07", "hatch": ".."},
-    batchflow_label: {"color": "#008080", "hatch": "//"},
-    batchflow_tf_label: {"color": "#555555", "hatch": "\\"},
-    pytorch_label: {"color": "#4575b4", "hatch": "xx"},
-    tfdata_label: {"color": "#91cf60", "hatch": ""},
+    tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
+    batchflow_label: {"color": "#127A7A", "hatch": ""},
+    ideal_label: {"color": "#555555", "hatch": ""},
+    pytorch_label: {"color": "#e0e1e1", "hatch": ""},
+    # tfdata_label: {"color": "#91cf60", "hatch": ""},
 }
 
 # --- Matplotlib style for publication ---
@@ -45,6 +44,7 @@ for wid in workload_ids:
         if sys not in ordered_systems:
             ordered_systems.append(sys)
 
+bar_width = 0.6
 # --- Plot each workload ---
 for i, wid in enumerate(workload_ids):
     ax = axes[i]
@@ -60,7 +60,8 @@ for i, wid in enumerate(workload_ids):
     for xi, sys in zip(x, systems):
         props = visual_map_plot.get(sys, {"color": "#999999", "hatch": ""})
         ax.bar(xi, wdata["dataloader_systems"][sys]["aggregate_metrics"]["throughput"],
-               color=props["color"], hatch=props["hatch"], edgecolor="black", linewidth=2.0)
+               color=props["color"], hatch=props["hatch"], edgecolor="black", linewidth=2.0,
+               width=bar_width, zorder=3)
 
     # --- Axis labels and formatting ---
     ax.set_xticks([np.mean(x)])

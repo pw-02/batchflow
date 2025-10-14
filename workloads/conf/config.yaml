@@ -1,7 +1,7 @@
 defaults:
   - _self_
-  - dataloader: batchflow #coordl, batchflow, tensorsocket, torch
-  - workload: imagenet #cifar10, imagenet, openimages, coco
+  - dataloader: torch #coordl, batchflow, tensorsocket, torch
+  - workload: coco1 #cifar10, imagenet, openimages, coco
   - override hydra/job_logging: disabled
   - override hydra/hydra_logging: disabled  
 

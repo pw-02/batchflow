@@ -49,22 +49,22 @@ workloads = {
                 }
             },
 
-            "tf.data service": {
+            "Ideal": {
                 "aggregate_metrics": {
-                    "throughput": 0,
+                    "throughput": 19.5540418137589,
                     "cost_efficiency": 0,
                     "io_stalls_pct": 0,
                     "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
+                    "gpu_time_pct": 1,
                     "cache_hit_pct": 0,
                     "cpu_util": 0,
                     "gpu_util": 0
                 }
             },
 
-            "BatchFlow-torch": {
+            "BatchFlow": {
                 "aggregate_metrics": {
-                    "throughput": 19.0325,
+                    "throughput": 18.0325,
                     "cost_efficiency": 0,
                     "io_stalls_pct": 0.1024,
                     "prep_stall_pct": 0.1203,
@@ -75,18 +75,6 @@ workloads = {
                 }
             },
 
-            "BatchFlow-tf": {
-                "aggregate_metrics": {
-                    "throughput": 0,
-                    "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
-                    "cache_hit_pct": 0,
-                    "cpu_util": 0,
-                    "gpu_util": 0
-                }
-            },
         }
     },
     "W2": {
@@ -131,19 +119,19 @@ workloads = {
                     "gpu_util":33.76
                 }
             },
-             "tf.data service": {
+             "Ideal": {
                 "aggregate_metrics": {
-                    "throughput": 0,
+                    "throughput": 19.0082821543631,
                     "cost_efficiency": 0,
                     "io_stalls_pct": 0,
                     "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
+                    "gpu_time_pct": 1,
                     "cache_hit_pct": 0,
                     "cpu_util": 0,
                     "gpu_util": 0
                 }
             },
-            "BatchFlow-torch": {
+            "BatchFlow": {
                 "aggregate_metrics": {
                     "throughput": 18.64999465,
                     "cost_efficiency": 0,
@@ -155,19 +143,7 @@ workloads = {
                     "gpu_util": 67.84053156146179
                 }
             },
-
-             "BatchFlow-tf": {
-                "aggregate_metrics": {
-                    "throughput": 0,
-                    "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
-                    "cache_hit_pct": 0,
-                    "cpu_util": 0,
-                    "gpu_util": 0
-                }
-            },  
+ 
         }
     },
     "W3": {
@@ -190,65 +166,53 @@ workloads = {
       
             "CoorDL":{
                 "aggregate_metrics":  {
-                    "throughput": 0,
+                    "throughput": 4.55693536454581,
                     "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
-                    "cache_hit_pct": 0,
-                    "cpu_util": 0,
-                    "gpu_util": 0
+                    "io_stalls_pct":0.489028607964799,
+                    "prep_stall_pct": 0.104159074927928,
+                    "gpu_time_pct": 0.406728260573102,
+                    "cache_hit_pct": 0.75,
+                    "cpu_util": 46.55,
+                    "gpu_util": 25.81
                 }
             }, 
             "TensorSocket": {
                 "aggregate_metrics":{
-                    "throughput": 0,
+                    "throughput": 8.29933539289764,
                     "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
+                    "io_stalls_pct": 0.160040109735613,
+                    "prep_stall_pct": 0.100755765016148,
+                    "gpu_time_pct": 0.739204125248239,
                     "cache_hit_pct": 0,
                     "cpu_util": 0,
                     "gpu_util": 0
                 }
             },  
-             "tf.data service": {
+             "Ideal": {
                 "aggregate_metrics": {
-                    "throughput": 0,
+                    "throughput": 12.1748922472601,
                     "cost_efficiency": 0,
                     "io_stalls_pct": 0,
                     "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
+                    "gpu_time_pct": 1,
                     "cache_hit_pct": 0,
                     "cpu_util": 0,
                     "gpu_util": 0
                 }
             },
-            "BatchFlow-torch": {
+            "BatchFlow": {
                 "aggregate_metrics": {
-                    "throughput": 0,
+                    "throughput": 11.76470588,
                     "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
-                    "cache_hit_pct": 0,
-                    "cpu_util": 0,
-                    "gpu_util": 0
+                    "io_stalls_pct": 0.0846,
+                    "prep_stall_pct": 0.0625,
+                    "gpu_time_pct": 0.8529,
+                    "cache_hit_pct": 80,
+                    "cpu_util":  60.86549912434317,
+                    "gpu_util": 80.873467600700526
                 }
             },
 
-             "BatchFlow-tf": {
-                "aggregate_metrics": {
-                    "throughput": 0,
-                    "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
-                    "cache_hit_pct": 0,
-                    "cpu_util": 0,
-                    "gpu_util": 0
-                }
-            },  
         }
     }
 }

@@ -505,18 +505,18 @@ class PrefetchSim:
 if __name__ == "__main__":
     # Global experiment settings
     USE_LOGGING = False
-    NUM_BATCHES = 1000
-    NUM_WORKERS = 2
+    NUM_BATCHES = 8450 * 60
+    NUM_WORKERS = 1
     MAX_BUFFER_SIZE = NUM_WORKERS * 2
     START_TIME = 0.0
-    DEFAULT_CAPACITY = 25
+    DEFAULT_CAPACITY = 1545.362285714286 #approx 20% of total batches
 
     # Job definitions
     JOB_SPECS = {
-        "MOBILENET": {"processing_speed": 0.05, "start_time": START_TIME},
-        "RESNET18":  {"processing_speed": 0.10, "start_time": START_TIME},
-        "RESNET50":  {"processing_speed": 0.30, "start_time": START_TIME},
-        "VGG16": {"processing_speed": 0.60, "start_time": START_TIME},
+        "MOBILENET": {"processing_speed": 0.139754972, "start_time": START_TIME},
+        "RESNET18":  {"processing_speed": 0.133107307, "start_time": 5.0},
+        "RESNET50":  {"processing_speed": 0.371710395, "start_time": 10.0},
+        "VGG16": {"processing_speed": 0.61777919, "start_time": 20.0},
     }
 
     def run_and_report(policy: str, capacity: Optional[int]):        
@@ -529,8 +529,8 @@ if __name__ == "__main__":
 
         cache = Cache(
             capacity=capacity,
-            hit_time=0.1,
-            miss_time=2.0,
+            hit_time=0.069172169,
+            miss_time=0.400639881,
             jobs=jobs,
             policy=policy,
             log=USE_LOGGING,
@@ -546,16 +546,16 @@ if __name__ == "__main__":
         print(f"Cache used: {results['max_cache_capacity_used']} / {cache.capacity or '∞'}")
         print(f"Total hits/misses: {results['hits']} / {results['misses']}")
 
-        print("Per-job throughput:")
-        for jid, thr in results["per_job_throughput"].items():
-            print(f"  {jid:<10} {thr:.2f} (ideal {1.0 / JOB_SPECS[jid]['processing_speed']:.2f})")
+        # print("Per-job throughput:")
+        # for jid, thr in results["per_job_throughput"].items():
+        #     print(f"  {jid:<10} {thr:.2f} (ideal {1.0 / JOB_SPECS[jid]['processing_speed']:.2f})")
 
-        print("Per-job cache stats:")
-        for jid, (hits, misses) in results["per_job_cache_hit_misses"].items():
-            print(f"  {jid:<10} hits={hits}  misses={misses}")
+        # print("Per-job cache stats:")
+        # for jid, (hits, misses) in results["per_job_cache_hit_misses"].items():
+        #     print(f"  {jid:<10} hits={hits}  misses={misses}")
 
     # ---------------- Benchmark runs ----------------
     print("\n=== Policy Sweep ===")
-    for policy in ["lru", "stall-aware"]:   # adjust list as needed
+    for policy in ["lru", "fifo", "random", "lfu", "stall-aware"]:   # adjust list as needed
         run_and_report(policy, capacity=DEFAULT_CAPACITY)
 
