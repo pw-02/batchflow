@@ -11,7 +11,7 @@ RESOURCE_LOGGER = "workloads/scripts/resource_logger.py"  # your monitor script
 MONITOR_INTERVAL = "3"  # seconds, as a string
 
 #mobilenetv3_small_075, resnet18, resnet50, resnet34, vgg16, shufflenet_v2_x2_0
-model_name = "resnet50" #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
+model_name = "mobilenetv3_small_075" #to test: mobilenetv3_small_075, resnet18, resnet50, vgg16, shufflenet_v2_x2_0
 workloads_specs ={
     "imagenet": {
         "jobs": [
