@@ -18,7 +18,7 @@ hpo_results = {
         coordl_label: 7.28797720225152,
         tensorsocket_label: 10.5705794145473,
         batchflow_label: 0,
-        optimal_label: 28.8225904703047,
+        optimal_label: 26.8225904703047,
     }},
     resnet18_label: {"Throughput": {
         pytorch_label: 7.02408633907227,
@@ -50,10 +50,10 @@ hpo_results = {
     }},
        vit_small_patch32_224_label: {"Throughput": {
         pytorch_label: 6.51012351183651,
-        coordl_label: 0,
-        tensorsocket_label: 0,
+        coordl_label: 7.29992554373807,
+        tensorsocket_label: 10.5555322018072,
         batchflow_label: 0,
-        optimal_label: 0,
+        optimal_label: 18.4937276629987,
     }},
 }
 
