@@ -21,7 +21,7 @@ def utc_stamp():
 def main(model_name):
 
     workloads_specs ={
-    "coco1": {
+    "coco": {
         "jobs": [
             {"job_idx": 0,"job_id": "1", "gpu": 0, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.042516984},
             {"job_idx": 1, "job_id": "2", "gpu": 1, "learning_rate": 0.1, "model_name": model_name, "sim_gpu_time": 0.104419951},
@@ -38,7 +38,7 @@ def main(model_name):
     # Global constants
     ROOT_LOG_DIR = "logs"
     WORKLOAD_TYPE = "hpo"
-    WORKLOAD = "coco1" #cifar10, imagenet, openimages, coco
+    WORKLOAD = "coco" #cifar10, imagenet, openimages, coco
     DATALOADER = "torch"  # tensorsocket, disdl, coordl, torch
     DEFAULT_BATCH_SIZE = workloads_specs[WORKLOAD]["default_batch_size"]
     DEFAULT_MAX_EPOCHS = workloads_specs[WORKLOAD]["default_max_epochs"]
@@ -168,5 +168,5 @@ def main(model_name):
 
 if __name__ == "__main__":
     #"mobilenetv3_small_075", "resnet18", "resnet50", "vgg16", "shufflenet_v2_x2_0"
-    for model_name in ["albef1"]:
+    for model_name in ["albef_retrieval"]:
         main(model_name)
