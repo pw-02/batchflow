@@ -84,7 +84,7 @@ def main(model_name):
                 # Keep gpu_id=0 inside the process to avoid mismatches.
                 # "gpu_id": "0",
                 "seed": str(DEFAULT_SEED),
-                "model_name": job["model_name"],
+                # "model_name": job["model_name"],
                 "learning_rate": str(job.get("learning_rate", 0.1)),
                 "batch_size": str(DEFAULT_BATCH_SIZE),
                 "max_epochs": str(DEFAULT_MAX_EPOCHS),
