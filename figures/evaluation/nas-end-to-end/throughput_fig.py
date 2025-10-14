@@ -45,7 +45,7 @@ for wid in workload_ids:
         if sys not in ordered_systems:
             ordered_systems.append(sys)
 
-bar_width = 0.6
+bar_width = 0.65
 # --- Plot each workload ---
 for i, wid in enumerate(workload_ids):
     ax = axes[i]

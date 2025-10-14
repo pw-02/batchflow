@@ -43,6 +43,13 @@ plt.rcParams.update({
 
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
+
+#remove ideal from workload systems
+for wid in workload_ids:
+    if "Ideal" in workloads[wid]["dataloader_systems"]:
+        del workloads[wid]["dataloader_systems"]["Ideal"]
+
+
 fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.8), sharey=True)
 
 # --- Plot each workload ---
@@ -57,7 +64,7 @@ for i, wid in enumerate(workload_ids):
     gpu_vals = [wdata["dataloader_systems"][s]["aggregate_metrics"]["gpu_time_pct"] * 100 for s in systems]
 
     x = np.arange(len(systems))
-    # bar_width = 0.6
+    bar_width = 0.65
 
     # Stacked bars (colored by system, hatched by component)
     for xi, sys in zip(x, systems):

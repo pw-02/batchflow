@@ -153,11 +153,11 @@ workloads = {
         "dataloader_systems": {
             "PyTorch": {
                 "aggregate_metrics": {
-                    "throughput": 0,
+                    "throughput": 4.196820091,
                     "cost_efficiency": 0,
-                    "io_stalls_pct": 0,
-                    "prep_stall_pct": 0,
-                    "gpu_time_pct": 0,
+                    "io_stalls_pct": 0.355166246533284,
+                    "prep_stall_pct": 0.236865948903183,
+                    "gpu_time_pct": 0.407865697764353,
                     "cache_hit_pct": 0,
                     "cpu_util": 0,
                     "gpu_util": 0

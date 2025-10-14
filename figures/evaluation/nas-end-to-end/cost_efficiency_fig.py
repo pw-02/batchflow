@@ -42,11 +42,14 @@ SECONDS_PER_HOUR = 3600
 COST_PER_HOUR_FOR_BATCHFLOW = 12.24 + (2.04 *1) +  3.12
 
 # USD per hour for EC2 instance
-# bar_width = 0.65
+bar_width = 0.65
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
 fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.8), sharey=True)
-
+#remove ideal from workload systems
+for wid in workload_ids:
+    if "Ideal" in workloads[wid]["dataloader_systems"]:
+        del workloads[wid]["dataloader_systems"]["Ideal"]
 # --- Plot each workload ---
 for i, wid in enumerate(workload_ids):
     ax = axes[i]
