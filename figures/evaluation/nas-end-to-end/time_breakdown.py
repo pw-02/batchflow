@@ -50,7 +50,7 @@ for wid in workload_ids:
         del workloads[wid]["dataloader_systems"]["Ideal"]
 
 
-fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.8), sharey=True)
+fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.5), sharey=True)
 
 # --- Plot each workload ---
 for i, wid in enumerate(workload_ids):
@@ -82,7 +82,7 @@ for i, wid in enumerate(workload_ids):
                 hatch=hatch,
                 edgecolor="black",
                 linewidth=2.0,
-                # width=bar_width,
+                width=bar_width,
             )
             base += vals[systems.index(sys)]
 

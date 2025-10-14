@@ -45,7 +45,8 @@ COST_PER_HOUR_FOR_BATCHFLOW = 12.24 + (2.04 *1) +  3.12
 bar_width = 0.65
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
-fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.8), sharey=True)
+
+fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.5), sharey=True)
 #remove ideal from workload systems
 for wid in workload_ids:
     if "Ideal" in workloads[wid]["dataloader_systems"]:
@@ -69,12 +70,14 @@ for i, wid in enumerate(workload_ids):
             cost_efficiency.append(efficiency)
 
     # Bar chart — custom colors & hatches
+    bar_width = 0.6
     x = np.arange(len(systems))
     for xi, sys in zip(x, systems):
         props = visual_map_plot.get(sys, {"color": "#999999", "hatch": ""})
         ax.bar(xi, cost_efficiency[systems.index(sys)],
                color=props["color"], hatch=props["hatch"],
                edgecolor="black", linewidth=2.0,
+                width=bar_width
                )
 
     # --- Axis labels and formatting ---

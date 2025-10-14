@@ -36,7 +36,7 @@ plt.rcParams.update({
 
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
-fig, axes = plt.subplots(1, 3, figsize=(10.6, 2.8), sharey=True)
+fig, axes = plt.subplots(1, 3, figsize=(10.3, 2.5), sharey=True)
 
 # Collect the *exact* system order as they appear
 ordered_systems = []
@@ -45,7 +45,7 @@ for wid in workload_ids:
         if sys not in ordered_systems:
             ordered_systems.append(sys)
 
-bar_width = 0.65
+bar_width = 0.60
 # --- Plot each workload ---
 for i, wid in enumerate(workload_ids):
     ax = axes[i]
