@@ -22,84 +22,126 @@ from batchflow.protos import worker_pb2
 # ------------- Batch Manager Service -------------
 class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def __init__(self, 
-                 dataset_cfg: DatasetConfig,
-                 cache_cfg: CacheConfig,
-                 logger: logging.Logger): 
+                 dataset_config: DatasetConfig,
+                 cache_config: CacheConfig,
+                 logger: logging.Logger):
         
         self.logger = logger
-        self.cache_cfg = cache_cfg
-    
-        # NEW: dynamic worker registry
-        self.worker_registry = {}
-
+        self.cache_config = cache_config
         self.batch_manager = BatchManager(
             logger=logger,
-            dataset_cfg=dataset_cfg,
-            cache_cfg=cache_cfg,
+            dataset_cfg=dataset_config,
+            cache_cfg=cache_config,
         )
-        self.lock = Lock()
-        
-    def WorkerHeartbeat(self, request, context):
+
+    def JobCreate(self, request, context):
         try:
-            self.logger.info(
-                f"[Dispatcher] Heartbeat from {request.worker_address} "
-                f"({request.num_workers} workers)"
-            )
-
-            # update worker registry
-            self.worker_registry[request.worker_address] = {
-                "num_workers": request.num_workers,
-                "last_seen": int(time.time() * 1000),
-            }
-
-            # Tell batch manager to refresh WorkerClients from registry
-            self.batch_manager.update_workers(self.worker_registry)
-            return empty_pb2.Empty()
-
+            job_name = request.job_name
+            pipeline_name = request.pipeline_name
+            job_id = self.batch_manager.register_job(job_name=job_name)
         except Exception as e:
-            self.logger.error(f"Error handling worker heartbeat: {e}", exc_info=True)
-            context.set_details(str(e))
-            context.set_code(grpc.StatusCode.INTERNAL)
-            return empty_pb2.Empty()
+            msg = f"Failed to create job: {e}"
+            self.logger.error(msg, exc_info=True)
+            return pb.JobCreateResponse(job=None, message=msg)
 
-    def RegisterJob(self, request, context):
-        with self.lock:
-            try:
-               job_id = self.batch_manager.register_job()
-            except Exception as e:
-                msg = f"Failed to register job: {e}"
-                self.logger.error(msg, exc_info=True)
-                return pb.RegisterJobResponse(job_id=None, error_message=msg)
-            self.logger.info(f"Registered job {job_id}")
-            return pb.RegisterJobResponse(job_id=job_id, error_message="")
-        
+        self.logger.info(f"Job created successfully: id={job_id}, name={job_name}, pipeline={pipeline_name}")
+
+        return pb.JobCreateResponse(job=pb.Job(id=job_id, name=job_name), message="")
+    
+
     def GetDatasetInfo(self, request, context):
         try:
-            dataset_info = self.batch_manager.dataset.get_details()
+            name = request.dataset_name
+            dataset_info = self.batch_manager.dataset.get_details(name=name)
             if not dataset_info:
                 msg = "Dataset information is not available."
                 self.logger.warning(msg)
-                return pb.DatasetInfo(name="", location="", num_samples=0, num_batches=0, cache_host="", cache_port=0, preprocesing_pipeline="")
-            return pb.DatasetInfo(
-                name=dataset_info["name"],
-                location=dataset_info["path"],
-                num_samples=dataset_info["num_samples"],
-                num_batches=dataset_info["num_batches"],
-                transform_pipeline=dataset_info["transform_pipeline"],
-                use_compression=dataset_info["use_compression"],
+                return pb.DatasetInfoResponse(dataset=None, message=msg)
 
+            return pb.DatasetInfoResponse(
+                dataset=pb.DatasetInfo(
+                    name=dataset_info["name"],
+                    path=dataset_info["path"],
+                    batch_size=dataset_info["batch_size"],
+                    num_partitions=dataset_info["num_partitions"],
+                    shuffle=dataset_info["shuffle"],
+                    drop_last=dataset_info["drop_last"],
+                    num_samples=dataset_info["num_samples"],
+                    num_batches=dataset_info["num_batches"],
+                    transform_pipeline=dataset_info["transform_pipeline"],
+                    use_compression=dataset_info["use_compression"]
+                ), message=""
             )
         except Exception as e:
             self.logger.error(f"Error retrieving dataset info: {e}", exc_info=True)
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
-            return pb.DatasetInfo(name="", location="", num_samples=0, num_batches=0, cache_host="", cache_port=0, preprocesing_pipeline="")
+            return pb.DatasetInfoResponse(dataset=None, message=str(e))
+    
+    def JobNextBatch(self, request, context):
+        job_id = request.job_id
+        try:
+            next_batch = self.batch_manager.select_batch_for_job(job_id)
+            if not next_batch:
+                return pb.JobNextBatchResponse(
+                    batch=None,
+                    cache_endpoint=None,
+                    message="No more batches available"
+                )
+
+            if getattr(self, "cache_config", None) and self.cache_config.use_cache:
+                cache_endpoint = pb.CacheEndpoint(
+                    host=self.cache_config.cache_host or "",
+                    port=self.cache_config.cache_port or 0
+                )
+            else:
+                cache_endpoint = None
+
+            pb_batch = pb.Batch(
+                batch_id=next_batch.batch_id,
+                samples=[
+                    pb.Sample(path=s.path, label=s.label)
+                    for s in next_batch.samples
+                ],
+                cache_status=pb.BatchCacheStatus.Value(next_batch.cache_status.name)
+            )
+
+            return pb.JobNextBatchResponse(
+                batch=pb_batch,
+                cache_endpoint=cache_endpoint,
+                message=""
+            )
+
+        except Exception as e:
+            self.logger.error(f"Error retrieving next batch for job {job_id}: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return pb.JobNextBatchResponse(
+                batch=None,
+                cache_endpoint=None,
+                message=str(e)
+            )
         
+
+
+    def JobAcknowledgeBatch(self, request, context):
+        job_id = request.job_id
+        batch_id = request.batch_id
+
+        self.logger.info(f"[Job {job_id}] completed Batch {batch_id}")
+        # Mark batch as acknowledged in job manager
+        self.batch_manager.mark_batch_acknowledged_by_job(job_id, batch_id)
+        return empty_pb2.Empty()
+
+
+
+
+
+
 
         
     # Normal path: trainer consumed the batch successfully
-    def NotifyBatchConsumed(self, request, context):
-        
+    def NotifyJobConsumedBatch(self, request, context):
         job_id = request.job_id
         batch_id = request.batch_id
         worker_address = request.worker_address
@@ -141,55 +183,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return empty_pb2.Empty()
 
-    def GetNextBatch(self, request, context):
-        try:
-            self.logger.debug(f"Received request for next batch for job {request.job_id}")
-            next_batch, dataset_prefix, transform_pipeline_json, use_compression = self.batch_manager.assign_next_batch_to_job(request.job_id)
-
-            if next_batch is not None:
-                  # Build response with batch metadata
-                return pb.NextBatchResponse(
-                    batch=pb.Batch(
-                            batch_id=next_batch.batch_id,
-                            samples=[pb.Sample(uri=s[0], label=s[1]) for s in next_batch.samples],
-                            transform_pipeline=transform_pipeline_json,
-                            cache_status=next_batch.cache_status.name  # Convert enum to string
-                        ),
-                    dataset_path=dataset_prefix,
-                    use_compression=use_compression,
-                    worker_address=next_batch.assigned_worker,  
-                    redis_host=self.cache_cfg.cache_host or "",
-                    redis_port=str(self.cache_cfg.cache_port) or "",
-                    error_message=""
-                )   
-            else:
-                # No batch could be assigned
-                self.logger.warning(f"No batch available for job {request.job_id}")
-
-                return pb.NextBatchResponse(
-                    batch = None,
-                    dataset_path="",
-                    use_compression=False,
-                    worker_address="",
-                    redis_host=self.cache_cfg.cache_host or "",
-                    redis_port=str(self.cache_cfg.cache_port) or "",
-                    error_message="No batch available for the requested job." 
-                )
-
-        except Exception as e:
-            self.logger.error(f"Error in GetNextBatch for job {request.job_id}: {e}", exc_info=True)
-            context.set_details(str(e))
-            context.set_code(grpc.StatusCode.INTERNAL)
-            return pb.NextBatchResponse(
-                    batch = None,
-                    dataset_path="",
-                    use_compression=False,
-                    worker_address="",
-                    redis_host=self.cache_cfg.cache_host or "",
-                    redis_port=str(self.cache_cfg.cache_port) or "",
-                    error_message="No batch available for the requested job." 
-                )
-
+   
     
     def RequestEviction(self, request, context):
         batch_id = request.batch_id
@@ -279,31 +273,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return empty_pb2.Empty()
 
-    # def PrepareBatchForJobResult(self, request, context):
-    #     worker_address = request.worker_id
-    #     batch_id = request.batch_id
-    #     cache_status = request.cache_status
-
-    #     try:
-    #         status_str = worker_pb2.CacheStatus.Name(cache_status)
-        
-    #         # Update internal batch manager state
-    #         self.batch_manager.notify_is_batched_cached(
-    #             batch_id=batch_id,
-    #             is_cached=status_str == 'CACHED',
-    #             worker_address=worker_address
-    #         )
-    #         return empty_pb2.Empty()
-    #     except Exception as e:
-    #         self.logger.error(f"[Dispatcher] Error handling PrepareBatchForJobResult: {e}", exc_info=True)
-    #         context.set_details(str(e))
-    #         context.set_code(grpc.StatusCode.INTERNAL)
-    #         return empty_pb2.Empty()
-
-
-
-        
-    
+ 
 
 def load_all_datasets():
     script_dir = os.path.dirname(os.path.abspath(__file__))

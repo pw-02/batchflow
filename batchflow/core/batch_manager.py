@@ -14,7 +14,8 @@ from batchflow.core.prefetch_manager import PrefetchManager
 from batchflow.client.worker_client import WorkerClient
 from batchflow.core.utils import DebugLock
 import time
-from batchflow.protos import worker_pb2
+from threading import RLock  # RLock allows re-entrant acquisition safely
+
 
 # -------- BATCH MANAGER ----------
 class BatchManager:
@@ -23,23 +24,17 @@ class BatchManager:
                  dataset_cfg: Optional[DatasetConfig] = None,
                  cache_cfg: Optional[CacheConfig] = None,
                  simulated_cache: SimulatedCache = None,
-                 simulated_dataset: BatchFlowSimulatedDataset = None,
-                 cache_policy='benefit_aware'):
+                 simulated_dataset: BatchFlowSimulatedDataset = None):
+        """Initialize BatchManager with dataset and cache configurations."""    
+        self._jobs_lock = DebugLock("jobs_lock", logger)
+        self._batches_lock = DebugLock("batches_lock", logger)
 
         self.logger: logging.Logger = logger
         self.jobs: Dict[str, DLTrainingJob] = {}
-        self.max_sampling_lookahead = dataset_cfg.max_sampling_lookahead
-        self.consider_bottleneck_sensitivity = dataset_cfg.consider_bottleneck_sensitivity
-        self.use_dynamic_partition_scheduling = dataset_cfg.use_dynamic_partition_scheduling
-        self.use_prefetching = dataset_cfg.use_prefetching
-
-        # Cache state
-        self.cache_cfg: CacheConfig = cache_cfg
-
-        # Worker state
-        self.worker_clients: Dict[str, WorkerClient] = {}   # "host:port" -> WorkerClient
-        self.worker_loads: Dict[str, int] = {}              # "host:port" -> outstanding tasks
-
+        self.batch_id_to_batch: Dict[str, Batch] = {}
+        self.latest_epoch_id = -1
+        self.partitioned_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {}
+       
         # Dataset setup
         if dataset_cfg is None and simulated_dataset is not None:
             self.dataset = simulated_dataset
@@ -58,309 +53,196 @@ class BatchManager:
                 logger=self.logger
             )
 
-        # Cache setup
-        if self.cache_cfg.use_cache:
-
-            if self.cache_cfg.cache_host is None or self.cache_cfg.cache_port is None:
-                if simulated_cache is None:
-                    raise ValueError("Cache host/port not provided and no simulated cache given.")
-                self.cache_manager = CacheManager(base_cache=simulated_cache,
-                                                  policy=self.cache_cfg.cache_policy,
-                                                  logger=self.logger)
-            else:
-                redis_client = redis.StrictRedis(host=self.cache_cfg.cache_host, port=self.cache_cfg.cache_port)
-                self.cache_manager = CacheManager(base_cache=redis_client,
-                                                  policy=self.cache_cfg.cache_policy,
-                                                  logger=self.logger)
-        else:
-            self.cache_manager = None
-        # State
-        self.latest_epoch_id = 0
-        self.partition_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {}
-        self.batch_id_to_batch: Dict[str, Batch] = {}
-        self.global_lock = DebugLock("BatchManager.global_lock", self.logger)
-
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name}({self.dataset.path})")
-
-        # Prefetch manager if enabled
-        self.prefetch_manager = None
-        self.prefetch_manager = PrefetchManager(
-                partition_epoch_batches=self.partition_epoch_batches,
-                batch_id_to_batch=self.batch_id_to_batch,
-                dataset=self.dataset,
-                cache_manager=self.cache_manager,
-                jobs=self.jobs,
-                logger=self.logger
-            )
-        self.prefetch_manager.start(warmup_batches=0)
-            
-        # Create initial batches
+         # Create initial batches for the first epoch
         self._sample_batches_for_epoch()
 
-    def update_workers(self, worker_registry: Dict[str, dict], alive_cutoff_ms: int = 120_000):
-        """Refresh worker clients based on heartbeat registry."""
-        now = int(time.time() * 1000)
-        alive_cutoff = alive_cutoff_ms
-
-        # Add/update alive workers
-        for addr, info in worker_registry.items():
-            if now - info["last_seen"] > alive_cutoff:
-                continue
-            if addr not in self.worker_clients:
-                host, port = addr.split(":")
-                client = WorkerClient(host, int(port), info["num_workers"])
-                self.worker_clients[addr] = client
-                self.worker_loads[addr] = 0
-                self.logger.info(f"[BatchManager] Registered worker {addr} ({info['num_workers']} slots)")
-
-        # Remove dead workers
-        for addr in list(self.worker_clients.keys()):
-            if addr not in worker_registry or now - worker_registry[addr]["last_seen"] > alive_cutoff:
-                self.logger.warning(f"[BatchManager] Removing dead worker {addr}")
-                self.worker_clients.pop(addr, None)
-                self.worker_loads.pop(addr, None)
-            
-    # -------- Dataset / Batch creation --------
     def _sample_batches_for_epoch(self):
-        """Generate batches for a new epoch and register them."""
-        self.logger.info(f"Sampling batches for epoch {self.latest_epoch_id}")
+        self.latest_epoch_id += 1
+        epoch_id = self.latest_epoch_id
+        self.logger.info(f"Sampling batches for epoch {epoch_id}")
+
+        new_batch_map: Dict[str, Batch] = {}
+        new_partition_map: Dict[Tuple[int, int], List[Batch]] = {}
         epoch_batch_idx = 0
+
         for partition_id, indices in enumerate(self.dataset.partitions):
-            indices = list(indices)
+            idxs = list(indices)
             if self.dataset.shuffle:
-                random.shuffle(indices)
+                random.shuffle(idxs)
 
             if self.dataset.drop_last:
-                num_batches = len(indices) // self.dataset.batch_size
+                num_batches = len(idxs) // self.dataset.batch_size
             else:
-                num_batches = (len(indices) + self.dataset.batch_size - 1) // self.dataset.batch_size
+                num_batches = (len(idxs) + self.dataset.batch_size - 1) // self.dataset.batch_size
 
-            batches = []
+            part_batches: List[Batch] = []
             for part_batch_idx in range(num_batches):
                 start = part_batch_idx * self.dataset.batch_size
-                batch_indices = indices[start:start + self.dataset.batch_size]
+                batch_indices = idxs[start:start + self.dataset.batch_size]
                 if not batch_indices:
                     continue
                 if self.dataset.drop_last and len(batch_indices) < self.dataset.batch_size:
                     continue
 
-                batch_id = f"e{self.latest_epoch_id}_p{partition_id}_b{epoch_batch_idx}"
+                batch_id = f"e{epoch_id}_p{partition_id}_b{epoch_batch_idx}"
                 samples = self.dataset.get_samples(batch_indices)
-                batch = Batch(batch_id, self.latest_epoch_id, partition_id, batch_indices, samples)
-
-                self.batch_id_to_batch[batch_id] = batch
-                batches.append(batch)
+                b = Batch(batch_id, samples)
+                new_batch_map[batch_id] = b
+                part_batches.append(b)
                 epoch_batch_idx += 1
 
-            self.partition_epoch_batches[(self.latest_epoch_id, partition_id)] = batches
+            new_partition_map[(epoch_id, partition_id)] = part_batches
 
-        self.latest_epoch_id += 1
+        # Publish atomically
+        with self._batches_lock:
+            self.batch_id_to_batch.update(new_batch_map)
+            for k, v in new_partition_map.items():
+                self.partitioned_epoch_batches[k] = v
+
 
     # -------- Job Management --------
-    def register_job(self, job_id: Optional[str] = None) -> str:
-        """Register a new job with the manager."""
-        with self.global_lock:
-            if not job_id:
-                job_id = f"job_{len(self.jobs) + 1}"
-            self.jobs[job_id] = DLTrainingJob(job_id)
+    def register_job(self, job_name) -> str:
+        with self._jobs_lock:
+            job_id = f"job_{len(self.jobs) + 1}"
+            self.jobs[job_id] = DLTrainingJob(job_id=job_id, job_name=job_name)
             return job_id
-
+        
     def _select_next_partition_for_job(self, job: DLTrainingJob) -> Tuple[int, int]:
-        """Pick next partition for job (dynamic or static scheduling)."""
-        # Step 1: Identify unassigned partitions for the current epoch
-        unassigned_partitions = set(range(self.dataset.num_partitions)) - job.partitions_assigned_in_current_epoch
+        """
+        Pick the next (epoch_id, partition_id) for this job.
+        Ensures each job covers all partitions in each epoch exactly once,
+        then moves to a new epoch.
+        """
+        with self._jobs_lock:
+            # Step 1: Identify partitions not yet assigned this epoch
+            unassigned = set(range(self.dataset.num_partitions)) - job.partitions_assigned_in_current_epoch
 
-         # Step 2: If all partitions used, reset for next epoch
-        if not unassigned_partitions:
-            job.partitions_assigned_in_current_epoch = set()
-            job.num_epochs_completed += 1
-            unassigned_partitions = set(range(self.dataset.num_partitions))
+            # Step 2: If job has used all partitions, start a new epoch
+            if not unassigned:
+                job.partitions_assigned_in_current_epoch.clear()
+                job.num_epochs_completed += 1
+                unassigned = set(range(self.dataset.num_partitions))
 
-        # Step 3: Collect candidate (epoch, partition) pairs
-        candidates = []
-        if self.use_dynamic_partition_scheduling:
-            # Dynamic scheduling: score all eligible partition-epoch pairs
-            for (epoch_id, partition_id) in self.partition_epoch_batches:
-                if partition_id in unassigned_partitions and (epoch_id, partition_id) not in job.epoch_partitions_consumed:
+        # Step 3: Collect all candidate (epoch, partition) pairs
+        with self._batches_lock:
+            candidates: List[Tuple[int, int]] = []
+            for (epoch_id, partition_id), _ in self.partitioned_epoch_batches.items():
+                if partition_id in unassigned and (epoch_id, partition_id) not in job.epoch_partitions_consumed:
                     candidates.append((epoch_id, partition_id))
-        else:
-            # Static scheduling: pick first unassigned partition
-            next_partition_id = sorted(unassigned_partitions)[0]
-            for (epoch_id, partition_id) in self.partition_epoch_batches:
-                if partition_id == next_partition_id and (epoch_id, partition_id) not in job.epoch_partitions_consumed:
-                    candidates.append((epoch_id, partition_id))
-        # Step 3.5: No candidates? Create more batches and retry
-        if not candidates:
-            self._sample_batches_for_epoch()
-            return self._select_next_partition_for_job(job)
-        
-        def score_partition(pair: Tuple[int, int], alpha: float = 0.5):
+
+            # If no candidates, we’ve exhausted available batches — create a new epoch and retry
+            if not candidates:
+                self._sample_batches_for_epoch()
+                # recursive call, safe because it will find the new epoch’s partitions
+                return self._select_next_partition_for_job(job)
+
+        # Step 4: Pick the best candidate
+        # Option A (simple): round-robin / first available
+        return sorted(candidates, key=lambda x: (x[0], x[1]))[0]
+
+        # Option B (better): cache-aware scoring
+        def score_partition(pair: Tuple[int, int]) -> float:
             epoch_id, partition_id = pair
-            batches = self.partition_epoch_batches.get(pair, [])
-            cached_count = sum(1 for b in batches if b.cache_status == BatchCacheStatus.CACHED)
-            active_job_count = sum(
-                1 for other in self.jobs.values()
-                if other is not job and other.status == JobStatus.ACTIVE and other.current_epoch_partition == pair
-            )
-            return (cached_count + alpha * active_job_count, epoch_id)
+            with self._batches_lock:
+                batches = self.partitioned_epoch_batches.get(pair, [])
+                cached = sum(1 for b in batches if b.get_cache_status() == BatchCacheStatus.CACHED)
+            # Favor more cached batches; newer epochs break ties
+            return cached + epoch_id * 0.01
 
-        return max(candidates, key=score_partition)
+        best_pair = max(candidates, key=score_partition)
 
-    def _select_next_batch_for_job(self, job: DLTrainingJob) -> Optional[Batch]:
-        """Choose the next batch for a job with cache-aware prioritization."""
-        if not job.pending_batches or all(b.batch_id in job.currently_processing_batches for b in job.pending_batches):
-            if job.current_epoch_partition is not None:
-                job.mark_partition_consumed()
+        # Step 5: Mark it assigned for this job
+        with self._jobs_lock:
+            job.assign_partition(epoch=best_pair[0], partition=best_pair[1])
 
+        self.logger.debug(f"Job {job.id} assigned to partition {best_pair} (epoch={best_pair[0]})")
+        return best_pair
+
+    def select_batch_for_job(self, job_id: str) -> Optional[Batch]:
+        """Select and return the next batch object for a given job."""
+
+        # Step 1: Lookup the job (protected by global jobs lock)
+        with self._jobs_lock:
+            job = self.jobs.get(job_id)
+        if not job:
+            self.logger.warning(f"select_batch_for_job: Job {job_id} not found")
+            return None
+
+        # Step 2: Check if the job’s pending queue is empty
+        with job._lock:
+            needs_refill = not job.pending_batches
+
+        # Step 3: If empty, assign a new partition and refill queue
+        if needs_refill:
             next_epoch_partition = self._select_next_partition_for_job(job)
-            job.assign_partition(epoch=next_epoch_partition[0], partition=next_epoch_partition[1])
+            epoch_id, partition_id = next_epoch_partition
 
-            for batch in self.partition_epoch_batches[next_epoch_partition]:
-                job.add_pending_batch(batch)
-        
-        # --- Selection policy ---
-        next_batch = None
-        loop_started = time.perf_counter()
-        while next_batch is None and job.pending_batches:
-            for candidate in job.pending_batches:
-                if candidate.assigned_worker is not None and candidate.batch_id not in job.currently_processing_batches:
-                    job.currently_processing_batches.add(candidate.batch_id)
-                    next_batch = candidate
-                    break
-        loop_ended = time.perf_counter()
-        print(f"Batch selection took {loop_ended - loop_started:.4f} seconds")
-        job.pending_batches.remove(next_batch)
-        return next_batch
+            # Assign partition (DLTrainingJob handles locking internally)
+            job.assign_partition(epoch=epoch_id, partition=partition_id)
 
-    # -------- Batch Operations --------
-    def assign_next_batch_to_job(self, job_id: str):
-        """Assign the next batch."""
-        with self.global_lock:
-            job = self.jobs.get(job_id)
-            next_batch = self._select_next_batch_for_job(job)
+            # Load that partition's batches
+            with self._batches_lock:
+                part_batches = self.partitioned_epoch_batches.get((epoch_id, partition_id), [])
 
-            # if next_batch.cache_status == BatchCacheStatus.NOT_CACHED:
-            #     # should_cache = True #todo: need to add a check in here with cache manager use_async=(self.prefetch_manager.mode == "async")
-            #     cache_on_miss = True
-            #     try:
-            #         resp = worker.prepare_batch_for_job(
-            #             batch=next_batch,
-            #             transform_pipeline=self.dataset.transform_pipeline_json,
-            #             job_id=job.job_id,
-            #             dataset_prefix=self.dataset.path,
-            #             use_compression=self.dataset.use_compression,
-            #             cache_on_miss=cache_on_miss,
-            #             use_async=use_async
-            #         )
-            #         if not use_async:
-            #            if resp.cache_status == worker_pb2.CACHED:
-            #                 next_batch.mark_cached()
-            #            else:
-            #                next_batch.mark_not_cached()
-            #         else:
-            #             ack = resp
-            #             if ack.accepted and cache_on_miss:
-            #                 next_batch.mark_caching_in_progress()
-            #             else:
-            #                 next_batch.mark_not_cached()
+            # Refill job queue with batch IDs
+            if part_batches:
+                for b in part_batches:
+                    job.add_pending_batch(b.batch_id)
+                    b.add_job(job.id)
 
-            #     except Exception as e:
-            #         self.logger.error(f"Failed to assign batch {next_batch.batch_id} to worker: {e}")
-            #         next_batch.mark_not_cached()
-            #         cache_on_miss = False
-   
-            # self._mark_worker_done(worker)
-            dataset_prefix = self.dataset.path
-            transform_pipeline_json = self.dataset.transform_pipeline_json
-            use_compression = self.dataset.use_compression
-        return next_batch, dataset_prefix, transform_pipeline_json, use_compression
-    
+        # Step 4: Pop next batch ID
+        with job._lock:
+            if not job.pending_batches:
+                return None
+            batch_id = job.pending_batches.popleft()
+            job.mark_batch_started(batch_id)
 
-    def mark_batch_consumed_by_job(self, job_id: str, batch_id: str):
-        """Mark a batch as consumed by a job."""
-        # with self.global_lock: 
-        job = self.jobs.get(job_id)
-        batch = self.batch_id_to_batch.get(batch_id)
-        if job and batch:
-            job.mark_batch_consumed(batch)
-
-    def mark_consumption_failed_for_job(self, job_id: str, batch_id: str):
-        """Mark a batch as unavailable for a job."""
-        with self.global_lock:
-            job = self.jobs.get(job_id)
+        # Step 5: Fetch actual Batch object
+        with self._batches_lock:
             batch = self.batch_id_to_batch.get(batch_id)
-            if job and batch:
-                job.mark_batch_consumption_failed(batch)
-            # batch.mark_not_cached() # Optionally mark batch as not cached
 
-    def handle_cache_eviction_request(self, job_id: str, incoming_batch_id: str):
-        
-        with self.global_lock:
-            """Request cache eviction to admit a new batch."""
-            job = self.jobs.get(job_id)
-            incoming_batch = self.batch_id_to_batch.get(incoming_batch_id)
-            if not job or not incoming_batch:
-                return False, None
+        if not batch:
+            self.logger.error(f"select_batch_for_job: Missing batch {batch_id} for job {job_id}")
+            return None
 
-            incoming_score = incoming_batch.benefit_score_if_consumed_by_job(job)
-            self.cache_manager.notify_cache_full()
-            did_evict, evicted_batch_id = self.cache_manager.maybe_evict_one(incoming_score)
-            if did_evict:
-                evicted_batch = self.batch_id_to_batch.get(evicted_batch_id)
-                if evicted_batch:
-                    evicted_batch.mark_not_cached()
-            return did_evict, evicted_batch_id
+        # Step 6: Update batch metadata (thread-safe inside Batch)
+        batch.mark_accessed()
+
+        self.logger.debug(f"Assigned batch {batch.batch_id} to job {job_id}")
+        return batch
+
     
-    def get_sensitivity_threshold(self, top_percent=0.9, approach='percentile'):
-        scores = sorted([job.data_bottleneck_sensitivity_score for job in self.jobs.values()], reverse=True)
-        if not scores:
-            return 0.0
-
-        if approach == 'percentile':
-            cutoff_idx = max(1, int(len(scores) * top_percent))
-            return scores[cutoff_idx - 1]
-        elif approach == 'mean':
-            return float(np.mean(scores))
-        elif approach == 'median':
-            return float(np.median(scores))
-        elif approach == 'absolute':
-            return float(top_percent)
-        else:
-            raise ValueError(f"Unknown threshold approach: {approach}")
-
-    def report_training_metrics(self, job_id: str, wait_for_data_time: List[float], gpu_time: List[float]):
-        with self.global_lock:
+    def mark_batch_acknowledged_by_job(self, job_id: str, batch_id: str):
+        """Called when a job finishes processing a batch."""
+        with self._jobs_lock:
             job = self.jobs.get(job_id)
-            if not job:
-                self.logger.warning(f"Job {job_id} not found when updating performance.")
-                return
-            job.update_performance(wait_times=wait_for_data_time, gpu_times=gpu_time)
-            self.logger.debug(f"Updated performance for job {job_id}: "
-                          f"data bottleneck score={job.data_bottleneck_sensitivity_score:.3f}")
+        if not job:
+            self.logger.warning(f"Job {job_id} not found when acknowledging batch {batch_id}")
+            return
 
-    def print_job_data_bottleneck_scores(self):
-        for job in self.jobs.values():
-            if job.status == JobStatus.ACTIVE:
-                self.logger.info(f"Job {job.job_id} - Data Bottleneck Sensitivity Score: "
-                                 f"{job.data_bottleneck_sensitivity_score:.3f}")
-                
-
-
-    def notify_is_batched_cached(self, batch_id: str, is_cached: bool, worker_address:str, build_time: float) -> bool:
-
+        with self._batches_lock:
             batch = self.batch_id_to_batch.get(batch_id)
-            batch.set_worker_assigned(worker_address)
-            self.prefetch_manager.in_flight.discard(batch_id)
-            self.prefetch_manager._prefetch_times.append(build_time)
-    
-            if self.cache_cfg.use_cache:
-                if not is_cached:
-                    batch.mark_not_cached()
-                    self.cache_manager.mark_batch_access(batch_id, benefit_score=batch.benefit_score, is_cached=False)
-                else:
-                    batch.mark_cached()
-                self.cache_manager.mark_batch_access(batch_id, benefit_score=batch.benefit_score, is_cached=True)
-    
+        if not batch:
+            self.logger.warning(f"Batch {batch_id} not found when acknowledged by job {job_id}")
+            return
+
+        # Update both job and batch states
+        job.mark_batch_completed(batch_id)
+        batch.mark_job_done(job_id)
+
+        # Optional: refresh scoring
+        batch.update_benefit_score()
+
+        self.logger.debug(
+            f"Job {job_id} completed batch {batch_id}. "
+            f"Jobs remaining: {batch.get_jobs_remaining_count()} | "
+            f"Eviction eligible: {batch.eviction_eligible}"
+        )
+
+
+
+        
 
 
 if __name__ == "__main__":
@@ -391,12 +273,12 @@ if __name__ == "__main__":
     seen_in_epoch = set()
     sample_count = 0
     for step in range(391):
-        batchA, worker_id = manager.assign_next_batch_to_job(job_id)
+        batchA = manager.select_batch_for_job(job_id)
         if not batchA:
             break
-        sample_count += len(batchA.sample_indices)
-        seen_in_epoch.update(batchA.sample_indices)
+        sample_count += len(batchA.samples)
+        seen_in_epoch.update(batchA.samples)
         print(
             f"Step {step}: {job_id} batch {batchA.batch_id} "
-            f"Batch size: {len(batchA.sample_indices)}, Total samples: {sample_count}, Worker ID: {worker_id}"
+            f"Batch size: {len(batchA.samples)}, Total samples: {sample_count}"
         )

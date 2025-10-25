@@ -4,135 +4,141 @@ python -m grpc_tools.protoc -Ibatchflow/protos --python_out=batchflow/protos --g
 */
 syntax = "proto3";
 
-package batchflow.dispatcher;
+package batchflow;
 
 import "google/protobuf/empty.proto";
 
 // Dispatcher service (runs at coordinator side)
 service BatchFlowService {
+  // Health check
   rpc Ping(PingRequest) returns (PingResponse);
 
-  // Worker → Dispatcher: async results
-  rpc PrefetchBatchResult(BatchBuildResponse) returns (google.protobuf.Empty);
-
-  //rpc PrepareBatchForJobResult(batchflow.worker.BatchBuildResponse) returns (google.protobuf.Empty);
-
-  // Worker → Dispatcher: eviction
-  rpc RequestEviction(EvictBatchRequest) returns (EvictBatchResponse);
-
-  // Worker heartbeat
-  //rpc WorkerHeartbeat(WorkerHeartbeatRequest) returns (google.protobuf.Empty);
-
-  // Training job lifecycle
-  rpc RegisterJob(google.protobuf.Empty) returns (RegisterJobResponse);
-  rpc GetNextBatch(NextBatchRequest) returns (NextBatchResponse);
-  rpc NotifyBatchConsumed(NotifyBatchConsumedRequest) returns (google.protobuf.Empty);
-  rpc ReportTrainingMetrics(ReportTrainingMetricsRequest) returns (google.protobuf.Empty);
-
-  // Dataset management
+  // Returns all available datasets.
   rpc ListDatasets(google.protobuf.Empty) returns (ListDatasetsResponse);
-  rpc GetDatasetInfo(google.protobuf.Empty) returns (DatasetInfo);
+  rpc GetDatasetInfo(DatasetInfoRequest) returns (DatasetInfoResponse);
 
-  // Error case: job could not consume assigned batch
-  rpc ReportBatchUnavailable(ReportBatchUnavailableRequest) returns (google.protobuf.Empty);  
-
-  // Worker asks coordinator for the next batch job
-  rpc WorkerRequestBatch(WorkerRequestBatchRequest) returns (WorkerRequestBatchResponse);
+  // Job lifecycle management
+  rpc JobCreate(CreateJobRequest) returns (JobCreateResponse);
+  rpc JobNextBatch(JobNextBatchRequest) returns (JobNextBatchResponse);
+  rpc JobAcknowledgeBatch(JobAcknowledgeBatchRequest) returns (google.protobuf.Empty);
+  rpc JobReportMetrics(JobReportMetricsRequest) returns (google.protobuf.Empty);
+  rpc JobEnded(JobEndedRequest) returns (google.protobuf.Empty);
 }
 
-message BatchBuildResponse {
-  string worker_id = 1;
-  string batch_id = 2;
-  CacheStatus cache_status = 3;
-  float build_time = 4;
-}
-
-message EvictBatchRequest { string batch_id = 1; }
-message EvictBatchResponse {
-  bool did_evict_batch = 1;
-  string evicted_batch_id = 2;
-  string message = 3;
-}
-
-enum CacheStatus {
-  UNKNOWN = 0;
-  NOT_CACHED = 1;
-  CACHED = 2;
-  IN_PROGRESS = 3;
-}
-
-message ReportTrainingMetricsRequest {
-  string job_id = 1;
-  double wait_for_data_time = 2;
-  double gpu_processing_time = 3;
-}
-
-message ListDatasetsResponse { repeated DatasetInfo datasets = 1; }
-
-message DatasetInfo {
-  string name = 1;
-  string location = 2;
-  int32 num_samples = 3;
-  int32 num_batches = 4;
-  string transform_pipeline = 5;
-  bool use_compression = 6;
-}
+// ---------------------------------------------
+// Utility Messages
+// ---------------------------------------------
 
 message PingRequest {}
-message PingResponse { string message = 1; }
 
-message NextBatchRequest { string job_id = 1; }
+message PingResponse {
+  string message = 1;
+}
 
-message NextBatchResponse {
-  Batch batch = 1;
-  string dataset_path = 2;
-  bool use_compression = 3;
-  string worker_address = 4;
-  string redis_host = 5;
-  string redis_port = 6;
-  string error_message = 7;
+// ---------------------------------------------
+// Data Pipelines
+// ---------------------------------------------
+
+message ListDatasetsResponse {
+  repeated DatasetDetails datasets = 1;
+}
+
+message DatasetInfoRequest {
+  string dataset_name = 1;
+}
+
+message DatasetInfoResponse {
+  DatasetDetails dataset = 1;
+  string message = 2;
 }
 
 
-message RegisterJobResponse {
+    
+message DatasetDetails {
+  string name = 1;
+  string path = 2;
+  int32 batch_size = 3;
+  int32 num_partitions = 4;
+  bool shuffle = 5;
+  bool drop_last = 6;
+  int32 num_samples = 7;
+  int32 num_batches = 8;
+  string transform_pipeline = 9;
+  bool use_compression = 10;
+}
+
+// ---------------------------------------------
+// Job Messages
+// ---------------------------------------------
+
+message Job {
+  string id = 1;
+  string name = 2;
+}
+
+message CreateJobRequest {
+  string job_name = 1;
+  string data_pipeline_name = 2;
+}
+
+message JobCreateResponse {
+  Job job = 1;
+  string message = 2;
+}
+
+// ---------------------------------------------
+// Batch Messages
+// ---------------------------------------------
+
+message JobNextBatchRequest {
   string job_id = 1;
-  string error_message = 2;
-}
-
-// --- Messages ---
-message NotifyBatchConsumedRequest {
-  string job_id = 1;
-  string batch_id = 2;
-  string worker_address = 3;
-}
-
-message ReportBatchUnavailableRequest {
-  string job_id = 1;
-  string batch_id = 2;
-  string worker_address = 3;
-  string reason = 4; // optional human-readable error message
-}
-message Batch {
-  string batch_id = 1;
-  repeated Sample samples = 2;
-  string transform_pipeline = 3;
-  CacheStatus cache_status = 4;
-}
-message WorkerRequestBatchResponse {
-  Batch batch = 1;
-  string dataset_path = 2;
-  bool use_compression = 3;
-  bool cache_on_miss = 4;
-  bool batch_available = 5;
-}
-
-message WorkerRequestBatchRequest {
-  string worker_id = 1;
-  string worker_address = 2;
 }
 
 message Sample {
-  string uri = 1;   // path to sample (e.g. S3, file://, gs://)
-  int32 label = 2; // label for the sample
+  string path = 1;  // e.g., s3://, file://, gs://
+  int32 label = 2;  // class or target label
 }
 
+enum BatchCacheStatus {
+  CACHED = 0;
+  IN_PROGRESS = 1;
+  NOT_CACHED = 2;
+}
+
+message Batch {
+  string batch_id = 1;
+  repeated Sample samples = 2;
+  BatchCacheStatus cache_status = 6;
+}
+
+message JobNextBatchResponse {
+  Batch batch = 1;
+  CacheEndpoint cache_endpoint = 2;
+  string message = 3;
+}
+
+message CacheEndpoint {
+  string host = 1;
+  int32 port = 2;
+}
+
+// ---------------------------------------------
+// Acknowledgment & Metrics
+// ---------------------------------------------
+
+message JobAcknowledgeBatchRequest {
+  string job_id = 1;
+  string batch_id = 2;
+}
+
+message JobReportMetricsRequest {
+  string job_id = 1;
+  double data_stall_with_cache_miss = 2;
+  double data_stall_with_cache_hit = 3;
+  double gpu_time = 4;
+  }
+
+
+message JobEndedRequest {
+  string job_id = 1;
+}

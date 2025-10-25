@@ -37,59 +37,44 @@ class BatchFlowServiceStub(object):
             channel: A grpc.Channel.
         """
         self.Ping = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/Ping',
+                '/batchflow.BatchFlowService/Ping',
                 request_serializer=batchflow__pb2.PingRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.PingResponse.FromString,
                 _registered_method=True)
-        self.PrefetchBatchResult = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/PrefetchBatchResult',
-                request_serializer=batchflow__pb2.BatchBuildResponse.SerializeToString,
-                response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-                _registered_method=True)
-        self.RequestEviction = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/RequestEviction',
-                request_serializer=batchflow__pb2.EvictBatchRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.EvictBatchResponse.FromString,
-                _registered_method=True)
-        self.RegisterJob = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/RegisterJob',
-                request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-                response_deserializer=batchflow__pb2.RegisterJobResponse.FromString,
-                _registered_method=True)
-        self.GetNextBatch = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/GetNextBatch',
-                request_serializer=batchflow__pb2.NextBatchRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.NextBatchResponse.FromString,
-                _registered_method=True)
-        self.NotifyBatchConsumed = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/NotifyBatchConsumed',
-                request_serializer=batchflow__pb2.NotifyBatchConsumedRequest.SerializeToString,
-                response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-                _registered_method=True)
-        self.ReportTrainingMetrics = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/ReportTrainingMetrics',
-                request_serializer=batchflow__pb2.ReportTrainingMetricsRequest.SerializeToString,
-                response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-                _registered_method=True)
         self.ListDatasets = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/ListDatasets',
+                '/batchflow.BatchFlowService/ListDatasets',
                 request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
                 response_deserializer=batchflow__pb2.ListDatasetsResponse.FromString,
                 _registered_method=True)
         self.GetDatasetInfo = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/GetDatasetInfo',
-                request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-                response_deserializer=batchflow__pb2.DatasetInfo.FromString,
+                '/batchflow.BatchFlowService/GetDatasetInfo',
+                request_serializer=batchflow__pb2.DatasetInfoRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.DatasetInfoResponse.FromString,
                 _registered_method=True)
-        self.ReportBatchUnavailable = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/ReportBatchUnavailable',
-                request_serializer=batchflow__pb2.ReportBatchUnavailableRequest.SerializeToString,
+        self.JobCreate = channel.unary_unary(
+                '/batchflow.BatchFlowService/JobCreate',
+                request_serializer=batchflow__pb2.CreateJobRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.JobCreateResponse.FromString,
+                _registered_method=True)
+        self.JobNextBatch = channel.unary_unary(
+                '/batchflow.BatchFlowService/JobNextBatch',
+                request_serializer=batchflow__pb2.JobNextBatchRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.JobNextBatchResponse.FromString,
+                _registered_method=True)
+        self.JobAcknowledgeBatch = channel.unary_unary(
+                '/batchflow.BatchFlowService/JobAcknowledgeBatch',
+                request_serializer=batchflow__pb2.JobAcknowledgeBatchRequest.SerializeToString,
                 response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
                 _registered_method=True)
-        self.WorkerRequestBatch = channel.unary_unary(
-                '/batchflow.dispatcher.BatchFlowService/WorkerRequestBatch',
-                request_serializer=batchflow__pb2.WorkerRequestBatchRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.WorkerRequestBatchResponse.FromString,
+        self.JobReportMetrics = channel.unary_unary(
+                '/batchflow.BatchFlowService/JobReportMetrics',
+                request_serializer=batchflow__pb2.JobReportMetricsRequest.SerializeToString,
+                response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+                _registered_method=True)
+        self.JobEnded = channel.unary_unary(
+                '/batchflow.BatchFlowService/JobEnded',
+                request_serializer=batchflow__pb2.JobEndedRequest.SerializeToString,
+                response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
                 _registered_method=True)
 
 
@@ -98,57 +83,14 @@ class BatchFlowServiceServicer(object):
     """
 
     def Ping(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def PrefetchBatchResult(self, request, context):
-        """Worker → Dispatcher: async results
+        """Health check
         """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def RequestEviction(self, request, context):
-        """rpc PrepareBatchForJobResult(batchflow.worker.BatchBuildResponse) returns (google.protobuf.Empty);
-
-        Worker → Dispatcher: eviction
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def RegisterJob(self, request, context):
-        """Worker heartbeat
-        rpc WorkerHeartbeat(WorkerHeartbeatRequest) returns (google.protobuf.Empty);
-
-        Training job lifecycle
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetNextBatch(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def NotifyBatchConsumed(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def ReportTrainingMetrics(self, request, context):
-        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ListDatasets(self, request, context):
-        """Dataset management
+        """Returns all available datasets.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -160,16 +102,33 @@ class BatchFlowServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def ReportBatchUnavailable(self, request, context):
-        """Error case: job could not consume assigned batch
+    def JobCreate(self, request, context):
+        """Job lifecycle management
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def WorkerRequestBatch(self, request, context):
-        """Worker asks coordinator for the next batch job
-        """
+    def JobNextBatch(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def JobAcknowledgeBatch(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def JobReportMetrics(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def JobEnded(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -182,36 +141,6 @@ def add_BatchFlowServiceServicer_to_server(servicer, server):
                     request_deserializer=batchflow__pb2.PingRequest.FromString,
                     response_serializer=batchflow__pb2.PingResponse.SerializeToString,
             ),
-            'PrefetchBatchResult': grpc.unary_unary_rpc_method_handler(
-                    servicer.PrefetchBatchResult,
-                    request_deserializer=batchflow__pb2.BatchBuildResponse.FromString,
-                    response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-            ),
-            'RequestEviction': grpc.unary_unary_rpc_method_handler(
-                    servicer.RequestEviction,
-                    request_deserializer=batchflow__pb2.EvictBatchRequest.FromString,
-                    response_serializer=batchflow__pb2.EvictBatchResponse.SerializeToString,
-            ),
-            'RegisterJob': grpc.unary_unary_rpc_method_handler(
-                    servicer.RegisterJob,
-                    request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-                    response_serializer=batchflow__pb2.RegisterJobResponse.SerializeToString,
-            ),
-            'GetNextBatch': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetNextBatch,
-                    request_deserializer=batchflow__pb2.NextBatchRequest.FromString,
-                    response_serializer=batchflow__pb2.NextBatchResponse.SerializeToString,
-            ),
-            'NotifyBatchConsumed': grpc.unary_unary_rpc_method_handler(
-                    servicer.NotifyBatchConsumed,
-                    request_deserializer=batchflow__pb2.NotifyBatchConsumedRequest.FromString,
-                    response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-            ),
-            'ReportTrainingMetrics': grpc.unary_unary_rpc_method_handler(
-                    servicer.ReportTrainingMetrics,
-                    request_deserializer=batchflow__pb2.ReportTrainingMetricsRequest.FromString,
-                    response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-            ),
             'ListDatasets': grpc.unary_unary_rpc_method_handler(
                     servicer.ListDatasets,
                     request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
@@ -219,24 +148,39 @@ def add_BatchFlowServiceServicer_to_server(servicer, server):
             ),
             'GetDatasetInfo': grpc.unary_unary_rpc_method_handler(
                     servicer.GetDatasetInfo,
-                    request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-                    response_serializer=batchflow__pb2.DatasetInfo.SerializeToString,
+                    request_deserializer=batchflow__pb2.DatasetInfoRequest.FromString,
+                    response_serializer=batchflow__pb2.DatasetInfoResponse.SerializeToString,
             ),
-            'ReportBatchUnavailable': grpc.unary_unary_rpc_method_handler(
-                    servicer.ReportBatchUnavailable,
-                    request_deserializer=batchflow__pb2.ReportBatchUnavailableRequest.FromString,
+            'JobCreate': grpc.unary_unary_rpc_method_handler(
+                    servicer.JobCreate,
+                    request_deserializer=batchflow__pb2.CreateJobRequest.FromString,
+                    response_serializer=batchflow__pb2.JobCreateResponse.SerializeToString,
+            ),
+            'JobNextBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.JobNextBatch,
+                    request_deserializer=batchflow__pb2.JobNextBatchRequest.FromString,
+                    response_serializer=batchflow__pb2.JobNextBatchResponse.SerializeToString,
+            ),
+            'JobAcknowledgeBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.JobAcknowledgeBatch,
+                    request_deserializer=batchflow__pb2.JobAcknowledgeBatchRequest.FromString,
                     response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
             ),
-            'WorkerRequestBatch': grpc.unary_unary_rpc_method_handler(
-                    servicer.WorkerRequestBatch,
-                    request_deserializer=batchflow__pb2.WorkerRequestBatchRequest.FromString,
-                    response_serializer=batchflow__pb2.WorkerRequestBatchResponse.SerializeToString,
+            'JobReportMetrics': grpc.unary_unary_rpc_method_handler(
+                    servicer.JobReportMetrics,
+                    request_deserializer=batchflow__pb2.JobReportMetricsRequest.FromString,
+                    response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
+            ),
+            'JobEnded': grpc.unary_unary_rpc_method_handler(
+                    servicer.JobEnded,
+                    request_deserializer=batchflow__pb2.JobEndedRequest.FromString,
+                    response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'batchflow.dispatcher.BatchFlowService', rpc_method_handlers)
+            'batchflow.BatchFlowService', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('batchflow.dispatcher.BatchFlowService', rpc_method_handlers)
+    server.add_registered_method_handlers('batchflow.BatchFlowService', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
@@ -258,171 +202,9 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.dispatcher.BatchFlowService/Ping',
+            '/batchflow.BatchFlowService/Ping',
             batchflow__pb2.PingRequest.SerializeToString,
             batchflow__pb2.PingResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def PrefetchBatchResult(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.dispatcher.BatchFlowService/PrefetchBatchResult',
-            batchflow__pb2.BatchBuildResponse.SerializeToString,
-            google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def RequestEviction(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.dispatcher.BatchFlowService/RequestEviction',
-            batchflow__pb2.EvictBatchRequest.SerializeToString,
-            batchflow__pb2.EvictBatchResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def RegisterJob(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.dispatcher.BatchFlowService/RegisterJob',
-            google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-            batchflow__pb2.RegisterJobResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetNextBatch(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.dispatcher.BatchFlowService/GetNextBatch',
-            batchflow__pb2.NextBatchRequest.SerializeToString,
-            batchflow__pb2.NextBatchResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def NotifyBatchConsumed(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.dispatcher.BatchFlowService/NotifyBatchConsumed',
-            batchflow__pb2.NotifyBatchConsumedRequest.SerializeToString,
-            google_dot_protobuf_dot_empty__pb2.Empty.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def ReportTrainingMetrics(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.dispatcher.BatchFlowService/ReportTrainingMetrics',
-            batchflow__pb2.ReportTrainingMetricsRequest.SerializeToString,
-            google_dot_protobuf_dot_empty__pb2.Empty.FromString,
             options,
             channel_credentials,
             insecure,
@@ -447,7 +229,7 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.dispatcher.BatchFlowService/ListDatasets',
+            '/batchflow.BatchFlowService/ListDatasets',
             google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
             batchflow__pb2.ListDatasetsResponse.FromString,
             options,
@@ -474,9 +256,9 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.dispatcher.BatchFlowService/GetDatasetInfo',
-            google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
-            batchflow__pb2.DatasetInfo.FromString,
+            '/batchflow.BatchFlowService/GetDatasetInfo',
+            batchflow__pb2.DatasetInfoRequest.SerializeToString,
+            batchflow__pb2.DatasetInfoResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -488,7 +270,7 @@ class BatchFlowService(object):
             _registered_method=True)
 
     @staticmethod
-    def ReportBatchUnavailable(request,
+    def JobCreate(request,
             target,
             options=(),
             channel_credentials=None,
@@ -501,8 +283,62 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.dispatcher.BatchFlowService/ReportBatchUnavailable',
-            batchflow__pb2.ReportBatchUnavailableRequest.SerializeToString,
+            '/batchflow.BatchFlowService/JobCreate',
+            batchflow__pb2.CreateJobRequest.SerializeToString,
+            batchflow__pb2.JobCreateResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def JobNextBatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.BatchFlowService/JobNextBatch',
+            batchflow__pb2.JobNextBatchRequest.SerializeToString,
+            batchflow__pb2.JobNextBatchResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def JobAcknowledgeBatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.BatchFlowService/JobAcknowledgeBatch',
+            batchflow__pb2.JobAcknowledgeBatchRequest.SerializeToString,
             google_dot_protobuf_dot_empty__pb2.Empty.FromString,
             options,
             channel_credentials,
@@ -515,7 +351,7 @@ class BatchFlowService(object):
             _registered_method=True)
 
     @staticmethod
-    def WorkerRequestBatch(request,
+    def JobReportMetrics(request,
             target,
             options=(),
             channel_credentials=None,
@@ -528,9 +364,36 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.dispatcher.BatchFlowService/WorkerRequestBatch',
-            batchflow__pb2.WorkerRequestBatchRequest.SerializeToString,
-            batchflow__pb2.WorkerRequestBatchResponse.FromString,
+            '/batchflow.BatchFlowService/JobReportMetrics',
+            batchflow__pb2.JobReportMetricsRequest.SerializeToString,
+            google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def JobEnded(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.BatchFlowService/JobEnded',
+            batchflow__pb2.JobEndedRequest.SerializeToString,
+            google_dot_protobuf_dot_empty__pb2.Empty.FromString,
             options,
             channel_credentials,
             insecure,

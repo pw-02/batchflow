@@ -19,8 +19,6 @@ from lightning.fabric import Fabric, seed_everything
 from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 from batchflow.client.batchflow_torch_dataset import BatchFlowTorchDataset
-from batchflow.protos import batchflow_pb2 as mbaas_pb2
-from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 
 # from batchflow.client.batchflow_torch import BatchFlowTorchDataset
 from batchflow.client.batchflow_client import BatchFlowClient
@@ -56,7 +54,9 @@ def batchflow_train_image_classifier(
     optimizer = optim.Adam(model.parameters(), lr=config.learning_rate)
     model, optimizer = fabric.setup(model, optimizer)
     
-    bf_client = BatchFlowClient(dispatcher_host=batchflow_cfg.dispatcher_host,dispatcher_port=batchflow_cfg.dispatcher_port)
+    bf_client = BatchFlowClient(dispatcher_host=batchflow_cfg.dispatcher_host,
+                                dispatcher_port=batchflow_cfg.dispatcher_port)
+    
     train_dataset = BatchFlowTorchDataset(
             dispatcher_host=bf_client.dispatcher_host,
             dispatcher_port=bf_client.dispatcher_port,
