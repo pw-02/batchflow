@@ -9,24 +9,23 @@ visual_map_plot = {
     "+ Caching": {"color": "#127A7A", "hatch": ""},
 }
 
-# --- Matplotlib publication style ---
 plt.rcParams.update({
-    "font.size": 14,
+    "font.size": 13,
     "font.family": "serif",
     "font.serif": ["Linux Libertine", "Libertine", "Times"],
+    "axes.linewidth": 1.2,
     "axes.labelsize": 12,
-    "axes.titlesize": 12,
-    "axes.linewidth": 1.25,
-    "legend.fontsize": 12,
-    "xtick.labelsize": 12,
-    "ytick.labelsize": 12,
+    "xtick.labelsize": 11,
+    "ytick.labelsize": 11,
+    "legend.fontsize": 11,
     "pdf.fonttype": 42,
     "ps.fonttype": 42,
 })
 
+
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
-fig, axes = plt.subplots(1, len(workload_ids), figsize=(10.6, 2.8), sharey=True)
+fig, axes = plt.subplots(1, len(workload_ids), figsize=(8, 2.8), sharey=True)
 
 bar_width = 0.5
 
@@ -70,13 +69,12 @@ for i, wid in enumerate(workload_ids):
     ax.set_xticks([np.mean(x)])
     ax.set_xticklabels([wdata["task"]], ha="center")
     if i == 0:
-        ax.set_ylabel("Throughput (img/s)", labelpad=4)
+        ax.set_ylabel("Throughput (batches/s)", labelpad=4)
     ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7)
     ax.set_axisbelow(True)
     ax.set_ylim(bottom=0)
     for spine in ["top", "right"]:
         ax.spines[spine].set_visible(False)
-
 
 # --- Shared legend (Baseline / +Disaggregation / +Caching) ---
 handles, labels = [], []
@@ -91,13 +89,21 @@ for ab, style in visual_map_plot.items():
     handles.append(patch)
     labels.append(ab)
 
-fig.legend(
-    handles, labels,
-    loc="upper center",
-    ncol=len(labels),
-    frameon=True,
-    bbox_to_anchor=(0.5, 1.12)
-)
+    axes[i].legend(
+        handles, labels,
+        loc="upper center",
+        # ncol=len(labels),
+        # frameon=True,
+        # bbox_to_anchor=(0.5, 1.12)
+    )
+
+# fig.legend(
+#     handles, labels,
+#     loc="upper center",
+#     ncol=len(labels),
+#     frameon=True,
+#     bbox_to_anchor=(0.5, 1.12)
+# )
 
 # --- Layout ---
 plt.tight_layout(rect=[0, 0, 1, 0.97])

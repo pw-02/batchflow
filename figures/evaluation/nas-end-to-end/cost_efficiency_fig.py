@@ -1,6 +1,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 from data import workloads
+from matplotlib.ticker import FuncFormatter
 
 # --- Custom system appearance map ---
 # --- Custom system appearance map ---
@@ -18,7 +19,11 @@ visual_map_plot = {
     pytorch_label: {"color": "#e0e1e1", "hatch": ""},
     # tfdata_label: {"color": "#91cf60", "hatch": ""},
 }
-
+def thousands_formatter(x, pos):
+    if x >= 1000:
+        return f"{x/1000:.0f}K"
+    else:
+        return f"{x:.0f}"
 
 # --- Matplotlib style for publication ---
 plt.rcParams.update({
@@ -88,6 +93,9 @@ for i, wid in enumerate(workload_ids):
     ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7)
     ax.set_axisbelow(True)
     ax.set_ylim(bottom=0)
+
+    ax.yaxis.set_major_formatter(FuncFormatter(thousands_formatter))
+
 
 # --- Layout and save ---
 plt.tight_layout(rect=[0, 0, 1, 0.97])

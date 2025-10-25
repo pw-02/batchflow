@@ -47,13 +47,13 @@ throughput_data = np.array([
 x = np.arange(len(models))
 bar_width = 0.18
 
-fig, ax = plt.subplots(figsize=(8, 3.2))
+fig, ax = plt.subplots(figsize=(8, 3.0))
 
 for i, loader in enumerate(loaders):
     props = visual_map_plot.get(loader, {"color": "#999999", "hatch": ""})
     ax.bar(x + i * bar_width, throughput_data[:, i],
            width=bar_width, color=props["color"], hatch=props["hatch"],
-           edgecolor="black", linewidth=1.2, label=loader, zorder=3)
+           edgecolor="black", linewidth=1.5, label=loader, zorder=3)
 
 # --- Axes ---
 ax.set_xticks(x + bar_width * (len(loaders) - 1) / 2)
