@@ -11,7 +11,7 @@ def main():
     SERVER_ADDR = "localhost:50051"
     DATASET_NAME = "cifar10"
     DRY_RUN = True
-    NUM_WORKERS = 0
+    NUM_WORKERS = 4
     dataset = BatchFlowIterableDataset.from_server(server_address=SERVER_ADDR, dataset_name=DATASET_NAME, dry_run=DRY_RUN)
     # Create a client in the main process for reporting metrics
 
@@ -21,10 +21,13 @@ def main():
     
     metrics_client = BatchFlowClient(SERVER_ADDR)
     job_id = dataset.job_id
-    start_time = time.perf_counter()
+    first_step_completed_time = None
+
     step_timer = time.perf_counter()
     # # Simulate training loop
+    total_batches = 0
     for batch_idx, (batch, metrics) in enumerate(loader):
+        total_batches += 1
     
         batch_inputs, batch_labels = batch
         data_stall_time = time.perf_counter() - step_timer
@@ -36,16 +39,21 @@ def main():
         # ==================================
         gpu_time = gpu_end - gpu_start
 
-        print(   
-            f"[Train] Batch {batch_idx} |"
-            f" batch_id: {metrics.batch_id} |"
-            f" fetch:{metrics.fetch_time:.2f}s |"
-            f" transform:{metrics.transform_time:.2f}s |"
-            f" gpu:{gpu_time:.2f}s |"
-            f" data_stall:{data_stall_time:.2f}s |"
-            f" hit:{metrics.cache_hit} |"
-            f" batches/s:{(batch_idx+1) / start_time if start_time > 0 else 0:.5f}"
+        if first_step_completed_time is None:
+            first_step_completed_time = time.perf_counter()
+            throughput = 0.0
+        else:
+            elapsed = time.perf_counter() - first_step_completed_time
+            if total_batches > 0:
+                throughput = (total_batches) / elapsed if elapsed > 0 else 0
+
+        print(
+            f"[Train] #{batch_idx:<4d} | id:{metrics.batch_id:<12} | "
+            f"fetch:{metrics.fetch_time:>5.3f}s | transform:{metrics.transform_time:>5.3f}s | "
+            f"gpu:{gpu_time:>5.3f}s | stall:{data_stall_time:>5.3f}s | "
+            f"hit:{metrics.cache_hit!s:<5} | throughput:{throughput:>6.2f} batches/s"
         )
+
 
         step_timer = time.perf_counter()
 
@@ -55,7 +63,7 @@ def main():
         # except Exception as e:
         #     print(f"[Metrics] Failed to send metrics: {e}")
 
-        if batch_idx >= 500:
+        if batch_idx >= 400:
             break
 
     metrics_client.close()

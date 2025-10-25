@@ -113,7 +113,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def JobAcknowledgeBatch(self, request, context):
         job_id = request.job_id
         batch_id = request.batch_id
-        self.logger.info(f"[Job {job_id}] completed Batch {batch_id}")
+        self.logger.debug(f"[Job {job_id}] completed Batch {batch_id}")
         # Mark batch as acknowledged in job manager
         self.batch_manager.mark_batch_acknowledged_by_job(job_id, batch_id)
         return empty_pb2.Empty()
@@ -273,7 +273,8 @@ def load_all_datasets():
 
 @hydra.main(config_path="../conf", config_name="config", version_base="1.1")
 def serve(cfg: DictConfig):
-    logger = setup_logger(name="disdl", log_file="disdl.log")
+    logger = setup_logger(name="disdl", 
+                          log_file="disdl.log")
     logger.info("Starting Batch Flow Service")
 
     # Dispatcher settings

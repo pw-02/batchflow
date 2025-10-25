@@ -176,6 +176,9 @@ class BatchManager:
 
         # Step 3: If empty, assign a new partition and refill queue
         if needs_refill:
+            #mark current partition as consumed
+            job.mark_partition_consumed()
+        
             next_epoch_partition = self._select_next_partition_for_job(job)
             epoch_id, partition_id = next_epoch_partition
 
@@ -235,11 +238,11 @@ class BatchManager:
         # Optional: refresh scoring
         batch.update_benefit_score()
 
-        self.logger.debug(
-            f"Job {job_id} completed batch {batch_id}. "
-            f"Jobs remaining: {batch.get_jobs_remaining_count()} | "
-            f"Eviction eligible: {batch.eviction_eligible}"
-        )
+        # self.logger.debug(
+        #     f"Job {job_id} completed batch {batch_id}. "
+        #     f"Jobs remaining: {batch.get_jobs_remaining_count()} | "
+        #     f"Eviction eligible: {batch.eviction_eligible}"
+        # )
 
 
 
