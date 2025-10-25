@@ -2,7 +2,7 @@
 import torchvision.transforms as T
 
 
-def build_torch_transform_from_json(config: dict):
+def build_torch_transform(config: dict):
     """
     Build a torchvision.transforms.Compose pipeline from a JSON-like config.
 

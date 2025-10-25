@@ -50,7 +50,10 @@ message DatasetDetailsRequest {
 
 message DatasetDetailsResponse {
   Dataset dataset = 1;
-  string message = 2;
+  bool use_cache = 2;
+  string cache_host = 3;
+  int32 cache_port = 4;
+  string message = 5;
 }
 
 
@@ -114,7 +117,6 @@ message Batch {
 
 message JobNextBatchResponse {
   Batch batch = 1;
-  CacheEndpoint cache_endpoint = 2;
   string message = 3;
 }
 

@@ -49,6 +49,8 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                 msg = "Dataset information is not available."
                 self.logger.warning(msg)
                 return pb.DatasetDetailsResponse(dataset=None, message=msg)
+            
+
 
             return pb.DatasetDetailsResponse(
                 dataset=pb.Dataset(
@@ -62,7 +64,12 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                     num_batches=dataset_info["num_batches"],
                     transform_pipeline=dataset_info["transform_pipeline"],
                     use_compression=dataset_info["use_compression"]
-                ), message=""
+                ), 
+
+                use_cache=self.cache_config.use_cache,
+                cache_host=self.cache_config.cache_host or "",
+                cache_port=self.cache_config.cache_port or 0,
+                message=""
             )
         except Exception as e:
             self.logger.error(f"Error retrieving dataset details: {e}", exc_info=True)
@@ -77,17 +84,8 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             if not next_batch:
                 return pb.JobNextBatchResponse(
                     batch=None,
-                    cache_endpoint=None,
                     message="No more batches available"
                 )
-
-            if getattr(self, "cache_config", None) and self.cache_config.use_cache:
-                cache_endpoint = pb.CacheEndpoint(
-                    host=self.cache_config.cache_host or "",
-                    port=self.cache_config.cache_port or 0
-                )
-            else:
-                cache_endpoint = None
 
             pb_batch = pb.Batch(
                 batch_id=next_batch.batch_id,
@@ -100,10 +98,8 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
 
             return pb.JobNextBatchResponse(
                 batch=pb_batch,
-                cache_endpoint=cache_endpoint,
                 message=""
             )
-
         except Exception as e:
             self.logger.error(f"Error retrieving next batch for job {job_id}: {e}", exc_info=True)
             context.set_details(str(e))
@@ -114,12 +110,9 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                 message=str(e)
             )
         
-
-
     def JobAcknowledgeBatch(self, request, context):
         job_id = request.job_id
         batch_id = request.batch_id
-
         self.logger.info(f"[Job {job_id}] completed Batch {batch_id}")
         # Mark batch as acknowledged in job manager
         self.batch_manager.mark_batch_acknowledged_by_job(job_id, batch_id)
