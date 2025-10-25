@@ -10,7 +10,6 @@ class BatchCacheStatus(Enum):
     NOT_CACHED = "NOT_CACHED"
 
 
-
 class Batch:
     def __init__(self, batch_id: str, samples: List[Any]):
         self.batch_id = batch_id

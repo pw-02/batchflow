@@ -1,104 +1,217 @@
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+import io
+import logging
+import os
+import time
+from typing import List
+import lz4
 import torch
 from torch.utils.data import IterableDataset
 import grpc
-from batchflow.client.client import BatchFlowClient
+from google.protobuf.json_format import MessageToDict
+from batchflow.client.client import BatchFlowClient  # your gRPC wrapper
+from batchflow.client.transforms import build_torch_transform_from_json  # placeholder for any transforms
+from batchflow.client.cache_utils import CacheClient  # placeholder for cache client
+import redis
 
-def _is_dist():
-    import torch.distributed as dist
-    return dist.is_available() and dist.is_initialized()
+
+@dataclass
+class DataloadMetrics:
+    batch_id: str
+    fetch_time: float
+    transform_time: float
+    cache_insert_time: float
+    cache_hit: bool
+    cached_batch_after_miss: bool
+    grpc_overhead: float
+    total_time: float
 
 
 class BatchFlowIterableDataset(IterableDataset):
     """
-    Unified PyTorch IterableDataset for BatchFlow.
-    Works with:
-      - Single-process mode
-      - Multi-worker DataLoader (num_workers > 0)
-      - Distributed multi-GPU training (torchrun)
+    Base class that handles:
+      • gRPC connection / job lifecycle
+      • batch iteration and acknowledgment
+      • common dataset metadata
+    Subclasses must implement `_load_sample(path)` to load one sample.
     """
 
-    def __init__(self, server_address: str, job_name: str, dataset_name: str):
+    def __init__(self, server_address: str, dataset_details: dict, job_id: str, dataset_name: str, logger: logging.Logger):
         super().__init__()
         self.server_address = server_address
-        self.job_name = job_name
-        self.dataset_name = dataset_name
-
-        self.client = None
-        self.job_id = None
-        self.worker_id = None
-        self._is_dist = _is_dist()
-        self._rank = 0
-        if self._is_dist:
-            import torch.distributed as dist
-            self._rank = dist.get_rank()
-
-    # -----------------------------------------------------
-    # Worker initialization hook (used only for num_workers>0)
-    # -----------------------------------------------------
-    def _init_worker_client(self, job_id: str, worker_id: int):
-        """Called inside each DataLoader worker subprocess."""
-        self.client = BatchFlowClient(self.server_address)
+        # self.dataset_details = dataset_details
         self.job_id = job_id
-        self.worker_id = f"worker_{worker_id}"
+        self.dataset_name = dataset_name
+        self.logger = logger
+        self.use_compression = dataset_details.get('use_compression', False)
+        self.transform_pipeline_json = dataset_details.get('transformPipeline', 0)  # placeholder for any transforms
+        self.batchs_per_epoch = dataset_details.get('numBatches', 0)
+        self.shuffled = dataset_details.get('shuffle')
+        self.root_path = dataset_details.get('path')
+        self.batch_size = dataset_details.get('batchSize')
+        self.num_samples = dataset_details.get('numSamples')
+        self.num_classes = dataset_details.get('numClasses')
 
-    # -----------------------------------------------------
-    # Core iterator
-    # -----------------------------------------------------
-    def __iter__(self):
-        import torch
-        worker_info = torch.utils.data.get_worker_info()
+        #verify transform pipeline
+        self.transform = build_torch_transform_from_json(self.transform_pipeline_json)
 
-        # 1️⃣ Detect DataLoader workers
-        if worker_info is not None:
-            worker_id = worker_info.id
-            if self.client is None:
-                raise RuntimeError(
-                    "BatchFlowIterableDataset: client not initialized. "
-                    "Use worker_init_fn to set job_id and client."
-                )
-        else:
-            # No DataLoader workers -> single-thread or DDP process
-            self.client = BatchFlowClient(self.server_address)
+        # runtime state
+        self.bf_client: BatchFlowClient | None = None
+        self.cache_client: CacheClient | None = None
+        self.cache_host = None
+        self.cache_port = None
+        self.cache_dir = None # placeholder for disk cache path
 
-        # 2️⃣ Create or attach to job depending on context
-        if self.job_id is None:
-            if self._is_dist:
-                import torch.distributed as dist
-                if self._rank == 0:
-                    # rank 0 creates the job
-                    self.job_id = self.client.create_job(self.job_name, self.dataset_name)
-                dist.barrier()
-                if self._rank != 0:
-                    # other ranks attach
-                    self.job_id = self.client.attach_job(self.job_name, f"rank_{self._rank}")
-            else:
-                # single-process fallback
-                self.job_id = self.client.create_job(self.job_name, self.dataset_name)
+    # ---------------------------------------------------------------------
+    # Factory constructor to abstract job creation & dataset info
+    # ---------------------------------------------------------------------
+    @classmethod
+    def from_server(cls, server_address: str, dataset_name: str, logger: logging.Logger):
+        """
+        Creates the dataset by:
+          1. Connecting to the BatchFlow gRPC service
+          2. Fetching dataset details
+          3. Creating a new job
+          4. Closing the temporary control client
+        """
+        client = BatchFlowClient(server_address)
+        dataset_details = client.get_dataset_details(dataset_name)
+        job_id = client.create_job(dataset_name)
+        logger.info(f"[BatchFlowIterableDataset] Created job '{dataset_name}' (id={job_id})")
+        client.close()
+        return cls(
+            server_address=server_address,
+            dataset_details=dataset_details,
+            job_id=job_id,
+            dataset_name=dataset_name,
+            logger=logger
+        )
 
-        # 3️⃣ Stream batches from the server
-        while True:
+    # ---------------------------------------------------------------------
+    # Internal: create or reuse gRPC client per worker process
+    # ---------------------------------------------------------------------
+    def _ensure_bf_client(self):
+        if self.bf_client is None:
+            self.bf_client = BatchFlowClient(self.server_address)
+        return self.bf_clien
+    
+    def _ensure_cache_client(self, cache_host: str, cache_port: int):
+        if cache_host is None or cache_port is None:
+            return None
+        
+        if self.cache_client is None or self.cache_host != cache_host or self.cache_port != cache_port:
+            # Placeholder for real cache client initialization
+            self.cache_client = CacheClient(redis_host=self.cache_host, 
+                                            redis_port=self.cache_port,
+                                            cache_dir=self.cache_dir,
+                                            use_compression=self.use_compression,
+                                            logger=self.logger)
+        return self.cache_client
+
+    def parse_samples(self, samples) -> List[tuple]:
+        """Convert proto Sample messages -> list of (uri, int(label))."""
+        parsed = []
+        for s in samples:
             try:
-                resp = self.client.next_batch(self.job_id)
+                parsed.append((s.uri, int(s.label)))
+            except ValueError:
+                parsed.append((s.uri, -1))  # fallback
+        return parsed
+
+
+    def apply_transform(self, pair):
+        img, label = pair
+        return self.transform(img), label
+    # -----------------------------------------------------------------
+    # IterableDataset interface
+    # ---------------------------------------------------------------------
+    def __iter__(self):
+        worker_info = torch.utils.data.get_worker_info()
+        self._ensure_bf_client()
+
+        while True:
+            grpc_overhead = 0.0
+            cache_hit = False
+            total_fetch_time = 0.0
+            total_transform_time = 0.0
+            total_cache_insert_time = 0.0
+            cached_batch_after_miss = False
+            iter_start = time.perf_counter()
+            try:
+                next_batch_request_start = time.perf_counter()
+                response = self.bf_client.next_batch(self.job_id)
+                grpc_overhead += time.perf_counter() - next_batch_request_start
+            
             except grpc.RpcError as e:
-                print(f"[BatchFlowDataset] gRPC error: {e}")
+                print(f"[BatchFlowDataset] gRPC error for job {self.job_id}: {e}")
                 break
 
-            batch = resp.batch
-            if not batch or not getattr(batch, "samples", None):
-                break
+            batch_id = response.batch.batch_id
+            samples = self.parse_samples(response.batch.samples)
+            cache_status = response.batch.cache_status
+            cache_host = response.cache_endpoint.host
+            cache_port = response.cache_endpoint.port
+            self._ensure_cache_client(cache_host, cache_port)
 
-            # ⚙️ Transform / decode each sample
-            data, labels = [], []
-            for s in batch.samples:
-                data.append(self._load_sample(s.path))
-                labels.append(s.label)
+            blob, fetch_time, deserialize_time = self.cache_client.get(batch_id)
+            total_fetch_time += fetch_time
+            total_transform_time += deserialize_time
 
-            yield torch.tensor(data), torch.tensor(labels)
+            if blob:
+                cache_hit = True
+                batch_inputs, batch_labels = blob
+            else:
+                fetch_start = time.perf_counter()
+                batch_samples = self.s3_loader.load_samples(samples)
+                fetch_time += time.perf_counter() - fetch_start
+                # Apply transforms in parallel
+                
+                transform_start = time.perf_counter()
+                with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as executor:
+                    results = list(executor.map(self.apply_transform, batch_samples))
+                batch_inputs, batch_labels = zip(*results)
+                batch_inputs = torch.stack(batch_inputs)
+                batch_labels = torch.tensor(batch_labels, dtype=torch.long)
+                total_transform_time += time.perf_counter() - transform_start
 
-    # -----------------------------------------------------
-    # Optional: user-defined data loading logic
-    # -----------------------------------------------------
-    def _load_sample(self, path):
-        # Example: implement local/S3 fetching or decode from cache
-        # For simplicity: just return dummy placeholder
-        return [0.0] * 10  # replace with real loading logic
+                 # Cache the batch if configured
+                if self.cache_client is not None:
+                    cache_start = time.perf_counter()
+                    cached_batch_after_miss, self.cache_client.put(batch_id, (batch_inputs, batch_labels))
+                    # optional: record cache_time separately
+                    total_cache_insert_time = cache_start - time.perf_counter()
+            # -----------------------------------------------------------------
+            total_elapsed = time.perf_counter() - iter_start
+            # Notify job manager that the batch is done
+            # self.bf_client.acknowledge_batch(self.job_id, batch.batch_id)
+
+
+            yield (batch_inputs, batch_labels), DataloadMetrics(
+                    batch_id=batch_id,
+                    fetch_time=total_fetch_time,
+                    transform_time=total_transform_time,
+                    cache_insert_time=total_cache_insert_time,
+                    cache_hit=cache_hit,
+                    cached_batch_after_miss=cached_batch_after_miss,
+                    grpc_overhead=grpc_overhead,
+                    total_time=total_elapsed,
+                )
+
+    
+    # ---------------------------------------------------------------------
+    # Cache-aware sample fetch (stub)
+    # ---------------------------------------------------------------------
+    def _load_or_fetch_from_cache(self, path: str):
+        """
+        Placeholder for cache-aware sample fetching logic.
+        You could replace this with real cache / dataset IO logic.
+        """
+        return torch.zeros(3, 32, 32)  # dummy tensor
+
+    # ---------------------------------------------------------------------
+    # Cleanup
+    # ---------------------------------------------------------------------
+    def __del__(self):
+        if self.client:
+            self.client.close()

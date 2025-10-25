@@ -2,8 +2,8 @@ from batchflow.client.client import BatchFlowClient
 from batchflow.client.dataset import BatchFlowIterableDataset
 import torch
 # Single-GPU / CPU Training
-dataset = BatchFlowIterableDataset("localhost:50051", "exp1", "cifar10")
-loader = torch.utils.data.DataLoader(dataset, batch_size=None, num_workers=0)
+# dataset = BatchFlowIterableDataset("localhost:50051", "exp1", "cifar10")
+# loader = torch.utils.data.DataLoader(dataset, batch_size=None, num_workers=0)
 
 
 # Create job once in main process

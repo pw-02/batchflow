@@ -101,22 +101,14 @@ class BatchManager:
 
 
     # -------- Job Management --------
-    def register_job(self, job_name) -> str:
+    def register_job(self) -> str:
         with self._jobs_lock:
             job_id = f"job_{len(self.jobs) + 1}"
-            self.jobs[job_id] = DLTrainingJob(job_id=job_id, job_name=job_name)
+            self.jobs[job_id] = DLTrainingJob(job_id=job_id)
             return job_id
     
-    def attach_worker(self, job_name: str, worker_id: str) -> Optional[str]:
-        """Attach a worker to an existing logical job by name."""
-        with self._jobs_lock:
-            for jid, job in self.jobs.items():
-                if job.name == job_name:
-                    job.register_worker(worker_id)
-                    return jid
-            return None  # job name not found
-        
 
+    
     def _select_next_partition_for_job(self, job: DLTrainingJob) -> Tuple[int, int]:
         """
         Pick the next (epoch_id, partition_id) for this job.

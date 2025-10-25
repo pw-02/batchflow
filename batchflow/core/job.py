@@ -11,9 +11,8 @@ class JobStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 class DLTrainingJob:
-    def __init__(self, job_id: str, job_name: str = ""):
+    def __init__(self, job_id: str, ):
         self.id = job_id
-        self.name = job_name
         self.status = JobStatus.ACTIVE
         self.start_time: Optional[datetime] = datetime.now(timezone.utc)
         self.end_time: Optional[datetime] = None

@@ -28,52 +28,30 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
 
     def JobCreate(self, request, context):
         try:
-            job_name = request.job_name
             dataset_name = request.dataset_name
-            job_id = self.batch_manager.register_job(job_name=job_name)
+            job_id = self.batch_manager.register_job()
         except Exception as e:
             msg = f"Failed to create job: {e}"
             self.logger.error(msg, exc_info=True)
             return pb.JobCreateResponse(job=None, message=msg)
 
-        self.logger.info(f"Job created successfully: id={job_id}, name={job_name}, dataset={dataset_name}")
+        self.logger.info(f"Job created successfully: id={job_id}, dataset={dataset_name}")
 
-        return pb.JobCreateResponse(job=pb.Job(id=job_id, name=job_name), message="")
+        return pb.JobCreateResponse(job=pb.Job(id=job_id), message="")
     
-    def JobAttach(self, request, context):
-        try:
-            job_id = self.batch_manager.attach_worker(request.job_name, request.worker_id)
-            if not job_id:
-                # If job doesn't exist yet, you can either:
-                # 1) auto-create it here, OR
-                # 2) return NOT_FOUND. I'll return NOT_FOUND to make rank-0 responsible for creation.
-                context.set_code(grpc.StatusCode.NOT_FOUND)
-                context.set_details(f"Job '{request.job_name}' not found; create it first.")
-                return pb.JobAttachResponse(job_id="", message="job not found")
-            self.logger.info(f"JobAttach: name={request.job_name} <- worker={request.worker_id} (id={job_id})")
-            return pb.JobAttachResponse(job_id=str(job_id), message="")
-        except Exception as e:
-            self.logger.error(f"JobAttach error: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
-            return pb.JobAttachResponse(job_id="", message=str(e))
 
 
-
-
-
-
-    def GetDatasetInfo(self, request, context):
+    def GetDatasetDetails(self, request, context):
         try:
             name = request.dataset_name
-            dataset_info = self.batch_manager.dataset.get_details(name=name)
+            dataset_info = self.batch_manager.dataset.get_details()
             if not dataset_info:
                 msg = "Dataset information is not available."
                 self.logger.warning(msg)
-                return pb.DatasetInfoResponse(dataset=None, message=msg)
+                return pb.DatasetDetailsResponse(dataset=None, message=msg)
 
-            return pb.DatasetInfoResponse(
-                dataset=pb.DatasetInfo(
+            return pb.DatasetDetailsResponse(
+                dataset=pb.Dataset(
                     name=dataset_info["name"],
                     path=dataset_info["path"],
                     batch_size=dataset_info["batch_size"],
@@ -87,10 +65,10 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                 ), message=""
             )
         except Exception as e:
-            self.logger.error(f"Error retrieving dataset info: {e}", exc_info=True)
+            self.logger.error(f"Error retrieving dataset details: {e}", exc_info=True)
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
-            return pb.DatasetInfoResponse(dataset=None, message=str(e))
+            return pb.DatasetDetailsResponse(dataset=None, message=str(e))  
     
     def JobNextBatch(self, request, context):
         job_id = request.job_id
@@ -114,7 +92,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             pb_batch = pb.Batch(
                 batch_id=next_batch.batch_id,
                 samples=[
-                    pb.Sample(path=s.path, label=s.label)
+                    pb.Sample(path=s[0], label=s[1])
                     for s in next_batch.samples
                 ],
                 cache_status=pb.BatchCacheStatus.Value(next_batch.cache_status.name)

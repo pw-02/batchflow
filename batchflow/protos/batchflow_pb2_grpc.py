@@ -46,20 +46,15 @@ class BatchFlowServiceStub(object):
                 request_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
                 response_deserializer=batchflow__pb2.ListDatasetsResponse.FromString,
                 _registered_method=True)
-        self.GetDatasetInfo = channel.unary_unary(
-                '/batchflow.BatchFlowService/GetDatasetInfo',
-                request_serializer=batchflow__pb2.DatasetInfoRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.DatasetInfoResponse.FromString,
+        self.GetDatasetDetails = channel.unary_unary(
+                '/batchflow.BatchFlowService/GetDatasetDetails',
+                request_serializer=batchflow__pb2.DatasetDetailsRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.DatasetDetailsResponse.FromString,
                 _registered_method=True)
         self.JobCreate = channel.unary_unary(
                 '/batchflow.BatchFlowService/JobCreate',
                 request_serializer=batchflow__pb2.CreateJobRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.JobCreateResponse.FromString,
-                _registered_method=True)
-        self.JobAttach = channel.unary_unary(
-                '/batchflow.BatchFlowService/JobAttach',
-                request_serializer=batchflow__pb2.JobAttachRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.JobAttachResponse.FromString,
                 _registered_method=True)
         self.JobNextBatch = channel.unary_unary(
                 '/batchflow.BatchFlowService/JobNextBatch',
@@ -101,7 +96,7 @@ class BatchFlowServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def GetDatasetInfo(self, request, context):
+    def GetDatasetDetails(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -109,13 +104,6 @@ class BatchFlowServiceServicer(object):
 
     def JobCreate(self, request, context):
         """Job lifecycle management
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def JobAttach(self, request, context):
-        """<-- ADD
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -158,20 +146,15 @@ def add_BatchFlowServiceServicer_to_server(servicer, server):
                     request_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
                     response_serializer=batchflow__pb2.ListDatasetsResponse.SerializeToString,
             ),
-            'GetDatasetInfo': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetDatasetInfo,
-                    request_deserializer=batchflow__pb2.DatasetInfoRequest.FromString,
-                    response_serializer=batchflow__pb2.DatasetInfoResponse.SerializeToString,
+            'GetDatasetDetails': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetDatasetDetails,
+                    request_deserializer=batchflow__pb2.DatasetDetailsRequest.FromString,
+                    response_serializer=batchflow__pb2.DatasetDetailsResponse.SerializeToString,
             ),
             'JobCreate': grpc.unary_unary_rpc_method_handler(
                     servicer.JobCreate,
                     request_deserializer=batchflow__pb2.CreateJobRequest.FromString,
                     response_serializer=batchflow__pb2.JobCreateResponse.SerializeToString,
-            ),
-            'JobAttach': grpc.unary_unary_rpc_method_handler(
-                    servicer.JobAttach,
-                    request_deserializer=batchflow__pb2.JobAttachRequest.FromString,
-                    response_serializer=batchflow__pb2.JobAttachResponse.SerializeToString,
             ),
             'JobNextBatch': grpc.unary_unary_rpc_method_handler(
                     servicer.JobNextBatch,
@@ -260,7 +243,7 @@ class BatchFlowService(object):
             _registered_method=True)
 
     @staticmethod
-    def GetDatasetInfo(request,
+    def GetDatasetDetails(request,
             target,
             options=(),
             channel_credentials=None,
@@ -273,9 +256,9 @@ class BatchFlowService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.BatchFlowService/GetDatasetInfo',
-            batchflow__pb2.DatasetInfoRequest.SerializeToString,
-            batchflow__pb2.DatasetInfoResponse.FromString,
+            '/batchflow.BatchFlowService/GetDatasetDetails',
+            batchflow__pb2.DatasetDetailsRequest.SerializeToString,
+            batchflow__pb2.DatasetDetailsResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -303,33 +286,6 @@ class BatchFlowService(object):
             '/batchflow.BatchFlowService/JobCreate',
             batchflow__pb2.CreateJobRequest.SerializeToString,
             batchflow__pb2.JobCreateResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def JobAttach(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.BatchFlowService/JobAttach',
-            batchflow__pb2.JobAttachRequest.SerializeToString,
-            batchflow__pb2.JobAttachResponse.FromString,
             options,
             channel_credentials,
             insecure,

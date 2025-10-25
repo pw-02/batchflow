@@ -2,21 +2,24 @@
 import grpc
 from batchflow.protos import batchflow_pb2 as pb
 from batchflow.protos import batchflow_pb2_grpc as pb_grpc
+from google.protobuf.json_format import MessageToDict
 
 class BatchFlowClient:
     def __init__(self, server_address: str):
         self.channel = grpc.insecure_channel(server_address)
         self.stub = pb_grpc.BatchFlowServiceStub(self.channel)
 
-    def create_job(self, job_name: str, dataset_name: str) -> str:
+    def create_job(self, dataset_name: str) -> str:
         resp = self.stub.JobCreate(pb.CreateJobRequest(
-            job_name=job_name, dataset_name=dataset_name
+            dataset_name=dataset_name
         ))
         return resp.job.id
 
-    def attach_job(self, job_name: str, worker_id: str) -> str:
-        resp = self.stub.JobAttach(pb.JobAttachRequest(job_name=job_name, worker_id=worker_id))
-        return resp.job_id
+    def get_dataset_details(self, dataset_name: str):
+        resp = self.stub.GetDatasetDetails(pb.DatasetDetailsRequest(
+            dataset_name=dataset_name
+        ))
+        return MessageToDict(resp.dataset)
 
     def next_batch(self, job_id: str) -> pb.JobNextBatchResponse:
         return self.stub.JobNextBatch(pb.JobNextBatchRequest(job_id=job_id))
