@@ -58,9 +58,9 @@ class BatchFlowIterableDataset(IterableDataset):
         self.batch_size = dataset_details.get('batchSize')
         self.num_samples = dataset_details.get('numSamples')
         self.num_classes = dataset_details.get('numClasses')
-        self.use_cache = dataset_details.get('use_cache')
-        self.cache_host = dataset_details.get('cache_host')
-        self.cache_port = dataset_details.get('cache_port')
+        self.use_cache = dataset_details.get('useCache')
+        self.cache_host = dataset_details.get('cacheHost')
+        self.cache_port = dataset_details.get('cachePort')
 
         #verify transform pipeline
         self.transform = build_torch_transform(self.transform_pipeline_json)
@@ -203,7 +203,8 @@ class BatchFlowIterableDataset(IterableDataset):
                 if self.use_cache:
                     res = self.cache_client.get(batch_id)
                     if res:
-                        batch_inputs, batch_labels, fetch_time, deserialize_time = res
+                        batch, fetch_time, deserialize_time = res
+                        batch_inputs, batch_labels = batch
                         total_fetch_time += fetch_time
                         total_transform_time += deserialize_time
                         cache_hit = True

@@ -96,7 +96,7 @@ class CacheClient:
                 if tensor is not None:
                     self.logger.info(f"[Cache] ✅ Cache hit for batch {batch_id}")
                     return tensor, fetch_time, deserialize_time
-            self.logger.warning(f"[Cache] ❌ Cache miss for batch {batch_id}")
+            # self.logger.debug(f"[Cache] ❌ Cache miss for batch {batch_id}")
             return None
         except Exception as e:
             self.logger.error(f"[Cache] ❌ Error accessing cache for batch {batch_id}: {e}")
