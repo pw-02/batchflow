@@ -17,12 +17,10 @@ class CacheClient:
         redis_port=6379,
         cache_dir="/tmp/batchflow_cache",
         use_compression=False,
-        ttl_seconds=None,
         logger: logging.Logger = None
     ):
         self.mode = mode
         self.use_compression = use_compression
-        self.ttl_seconds = ttl_seconds
         self.logger = logger or logging.getLogger(__name__)
 
         if mode == "redis":
@@ -130,18 +128,26 @@ class CacheClient:
 
     def get_from_disk(self, batch_id):
         path = self._disk_path(batch_id)
+        start_time = time.perf_counter()
         if os.path.exists(path):
             try:
-                return torch.load(path, map_location="cpu")
+                with open(path, "rb") as f:
+                    blob = f.read()
+                tensor = self._deserialize(blob)
+                total_time = time.perf_counter() - start_time
+                return tensor, total_time, 0.0
             except Exception as e:
                 self.logger.error(f"[CacheClient] Disk load failed for {path}: {e}")
-        return None
+        return None, 0.0, 0.0
+
 
     def put_to_disk(self, batch_id, tensor_data):
         path = self._disk_path(batch_id)
         tmp_path = tempfile.mktemp(suffix=".pt", dir=self.cache_dir)
         try:
-            torch.save(tensor_data, tmp_path)
+            blob = self._serialize(tensor_data)
+            with open(tmp_path, "wb") as f:
+                f.write(blob)
             os.replace(tmp_path, path)
         except Exception as e:
             self.logger.error(f"[CacheClient] Disk save failed for {path}: {e}")
