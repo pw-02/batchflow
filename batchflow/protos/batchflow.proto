@@ -19,6 +19,8 @@ service BatchFlowService {
 
   // Job lifecycle management
   rpc JobCreate(CreateJobRequest) returns (JobCreateResponse);
+  rpc JobAttach(JobAttachRequest) returns (JobAttachResponse); // <-- ADD
+
   rpc JobNextBatch(JobNextBatchRequest) returns (JobNextBatchResponse);
   rpc JobAcknowledgeBatch(JobAcknowledgeBatchRequest) returns (google.protobuf.Empty);
   rpc JobReportMetrics(JobReportMetricsRequest) returns (google.protobuf.Empty);
@@ -78,13 +80,24 @@ message Job {
 
 message CreateJobRequest {
   string job_name = 1;
-  string data_pipeline_name = 2;
+  string dataset_name = 2;
 }
 
 message JobCreateResponse {
   Job job = 1;
   string message = 2;
 }
+
+message JobAttachRequest {          // <-- ADD
+  string job_name = 1;              // shared logical name
+  string worker_id = 2;             // unique per worker (e.g., "worker_3")
+}
+
+message JobAttachResponse {         // <-- ADD
+  string job_id = 1;                // returns the existing job_id
+  string message = 2;
+}
+
 
 // ---------------------------------------------
 // Batch Messages
@@ -108,7 +121,10 @@ enum BatchCacheStatus {
 message Batch {
   string batch_id = 1;
   repeated Sample samples = 2;
-  BatchCacheStatus cache_status = 6;
+  BatchCacheStatus cache_status = 3;
+  string transform_pipeline_json = 4;
+  bool use_compression = 5;
+  string dataset_path = 6;
 }
 
 message JobNextBatchResponse {

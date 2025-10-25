@@ -4,16 +4,12 @@ import queue
 import threading
 import time
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Tuple, Optional, Deque
 
-from batchflow.client.worker_client import WorkerClient
 from batchflow.core.batch import Batch, BatchCacheStatus
 from batchflow.core.dataset import Dataset
 from batchflow.core.job import DLTrainingJob
 from batchflow.core.cache_manager import CacheManager
-from batchflow.protos import worker_pb2
-from google.protobuf.any_pb2 import Any
 
 
 class PrefetchManager:

@@ -32,6 +32,9 @@ class DLTrainingJob:
         self.num_epochs_completed: int = 0
         self.partitions_assigned_in_current_epoch: Set[int] = set()
 
+        # NEW: workers attached to this logical job
+        self.workers: Set[str] = set()
+
         # Thread safety
         self._lock = RLock()
 
@@ -71,3 +74,8 @@ class DLTrainingJob:
     # --- Lifecycle ---
     def is_active(self) -> bool:
         return self.status == JobStatus.ACTIVE
+    
+     # worker registration
+    def register_worker(self, worker_id: str):
+        with self._lock:
+            self.workers.add(worker_id)

@@ -20,12 +20,12 @@ from lightning.fabric.loggers import CSVLogger
 from lightning.pytorch.core.saving import save_hparams_to_yaml
 
 
-from batchflow.client.batchflow_torch_dataset import BatchFlowTorchDataset
+from batchflow.client.bf_torch_image_s3dataset import BatchFlowTorchDataset
 from batchflow.protos import batchflow_pb2 as mbaas_pb2
 from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
 
 # from batchflow.client.batchflow_torch import BatchFlowTorchDataset
-from batchflow.client.batchflow_client import BatchFlowClient
+from batchflow.backup.batchflow_client import BatchFlowClient
 from baselines.coordl.coordl_dataset import CoorDLDataset
 from baselines.coordl.coordl_sampler import CoorDLBatchSampler
 from workloads.args import (

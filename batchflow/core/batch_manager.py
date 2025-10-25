@@ -11,7 +11,6 @@ from batchflow.core.args import CacheConfig, DatasetConfig
 from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
 from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.core.prefetch_manager import PrefetchManager
-from batchflow.client.worker_client import WorkerClient
 from batchflow.core.utils import DebugLock
 import time
 from threading import RLock  # RLock allows re-entrant acquisition safely
@@ -107,7 +106,17 @@ class BatchManager:
             job_id = f"job_{len(self.jobs) + 1}"
             self.jobs[job_id] = DLTrainingJob(job_id=job_id, job_name=job_name)
             return job_id
+    
+    def attach_worker(self, job_name: str, worker_id: str) -> Optional[str]:
+        """Attach a worker to an existing logical job by name."""
+        with self._jobs_lock:
+            for jid, job in self.jobs.items():
+                if job.name == job_name:
+                    job.register_worker(worker_id)
+                    return jid
+            return None  # job name not found
         
+
     def _select_next_partition_for_job(self, job: DLTrainingJob) -> Tuple[int, int]:
         """
         Pick the next (epoch_id, partition_id) for this job.

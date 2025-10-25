@@ -56,6 +56,11 @@ class BatchFlowServiceStub(object):
                 request_serializer=batchflow__pb2.CreateJobRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.JobCreateResponse.FromString,
                 _registered_method=True)
+        self.JobAttach = channel.unary_unary(
+                '/batchflow.BatchFlowService/JobAttach',
+                request_serializer=batchflow__pb2.JobAttachRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.JobAttachResponse.FromString,
+                _registered_method=True)
         self.JobNextBatch = channel.unary_unary(
                 '/batchflow.BatchFlowService/JobNextBatch',
                 request_serializer=batchflow__pb2.JobNextBatchRequest.SerializeToString,
@@ -109,6 +114,13 @@ class BatchFlowServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def JobAttach(self, request, context):
+        """<-- ADD
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def JobNextBatch(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -155,6 +167,11 @@ def add_BatchFlowServiceServicer_to_server(servicer, server):
                     servicer.JobCreate,
                     request_deserializer=batchflow__pb2.CreateJobRequest.FromString,
                     response_serializer=batchflow__pb2.JobCreateResponse.SerializeToString,
+            ),
+            'JobAttach': grpc.unary_unary_rpc_method_handler(
+                    servicer.JobAttach,
+                    request_deserializer=batchflow__pb2.JobAttachRequest.FromString,
+                    response_serializer=batchflow__pb2.JobAttachResponse.SerializeToString,
             ),
             'JobNextBatch': grpc.unary_unary_rpc_method_handler(
                     servicer.JobNextBatch,
@@ -286,6 +303,33 @@ class BatchFlowService(object):
             '/batchflow.BatchFlowService/JobCreate',
             batchflow__pb2.CreateJobRequest.SerializeToString,
             batchflow__pb2.JobCreateResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def JobAttach(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.BatchFlowService/JobAttach',
+            batchflow__pb2.JobAttachRequest.SerializeToString,
+            batchflow__pb2.JobAttachResponse.FromString,
             options,
             channel_credentials,
             insecure,

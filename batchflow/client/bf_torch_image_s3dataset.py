@@ -10,10 +10,8 @@ from dataclasses import dataclass
 from torch.utils.data import IterableDataset, get_worker_info
 from google.protobuf.empty_pb2 import Empty
 from grpc import RpcError
-
 from batchflow.protos import batchflow_pb2 as mbaas_pb2
 from batchflow.protos import batchflow_pb2_grpc as mbaas_pb2_grpc
-from batchflow.protos import worker_pb2, worker_pb2_grpc
 
 options = [
     ('grpc.max_send_message_length', 100 * 1024 * 1024),  # 100 MB
@@ -41,8 +39,8 @@ class BatchFlowTorchDataset(IterableDataset):
                  job_id: str,
                  batches_per_epoch: int,
                  logger: logging.Logger,
-                 redis_host: str = None,
-                 redis_port: int = None):
+                 cache_host: str = None,
+                 cache_port: int = None):
 
         super().__init__()
         self.job_id = job_id
@@ -50,15 +48,14 @@ class BatchFlowTorchDataset(IterableDataset):
         self.logger = logger
         self.dispatcher_host = dispatcher_host
         self.dispatcher_port = dispatcher_port
-        self.redis_host = redis_host
-        self.redis_port = redis_port
+        self.cache_host = cache_host
+        self.cache_port = cache_port
 
         # Lazy-init clients
         self._dispatcher_stub = None
         self._dispatcher_channel = None
         self._worker_channels = {}
-    
-        self._redis_client = None
+        self._cache_client = None
 
     # ---------- Dispatcher RPC ----------
     @property
@@ -71,27 +68,25 @@ class BatchFlowTorchDataset(IterableDataset):
         return self._dispatcher_stub
 
     @property
-    def redis_client(self):
-        if self._redis_client is None and self.redis_host and self.redis_port:
-            self._redis_client = redis.StrictRedis(host=self.redis_host, port=self.redis_port)
-        return self._redis_client
+    def cache_client(self):
+        if self._cache_client is None and self.cache_host and self.cache_port:
+            self._cache_client = redis.StrictRedis(host=self.cache_host, port=self.cache_port)
+        return self._cache_client
 
     def _request_next_batch_metadata(self):
         time_start = time.perf_counter()
         req = mbaas_pb2.NextBatchRequest(job_id=self.job_id)
         try:
-            resp = self.dispatcher_stub.GetNextBatch(req)
-            batch = resp.batch
-            # batch_id = resp.batch.batch_id
-            # samples = resp.batch.sample_ids
-            # transform_pipeline = resp.batch.transform_pipeline_json
-            cache_status = resp.batch.cache_status
-            dataset_path = resp.dataset_path
-            use_compression = resp.use_compression
-            worker_address = resp.worker_address
-            redis_host = resp.redis_host
-            redis_port = resp.redis_port
-            error_message = resp.error_message
+            response = self.dispatcher_stub.GetNextBatch(req)
+            batch_id = response.batch.batch_id
+            samples = self.parse_samples(response.batch.sample_ids)
+            transform_pipeline = response.batch.transform_pipeline_json
+            cache_status = response.batch.cache_status
+            use_compression = response.batch.use_compression
+            dataset_path = response.batch.dataset_path
+            cache_host = response.cache_endpoint.host
+            cache_port = response.cache_endpoint.port
+            error_message = response.error_message
 
         except RpcError as e:
             if e.code() == grpc.StatusCode.UNAVAILABLE:
@@ -102,32 +97,13 @@ class BatchFlowTorchDataset(IterableDataset):
                 raise
         time_elapsed = time.perf_counter() - time_start
         print(f"GetNextBatch took {time_elapsed:.3f}s")
-        return (batch, dataset_path, worker_address, use_compression, cache_status, redis_host, redis_port)
-
-
-    # ---------- Worker RPC ----------
-    def _stream_with_retry(self, worker_stub, req, max_retries=20, backoff=0.2):
-        attempt, polling_start = 0, time.perf_counter()
-        while attempt < max_retries:
-            try:
-                chunks = []
-                for chunk in worker_stub.StreamBatch(req):
-                    chunks.append(chunk.tensor_chunk)
-                polling_elapsed = time.perf_counter() - polling_start
-                return b"".join(chunks), polling_elapsed
-            except grpc.RpcError as e:
-                if e.code() == grpc.StatusCode.NOT_FOUND:
-                    self.logger.debug(f"Batch {req.batch.batch_id} not ready, retry {attempt+1}")
-                    time.sleep(backoff * (2 ** attempt))
-                    attempt += 1
-                else:
-                    raise
-        raise RuntimeError(f"Batch {req.batch.batch_id} not available after {max_retries} retries")
+        return (batch_id, samples, transform_pipeline,
+                cache_status, use_compression, dataset_path, cache_host, cache_port)  
 
     # ---------- Tensor decode ----------
     def _deserialize_batch(self, blob, compression="lz4"):
-        # if compression == "lz4":
-        #     blob = lz4.frame.decompress(blob)
+        if compression == "lz4":
+            blob = lz4.frame.decompress(blob)
         with io.BytesIO(blob) as buffer:
             return torch.load(buffer, map_location="cpu")
 
@@ -150,7 +126,7 @@ class BatchFlowTorchDataset(IterableDataset):
 
         # --- First attempt ---
         try:
-            cached = self.redis_client.get(batch_key)
+            cached = self.cache_client.get(batch_key)
             if cached:
                 return 0.0, cached  # immediate hit, no waiting
         except Exception as e:
@@ -161,7 +137,7 @@ class BatchFlowTorchDataset(IterableDataset):
 
         for attempt in range(1, max_retries + 1):
             try:
-                cached = self.redis_client.get(batch_key)
+                cached = self.cache_client.get(batch_key)
                 if cached:
                     waited = time.perf_counter() - start_wait
                     return waited, cached
@@ -174,37 +150,6 @@ class BatchFlowTorchDataset(IterableDataset):
         waited = time.perf_counter() - start_wait
         return waited, None
 
-    def _fetch_batch_from_worker(self, worker_address, batch_id, samples, transform_pipeline_json,
-                                 dataset_path, use_compression, max_retries=5,  backoff=0.2):
-
-        if worker_address not in self._worker_channels:
-            self._worker_channels[worker_address] = grpc.insecure_channel(worker_address, options=options)
-        worker_stub = worker_pb2_grpc.WorkerServiceStub(self._worker_channels[worker_address])
-        
-        req = worker_pb2.BatchRequest(
-            batch=worker_pb2.Batch(
-                batch_id=batch_id,
-                samples=[worker_pb2.Sample(uri=s[0], label=s[1]) for s in samples],
-                 transform_pipeline=transform_pipeline_json),
-            dataset_path=dataset_path,
-            use_compression=use_compression)
-        
-        attempt, polling_start = 0, time.perf_counter()
-        
-        while attempt < max_retries:
-            try:
-                chunks = [chunk.tensor_chunk for chunk in worker_stub.StreamBatch(req)]
-                polling_elapsed = time.perf_counter() - polling_start
-                return polling_elapsed, b"".join(chunks)
-            except grpc.RpcError as e:
-                if e.code() == grpc.StatusCode.NOT_FOUND:
-                    self.logger.debug(f"Batch {batch_id} not ready, retry {attempt+1}")
-                    time.sleep(backoff * (2 ** attempt))
-                    attempt += 1
-                else:
-                    raise
-        raise RuntimeError(f"Batch {batch_id} not available after {max_retries} retries")
-    
     def parse_samples(self, sample_msgs) -> List[tuple]:
         """Convert proto Sample messages -> list of (uri, int(label))."""
         parsed = []
@@ -216,25 +161,15 @@ class BatchFlowTorchDataset(IterableDataset):
         return parsed
         
     #  --- Step 4: Notify server ---
-    def _notify_batch_consumed(self, batch_id, worker_address):
+    def _acknowledge_batch_consumed(self, batch_id: str):
         time_start = time.perf_counter()
-        req = mbaas_pb2.NotifyBatchConsumedRequest(
+        req = mbaas_pb2.JobAcknowledgeBatchRequest(
             job_id=self.job_id,
             batch_id=batch_id,
-            worker_address=worker_address,
         )
-        self.dispatcher_stub.NotifyBatchConsumed(req)
+        self.dispatcher_stub.AcknowledgeBatch(req)
         time_elapsed = time.perf_counter() - time_start
-        print(f"NotifyBatchConsumed took {time_elapsed:.3f}s")
-
-    def _report_batch_unavailable(self, batch_id, worker_address, reason: str):
-        req = mbaas_pb2.ReportBatchUnavailableRequest(
-            job_id=self.job_id,
-            batch_id=batch_id,
-            worker_address=worker_address,
-            reason=reason,
-        )
-        self.dispatcher_stub.ReportBatchUnavailable(req)
+        print(f"AcknowledgeBatch took {time_elapsed:.3f}s")
 
 
     def __iter__(self):
@@ -251,17 +186,13 @@ class BatchFlowTorchDataset(IterableDataset):
             while True:
                 grpc_overhead = 0.0
                 request_start = time.perf_counter()
-                batch, dataset_path, worker_address, use_compression, cache_status, redis_host, redis_port = self._request_next_batch_metadata()
-                batch_id = batch.batch_id
-                samples = self.parse_samples(batch.samples)
-                transform_pipeline = batch.transform_pipeline
-                
+                batch_id, samples, transform_pipeline, cache_status, use_compression, dataset_path, cache_host, cache_port = self._request_next_batch_metadata()
                 grpc_overhead += time.perf_counter() - request_start
 
-                if redis_host != self.redis_host:
-                    self.redis_host = redis_host
-                    self.redis_port = redis_port
-                    self.logger.debug(f"Updated Redis port to {self.redis_port}")
+                if cache_host != self.cache_host:
+                    self.cache_host = cache_host
+                    self.cache_port = cache_port
+                    self.logger.debug(f"Updated cache address to {self.cache_host}:{self.cache_port}")
 
                 fetch_start = time.perf_counter()
                 blob = None
@@ -269,24 +200,25 @@ class BatchFlowTorchDataset(IterableDataset):
                 cache_hit = False
 
                 try:
-                    # if cache_status.lower() != 'not_cached':
-                    #     polling_time, blob = self.get_cached_batch(batch_id, max_retries=1, retry_interval=0.05)
-                    #     total_polling_time += polling_time
-                    #     cache_hit = blob is not None
+                    if cache_status.lower() != 'not_cached':
+                        polling_time, blob = self.get_cached_batch(batch_id, max_retries=1, retry_interval=0.05)
+                        total_polling_time += polling_time
+                        cache_hit = blob is not None
 
                     if blob is None:
-                        self.logger.debug(f"Cache miss for {batch_id}, fetching from worker {worker_address}")
-                        # request_start = time.perf_counter()
-                        polling_time, blob = self._fetch_batch_from_worker(
-                            worker_address=worker_address,
-                            batch_id=batch_id,
-                            samples=samples,
-                            transform_pipeline_json=transform_pipeline,
-                            dataset_path=dataset_path,
-                            use_compression=use_compression,
-                        )
+                        self.logger.debug(f"Cache miss for {batch_id}, regenerating batch...")
+                        
 
-                        # grpc_overhead += time.perf_counter() - request_start
+
+
+
+
+
+
+
+
+
+
                         total_polling_time += polling_time
 
                     if blob is None:
@@ -294,23 +226,18 @@ class BatchFlowTorchDataset(IterableDataset):
 
                 except Exception as e:
                     self.logger.error(f"Failed to fetch batch {batch_id}: {e}")
-                    request_start = time.perf_counter()
-                    self._report_batch_unavailable(batch_id, worker_address, reason=str(e))
-                    grpc_overhead += time.perf_counter() - request_start
                     continue
 
                 fetch_elapsed = time.perf_counter() - fetch_start
                 transform_start = time.perf_counter()
-                
+
                 inputs, labels = self._deserialize_batch(blob)
                 transform_elapsed = time.perf_counter() - transform_start
                 total_elapsed = time.perf_counter() - fetch_start
-
+    
                 request_start = time.perf_counter()
-                self._notify_batch_consumed(batch_id, worker_address)
+                self._acknowledge_batch_consumed(batch_id)
                 grpc_overhead += time.perf_counter() - request_start
-
-           
 
                 yield (inputs, labels), DataloadMetrics(
                     batch_id=batch_id,

@@ -1,24 +1,16 @@
 import logging
-import sys
 import hydra
-from omegaconf import DictConfig
 from concurrent import futures
 import grpc
 from omegaconf import DictConfig, OmegaConf
-from batchflow.core import batch
 from batchflow.protos import batchflow_pb2 as pb
 from batchflow.protos import batchflow_pb2_grpc as pb_grpc
 
 import os
-from threading import Lock
 from batchflow.core.args import CacheConfig, DatasetConfig
 from batchflow.core.batch_manager import BatchManager
-from batchflow.core.batch import Batch, BatchCacheStatus
-import json
 from batchflow.core.utils import setup_logger
 from google.protobuf import empty_pb2
-import time
-from batchflow.protos import worker_pb2
 # ------------- Batch Manager Service -------------
 class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def __init__(self, 
@@ -37,17 +29,39 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def JobCreate(self, request, context):
         try:
             job_name = request.job_name
-            pipeline_name = request.pipeline_name
+            dataset_name = request.dataset_name
             job_id = self.batch_manager.register_job(job_name=job_name)
         except Exception as e:
             msg = f"Failed to create job: {e}"
             self.logger.error(msg, exc_info=True)
             return pb.JobCreateResponse(job=None, message=msg)
 
-        self.logger.info(f"Job created successfully: id={job_id}, name={job_name}, pipeline={pipeline_name}")
+        self.logger.info(f"Job created successfully: id={job_id}, name={job_name}, dataset={dataset_name}")
 
         return pb.JobCreateResponse(job=pb.Job(id=job_id, name=job_name), message="")
     
+    def JobAttach(self, request, context):
+        try:
+            job_id = self.batch_manager.attach_worker(request.job_name, request.worker_id)
+            if not job_id:
+                # If job doesn't exist yet, you can either:
+                # 1) auto-create it here, OR
+                # 2) return NOT_FOUND. I'll return NOT_FOUND to make rank-0 responsible for creation.
+                context.set_code(grpc.StatusCode.NOT_FOUND)
+                context.set_details(f"Job '{request.job_name}' not found; create it first.")
+                return pb.JobAttachResponse(job_id="", message="job not found")
+            self.logger.info(f"JobAttach: name={request.job_name} <- worker={request.worker_id} (id={job_id})")
+            return pb.JobAttachResponse(job_id=str(job_id), message="")
+        except Exception as e:
+            self.logger.error(f"JobAttach error: {e}", exc_info=True)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details(str(e))
+            return pb.JobAttachResponse(job_id="", message=str(e))
+
+
+
+
+
 
     def GetDatasetInfo(self, request, context):
         try:
@@ -286,7 +300,7 @@ def load_all_datasets():
     return datasets
 
 
-@hydra.main(config_path="./conf", config_name="config", version_base="1.1")
+@hydra.main(config_path="../conf", config_name="config", version_base="1.1")
 def serve(cfg: DictConfig):
     logger = setup_logger(name="disdl", log_file="disdl.log")
     logger.info("Starting Batch Flow Service")
@@ -325,8 +339,8 @@ def serve(cfg: DictConfig):
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=max_threads))
     pb_grpc.add_BatchFlowServiceServicer_to_server(
         BatchFlowServicer(
-            dataset_cfg=dataset_cfg,
-            cache_cfg=cache_cfg,
+            dataset_config=dataset_cfg,
+            cache_config=cache_cfg,
             logger=logger
         ),
         server
