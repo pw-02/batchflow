@@ -63,13 +63,13 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                     num_samples=dataset_info["num_samples"],
                     num_batches=dataset_info["num_batches"],
                     transform_pipeline=dataset_info["transform_pipeline"],
-                    use_compression=dataset_info["use_compression"]
-                ), 
+                    use_compression=dataset_info["use_compression"],
+                    use_cache=self.cache_config.use_cache,
+                    cache_host=self.cache_config.cache_host or "",
+                    cache_port=self.cache_config.cache_port or 0,
+                ), message=""
 
-                use_cache=self.cache_config.use_cache,
-                cache_host=self.cache_config.cache_host or "",
-                cache_port=self.cache_config.cache_port or 0,
-                message=""
+              
             )
         except Exception as e:
             self.logger.error(f"Error retrieving dataset details: {e}", exc_info=True)

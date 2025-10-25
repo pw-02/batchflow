@@ -10,8 +10,8 @@ def main():
     # Strongly recommended with gRPC on Linux; default on Windows/macOS.
     SERVER_ADDR = "localhost:50051"
     DATASET_NAME = "cifar10"
-    DRY_RUN = True
-    NUM_WORKERS = 4
+    DRY_RUN = False
+    NUM_WORKERS = 0
     dataset = BatchFlowIterableDataset.from_server(server_address=SERVER_ADDR, dataset_name=DATASET_NAME, dry_run=DRY_RUN)
     # Create a client in the main process for reporting metrics
 
@@ -53,7 +53,6 @@ def main():
             f"gpu:{gpu_time:>5.3f}s | stall:{data_stall_time:>5.3f}s | "
             f"hit:{metrics.cache_hit!s:<5} | throughput:{throughput:>6.2f} batches/s"
         )
-
 
         step_timer = time.perf_counter()
 

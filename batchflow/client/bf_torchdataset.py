@@ -58,7 +58,7 @@ class BatchFlowIterableDataset(IterableDataset):
         self.batch_size = dataset_details.get('batchSize')
         self.num_samples = dataset_details.get('numSamples')
         self.num_classes = dataset_details.get('numClasses')
-        self.use_cache = dataset_details.get('use_cache', False)
+        self.use_cache = dataset_details.get('use_cache')
         self.cache_host = dataset_details.get('cache_host')
         self.cache_port = dataset_details.get('cache_port')
 
