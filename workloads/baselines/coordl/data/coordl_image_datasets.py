@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import torch
 import torchvision.transforms as T
 import redis
-from batchflow.client.s3_loader_factory import ImageFolderS3Loader
+from batchflow.client.s3_loader import ImageFolderS3Loader
 from workloads.baselines.coordl.data.common import (
     DataloadMetrics,
     deserialize, 

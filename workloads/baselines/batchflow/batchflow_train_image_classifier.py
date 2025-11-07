@@ -49,7 +49,10 @@ def batchflow_train_image_classifier(
     if config.seed is not None:
         seed_everything(config.seed)
 
-    model = get_model(model_arch=config.model_name, num_classes=config.num_classes, pretrained=False)
+    model = get_model(model_arch=config.model_name, 
+                      num_classes=config.num_classes, 
+                      pretrained=False)
+    
     optimizer = optim.Adam(model.parameters(), lr=config.learning_rate)
     model, optimizer = fabric.setup(model, optimizer)
 
@@ -62,7 +65,7 @@ def batchflow_train_image_classifier(
 
     try:
         fabric.print(
-            f"Training dataset size: {len(train_dataset)} samples, {len(train_dataloader)} batches per epoch."
+            f"Training dataset size: {train_dataset.num_samples} samples, {len(train_dataloader)} batches per epoch."
         )
     except TypeError:
         fabric.print("Iterable dataset: size unknown.")
@@ -163,7 +166,7 @@ def train_loop(
                 torch.cuda.synchronize()
             gpu_time = time.perf_counter() - gpu_start
             acc = compute_topk_accuracy(outputs, batch_labels, topk=(1, 5))
-            
+
         bs = batch_inputs.size(0)
         total_samples += bs
         total_train_loss += loss.item() * bs
@@ -191,7 +194,7 @@ def train_loop(
                 "batch_id": metrics.batch_id,
                 "num_torch_workers": getattr(train_dataloader, "num_workers", 0),
                 "device": fabric.global_rank,
-                "batch_index": batch_idx,
+                "batch_index": total_batches,
                 "batch_size": bs,
                 "iteration_time_s": time.perf_counter() - step_timer,
                 "wait_for_data_time_s": data_stall_time,

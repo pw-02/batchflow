@@ -13,7 +13,7 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 import torchvision.transforms as T
 import redis
-from batchflow.client.s3_loader_factory import CocoFolderS3Loader
+from batchflow.client.s3_loader import CocoFolderS3Loader
 
 @dataclass
 class DataloadMetrics:

@@ -7,7 +7,7 @@ from typing import List, Optional, Tuple
 from dataclasses import dataclass
 # from disdl.s3_loader_factory import BaseS3Loader  # your factory class
 import torchvision.transforms as T
-from batchflow.client.s3_loader_factory import ImageFolderS3Loader
+from batchflow.client.s3_loader import ImageFolderS3Loader
 
 logger = logging.getLogger(__name__)
 

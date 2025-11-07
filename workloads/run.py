@@ -172,15 +172,13 @@ def main(cfg: DictConfig):
 
         data_config = BatchFlowConfig(
             name=cfg.dataloader.name,
-            cache_host=cfg.dataloader.cache_host,
-            cache_port=cfg.dataloader.cache_port,
-            dispatcher_host=cfg.dataloader.dispatcher_host,
-            dispatcher_port=cfg.dataloader.dispatcher_port,
-            ssl_enabled=cfg.dataloader.ssl_enabled,
-            use_compression=cfg.dataloader.use_compression,
-            num_workers=cfg.dataloader.num_torch_workers,
-           
+            dataset_name=cfg.workload.name,
+            batchflow_host=cfg.dataloader.batchflow_host,
+            batchflow_port=cfg.dataloader.batchflow_port,
+            num_local_workers=cfg.dataloader.num_local_workers,
+            dry_run=cfg.dataloader.dry_run,
         )
+
         train_logger, val_logger = setup_loggers(cfg, job_config)
 
         if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":

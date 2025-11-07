@@ -52,7 +52,7 @@ class BatchFlowIterableDataset(IterableDataset):
         self.logger = logger or logging.getLogger(__name__)
         self.use_compression = dataset_details.get('use_compression', False)
         self.transform_pipeline_json = json.loads(dataset_details.get('transformPipeline', 0))  # placeholder for any transforms
-        self.batchs_per_epoch = dataset_details.get('numBatches', 0)
+        self.batches_per_epoch = dataset_details.get('numBatches', 0)
         self.shuffled = dataset_details.get('shuffle')
         self.root_path = dataset_details.get('path')
         self.batch_size = dataset_details.get('batchSize')
@@ -139,111 +139,124 @@ class BatchFlowIterableDataset(IterableDataset):
     def apply_transform(self, pair):
         img, label = pair
         return self.transform(img), label
+    
+    def __len__(self):
+        return self.batches_per_epoch
     # -----------------------------------------------------------------
     # IterableDataset interface
     # ---------------------------------------------------------------------
     def __iter__(self):
         worker_info = torch.utils.data.get_worker_info()
+        if worker_info is None:
+            start, end = 0, self.batches_per_epoch
+        else:
+            per_worker = self.batches_per_epoch // worker_info.num_workers
+            start = worker_info.id * per_worker
+            end = (self.batches_per_epoch if worker_info.id == worker_info.num_workers - 1 
+                else start + per_worker)
+
         self._ensure_bf_client() 
         self._ensure_cache_client() if self.use_cache else None
         self._ensure_s3_client()
 
-        with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as executor:
-            while True:
-                grpc_overhead = 0.0
-                cache_hit = False
-                total_fetch_time = 0.0
-                total_transform_time = 0.0
-                total_cache_insert_time = 0.0
-                cached_batch_after_miss = False
-                start_time = time.perf_counter()
-                try:
-                    next_batch_request_start = time.perf_counter()
-                    response = self.bf_client.next_batch(self.job_id)
-                    grpc_overhead += time.perf_counter() - next_batch_request_start
-                
-                except grpc.RpcError as e:
-                    print(f"[BatchFlowDataset] gRPC error for job {self.job_id}: {e}")
-                    break
+        for _ in range(start, end):
+            with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as executor:
+                while True:
+                    grpc_overhead = 0.0
+                    cache_hit = False
+                    total_fetch_time = 0.0
+                    total_transform_time = 0.0
+                    total_cache_insert_time = 0.0
+                    cached_batch_after_miss = False
+                    start_time = time.perf_counter()
+                    try:
+                        next_batch_request_start = time.perf_counter()
+                        response = self.bf_client.next_batch(self.job_id)
+                        grpc_overhead += time.perf_counter() - next_batch_request_start
+                    
+                    except grpc.RpcError as e:
+                        print(f"[BatchFlowDataset] gRPC error for job {self.job_id}: {e}")
+                        break
 
-                batch_id = response.batch.batch_id
-                samples = self.parse_samples(response.batch.samples)
+                    batch_id = response.batch.batch_id
+                    samples = self.parse_samples(response.batch.samples)
 
-                 # -----------------------------------------------------
-                # 🧪 DRY-RUN MODE: skip I/O but still use real gRPC IDs
-                # -----------------------------------------------------
-                if self.dry_run:
-                    dummy_batch_size = self.batch_size or 8
-                    num_classes = self.num_classes or 10
+                    # -----------------------------------------------------
+                    # 🧪 DRY-RUN MODE: skip I/O but still use real gRPC IDs
+                    # -----------------------------------------------------
+                    if self.dry_run:
+                        dummy_batch_size = self.batch_size or 8
+                        num_classes = self.num_classes or 10
 
-                    x = torch.randn(dummy_batch_size, 3, 32, 32)
-                    y = torch.randint(0, num_classes, (dummy_batch_size,))
+                        x = torch.randn(dummy_batch_size, 3, 32, 32)
+                        y = torch.randint(0, num_classes, (dummy_batch_size,))
+
+                        metrics = DataloadMetrics(
+                            batch_id=batch_id,
+                            fetch_time=0.0,
+                            transform_time=0.0,
+                            cache_insert_time=0.0,
+                            cache_hit=False,
+                            cached_batch_after_miss=False,
+                            grpc_overhead=grpc_overhead,
+                            total_time=time.perf_counter() - start_time,
+                        )
+
+                        # acknowledge the batch like normal
+                        self.bf_client.acknowledge_batch(self.job_id, batch_id)
+
+                        yield (x, y), metrics
+                        continue
+                    # -----------------------------------------------------
+                    # normal mode
+                    cache_status = response.batch.cache_status
+                    batch_inputs, batch_labels = None, None
+
+                    if self.use_cache:
+                        res = self.cache_client.get(batch_id)
+                        if res:
+                            batch, fetch_time, deserialize_time = res
+                            batch_inputs, batch_labels = batch
+                            total_fetch_time += fetch_time
+                            total_transform_time += deserialize_time
+                            cache_hit = True
+
+                    if not cache_hit:
+                        fetch_start = time.perf_counter()
+                        batch_samples = self.s3_client.load_samples(samples)
+                        total_fetch_time += time.perf_counter() - fetch_start
+                        # Apply transforms in parallel
+                        
+                        transform_start = time.perf_counter()
+                        results = list(executor.map(self.apply_transform, batch_samples))
+                        batch_inputs, batch_labels = zip(*results)
+                        batch_inputs = torch.stack(batch_inputs)
+                        batch_labels = torch.tensor(batch_labels, dtype=torch.long)
+                        total_transform_time += time.perf_counter() - transform_start
+
+                        # Cache the batch if configured
+                        if self.use_cache:
+                            cache_insert_start = time.perf_counter()
+                            cached_batch_after_miss = self.cache_client.put(batch_id, (batch_inputs, batch_labels))
+                            total_cache_insert_time += cache_insert_start
+                    # -----------------------------------------------------------------
+                    total_time = time.perf_counter() - start_time
+                    # Notify job manager that the batch is done
+                    self.bf_client.acknowledge_batch(self.job_id, batch_id)
+
 
                     metrics = DataloadMetrics(
                         batch_id=batch_id,
-                        fetch_time=0.0,
-                        transform_time=0.0,
-                        cache_insert_time=0.0,
-                        cache_hit=False,
-                        cached_batch_after_miss=False,
+                        fetch_time=total_fetch_time,
+                        transform_time=total_transform_time,
+                        cache_insert_time=total_cache_insert_time,
+                        cache_hit=cache_hit,
+                        cached_batch_after_miss=cached_batch_after_miss,
                         grpc_overhead=grpc_overhead,
-                        total_time=time.perf_counter() - start_time,
+                        total_time=total_time,
                     )
-
-                    # acknowledge the batch like normal
-                    self.bf_client.acknowledge_batch(self.job_id, batch_id)
-
-                    yield (x, y), metrics
-                    continue
-                # -----------------------------------------------------
-                # normal mode
-                cache_status = response.batch.cache_status
-                batch_inputs, batch_labels = None, None
-
-                if self.use_cache:
-                    res = self.cache_client.get(batch_id)
-                    if res:
-                        batch, fetch_time, deserialize_time = res
-                        batch_inputs, batch_labels = batch
-                        total_fetch_time += fetch_time
-                        total_transform_time += deserialize_time
-                        cache_hit = True
-
-                if not cache_hit:
-                    fetch_start = time.perf_counter()
-                    batch_samples = self.s3_client.load_samples(samples)
-                    total_fetch_time += time.perf_counter() - fetch_start
-                    # Apply transforms in parallel
-                    
-                    transform_start = time.perf_counter()
-                    results = list(executor.map(self.apply_transform, batch_samples))
-                    batch_inputs, batch_labels = zip(*results)
-                    batch_inputs = torch.stack(batch_inputs)
-                    batch_labels = torch.tensor(batch_labels, dtype=torch.long)
-                    total_transform_time += time.perf_counter() - transform_start
-
-                    # Cache the batch if configured
-                    if self.use_cache:
-                        cache_insert_start = time.perf_counter()
-                        cached_batch_after_miss = self.cache_client.put(batch_id, (batch_inputs, batch_labels))
-                        total_cache_insert_time += cache_insert_start
-                # -----------------------------------------------------------------
-                total_time = time.perf_counter() - start_time
-                # Notify job manager that the batch is done
-                self.bf_client.acknowledge_batch(self.job_id, batch_id)
-
-
-                metrics = DataloadMetrics(
-                    batch_id=batch_id,
-                    fetch_time=total_fetch_time,
-                    transform_time=total_transform_time,
-                    cache_insert_time=total_cache_insert_time,
-                    cache_hit=cache_hit,
-                    cached_batch_after_miss=cached_batch_after_miss,
-                    grpc_overhead=grpc_overhead,
-                    total_time=total_time,
-                )
-                yield (batch_inputs, batch_labels), metrics
+                    yield (batch_inputs, batch_labels), metrics
+                    break
 
     # ---------------------------------------------------------------------
     # Cache-aware sample fetch (stub)

@@ -7,7 +7,7 @@ from typing import List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor
 import torch
 import torchvision.transforms as T
-from batchflow.client.s3_loader_factory import ImageFolderS3Loader
+from batchflow.client.s3_loader import ImageFolderS3Loader
  
 @dataclass
 class DataloadMetrics:

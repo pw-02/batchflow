@@ -29,7 +29,7 @@ s3:
 
 
 logging:
-  level: INFO
+  level: DEBUG
   file: null
 
 hydra:

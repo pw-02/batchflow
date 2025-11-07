@@ -29,7 +29,7 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
     def JobCreate(self, request, context):
         try:
             dataset_name = request.dataset_name
-            job_id = self.batch_manager.register_job()
+            job_id = self.batch_manager.register_job(dataset_name)
         except Exception as e:
             msg = f"Failed to create job: {e}"
             self.logger.error(msg, exc_info=True)
@@ -95,6 +95,8 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
                 ],
                 cache_status=pb.BatchCacheStatus.Value(next_batch.cache_status.name)
             )
+
+            self.logger.debug(f"Next batch retrieved for job {job_id}: {next_batch.batch_id}")
 
             return pb.JobNextBatchResponse(
                 batch=pb_batch,
@@ -274,7 +276,8 @@ def load_all_datasets():
 @hydra.main(config_path="../conf", config_name="config", version_base="1.1")
 def serve(cfg: DictConfig):
     logger = setup_logger(name="disdl", 
-                          log_file="disdl.log")
+                          log_file="disdl.log",
+                          level=cfg.logging.level)
     logger.info("Starting Batch Flow Service")
 
     # Dispatcher settings

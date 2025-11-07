@@ -101,9 +101,9 @@ class BatchManager:
 
 
     # -------- Job Management --------
-    def register_job(self) -> str:
+    def register_job(self, dataset_name) -> str:
         with self._jobs_lock:
-            job_id = f"job_{len(self.jobs) + 1}"
+            job_id = f"job_{len(self.jobs) + 1}_{dataset_name}"
             self.jobs[job_id] = DLTrainingJob(job_id=job_id)
             return job_id
     
@@ -213,7 +213,7 @@ class BatchManager:
         # Step 6: Update batch metadata (thread-safe inside Batch)
         batch.mark_accessed()
 
-        self.logger.debug(f"Assigned batch {batch.batch_id} to job {job_id}")
+        # self.logger.debug(f"Assigned batch {batch.batch_id} to job {job_id}")
         return batch
 
     

@@ -1,8 +1,7 @@
 name: batchflow
-cache_host: localhost #localhost
-cache_port: 6379
-dispatcher_host: localhost #localhost
-dispatcher_port: 50051 #50051
-ssl_enabled: False
-use_compression: True
-num_torch_workers: 1
+# cache_host: localhost #localhost
+# cache_port: 6379
+batchflow_host: localhost #localhost
+batchflow_port: 50051 #50051
+num_local_workers: 4
+dry_run: false
