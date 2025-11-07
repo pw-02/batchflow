@@ -4,13 +4,14 @@ from typing import Optional, Union
 @dataclass
 class BatchFlowConfig:
     name: str
-    cache_host:str
-    cache_port:int
-    dispatcher_host:str
-    dispatcher_port:int
-    ssl_enabled:bool
-    use_compression:bool
-    num_workers:int
+    # cache_host:str
+    # cache_port:int
+    dataset_name:str
+    batchflow_host:str
+    batchflow_port:int
+    num_local_workers:int
+    dry_run:bool = False
+
 
 @dataclass
 class CoorDLConfig:
