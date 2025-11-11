@@ -133,13 +133,14 @@ message CacheEndpoint {
 message JobAcknowledgeBatchRequest {
   string job_id = 1;
   string batch_id = 2;
+  bool batch_is_cached = 3;
 }
 
 message JobReportMetricsRequest {
   string job_id = 1;
-  double data_stall_with_cache_miss = 2;
-  double data_stall_with_cache_hit = 3;
-  double gpu_time = 4;
+  double gpu_time = 2;
+  double data_stall_time = 3;
+  bool was_cache_hit = 4;
   }
 
 

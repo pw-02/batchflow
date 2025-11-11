@@ -1,7 +1,5 @@
 name: batchflow
-# cache_host: localhost #localhost
-# cache_port: 6379
 batchflow_host: localhost #localhost
 batchflow_port: 50051 #50051
-num_local_workers: 4
+num_local_workers: 0
 dry_run: false

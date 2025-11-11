@@ -34,18 +34,26 @@ class BatchFlowClient:
                 resp.batch.cache_status = "UNKNOWN"
         return resp
 
-    def acknowledge_batch(self, job_id: str, batch_id: str):
+    def acknowledge_batch(self, job_id: str, batch_id: str, batch_is_cached: bool):
         self.stub.JobAcknowledgeBatch(
-            pb.JobAcknowledgeBatchRequest(job_id=job_id, batch_id=batch_id)
+            pb.JobAcknowledgeBatchRequest(
+                job_id=job_id, 
+                batch_id=batch_id,
+                batch_is_cached=batch_is_cached
+            )
         )
 
-    def report_metrics(self, job_id: str, data_stall: float, gpu_time: float):
+    def report_metrics(self, 
+                       job_id: str, 
+                       gpu_time: float, 
+                       data_stall_time: float,
+                       was_cache_hit: bool):
         self.stub.JobReportMetrics(
             pb.JobReportMetricsRequest(
                 job_id=job_id,
-                data_stall_with_cache_miss=data_stall,
-                data_stall_with_cache_hit=0.0,
                 gpu_time=gpu_time,
+                data_stall_time=data_stall_time,
+                was_cache_hit=was_cache_hit,
             )
         )
 

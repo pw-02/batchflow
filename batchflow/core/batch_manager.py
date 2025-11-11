@@ -27,13 +27,13 @@ class BatchManager:
         """Initialize BatchManager with dataset and cache configurations."""    
         self._jobs_lock = DebugLock("jobs_lock", logger)
         self._batches_lock = DebugLock("batches_lock", logger)
-
+        self.cache_cfg: CacheConfig = cache_cfg
         self.logger: logging.Logger = logger
         self.jobs: Dict[str, DLTrainingJob] = {}
         self.batch_id_to_batch: Dict[str, Batch] = {}
         self.latest_epoch_id = -1
         self.partitioned_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {}
-       
+        self.cache_manager = None
         # Dataset setup
         if dataset_cfg is None and simulated_dataset is not None:
             self.dataset = simulated_dataset
@@ -51,6 +51,14 @@ class BatchManager:
                 use_compression=dataset_cfg.use_compression,
                 logger=self.logger
             )
+
+        if self.cache_cfg.use_cache:
+            redis_client = redis.StrictRedis(host=self.cache_cfg.cache_host, 
+                                             port=self.cache_cfg.cache_port)
+            self.cache_manager = CacheManager(base_cache=redis_client,
+                                              policy=self.cache_cfg.cache_policy,
+                                              logger=self.logger)
+            self.logger.info("CacheManager initialized")
 
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name}({self.dataset.path})")
          # Create initial batches for the first epoch
@@ -194,6 +202,7 @@ class BatchManager:
                 for b in part_batches:
                     job.add_pending_batch(b.batch_id)
                     b.add_job(job.id)
+                    b.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
 
         # Step 4: Pop next batch ID
         with job._lock:
@@ -215,18 +224,27 @@ class BatchManager:
 
         # self.logger.debug(f"Assigned batch {batch.batch_id} to job {job_id}")
         return batch
+    
+    def get_jobs_cache_sensitivity_scores(self) -> dict[str, float]:
+        """Return list of (job_id, sensitivity_score) tuples for all jobs."""
+        job_scores={}
+        for job_id, job in self.jobs.items():
+            job_scores[job_id] = job.cache_sensitivity_score
+        return job_scores
 
     
-    def mark_batch_acknowledged_by_job(self, job_id: str, batch_id: str):
+    def mark_batch_acknowledged_by_job(self, job_id: str, batch_id: str, batch_is_cached: bool):
         """Called when a job finishes processing a batch."""
         with self._jobs_lock:
             job = self.jobs.get(job_id)
+        
         if not job:
             self.logger.warning(f"Job {job_id} not found when acknowledging batch {batch_id}")
             return
 
         with self._batches_lock:
             batch = self.batch_id_to_batch.get(batch_id)
+        
         if not batch:
             self.logger.warning(f"Batch {batch_id} not found when acknowledged by job {job_id}")
             return
@@ -236,13 +254,33 @@ class BatchManager:
         batch.mark_job_done(job_id)
 
         # Optional: refresh scoring
-        batch.update_benefit_score()
+        batch.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
+        
+        if self.cache_manager:
+            self.cache_manager.mark_batch_access(
+                batch_id,
+                benefit_score=batch.benefit_score,
+                is_cached=batch_is_cached
+            )
+    
+    def update_job_performance_metrics(self, job_id: str, 
+                                       gpu_time: float,
+                                       data_stall_time: float,
+                                       was_cache_hit: bool):
+        """Update job metrics after each batch processing."""
+        with self._jobs_lock:
+            job:DLTrainingJob = self.jobs.get(job_id)
+        
+        if not job:
+            self.logger.warning(f"Job {job_id} not found when updating metrics")
+            return
 
-        # self.logger.debug(
-        #     f"Job {job_id} completed batch {batch_id}. "
-        #     f"Jobs remaining: {batch.get_jobs_remaining_count()} | "
-        #     f"Eviction eligible: {batch.eviction_eligible}"
-        # )
+        job.update_performance_metrics(gpu_time, data_stall_time, was_cache_hit) 
+
+        
+
+
+
 
 
         

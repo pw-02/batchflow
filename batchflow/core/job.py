@@ -4,6 +4,8 @@ from typing import Optional, Tuple, Deque, Set
 from collections import deque
 from datetime import datetime, timezone
 
+from workloads.baselines.batchflow.meters import RollingAverageMeter
+
 class JobStatus(str, Enum):
     ACTIVE = "ACTIVE"
     ENDED = "ENDED"
@@ -31,11 +33,47 @@ class DLTrainingJob:
         self.num_epochs_completed: int = 0
         self.partitions_assigned_in_current_epoch: Set[int] = set()
 
-        # NEW: workers attached to this logical job
-        self.workers: Set[str] = set()
+        # Performance tracking
+        self.gpu_times_per_batch = RollingAverageMeter("GPU Time (s)", window_size=50)
+        self.data_stalls_on_cache_miss = RollingAverageMeter("Data Stall (cache miss)", window_size=50)
+        self.data_stalls_on_cache_hit = RollingAverageMeter("Data Stall (cache hit)", window_size=50)
+        self.cache_sensitivity_score: float = 1.0
 
         # Thread safety
         self._lock = RLock()
+
+    def get_gpu_time_per_batch(self) -> float:
+        with self._lock:
+            if not self.gpu_times_per_batch:
+                return 1.0 # Default value
+            return sum(self.gpu_times_per_batch) / len(self.gpu_times_per_batch)
+
+    def get_data_stall_on_cache_hit(self) -> float:
+        with self._lock:
+            if self.data_stalls_on_cache_hit.count_window == 0:
+                return 1.0 # Default value
+            return self.data_stalls_on_cache_hit.avg
+
+    def get_data_stall_on_cache_miss(self) -> float:
+        with self._lock:
+            if self.data_stalls_on_cache_miss.count_window == 0:
+                return 1.0 # Default value
+            return self.data_stalls_on_cache_miss.avg
+        
+    def compute_cache_sensitivity_score(self):
+        with self._lock:
+            hit_stall = self.get_data_stall_on_cache_hit()
+            miss_stall = self.get_data_stall_on_cache_miss()
+
+            if miss_stall <= 0:
+                score = 0.0
+            else:
+                score = (miss_stall - hit_stall) / miss_stall
+                score = max(0.0, min(score, 1.0))
+
+            self.cache_sensitivity_score = score
+            return score
+
 
     # --- Batch bookkeeping ---
     def add_pending_batch(self, batch_id: str):
@@ -74,7 +112,11 @@ class DLTrainingJob:
     def is_active(self) -> bool:
         return self.status == JobStatus.ACTIVE
     
-     # worker registration
-    def register_worker(self, worker_id: str):
+    def update_performance_metrics(self, gpu_time: float, data_stall: float, was_cache_hit: bool):
         with self._lock:
-            self.workers.add(worker_id)
+            self.gpu_times_per_batch.update(gpu_time)
+            if was_cache_hit:
+                self.data_stalls_on_cache_hit.update(data_stall)
+            else:
+                self.data_stalls_on_cache_miss.update(data_stall)
+            self.compute_cache_sensitivity_score()

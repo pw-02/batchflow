@@ -164,6 +164,7 @@ class BatchFlowIterableDataset(IterableDataset):
                 while True:
                     grpc_overhead = 0.0
                     cache_hit = False
+                    batch_is_cached = False
                     total_fetch_time = 0.0
                     total_transform_time = 0.0
                     total_cache_insert_time = 0.0
@@ -220,6 +221,7 @@ class BatchFlowIterableDataset(IterableDataset):
                             total_fetch_time += fetch_time
                             total_transform_time += deserialize_time
                             cache_hit = True
+                            batch_is_cached = True
 
                     if not cache_hit:
                         fetch_start = time.perf_counter()
@@ -239,10 +241,11 @@ class BatchFlowIterableDataset(IterableDataset):
                             cache_insert_start = time.perf_counter()
                             cached_batch_after_miss = self.cache_client.put(batch_id, (batch_inputs, batch_labels))
                             total_cache_insert_time += cache_insert_start
+                            batch_is_cached = True
                     # -----------------------------------------------------------------
                     total_time = time.perf_counter() - start_time
                     # Notify job manager that the batch is done
-                    self.bf_client.acknowledge_batch(self.job_id, batch_id)
+                    self.bf_client.acknowledge_batch(self.job_id, batch_id, batch_is_cached)
 
 
                     metrics = DataloadMetrics(

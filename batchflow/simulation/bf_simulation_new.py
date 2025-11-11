@@ -1,0 +1,310 @@
+import heapq
+import logging
+from collections import deque
+from typing import Tuple
+
+import time
+from batchflow.client.batchflow_client import BatchFlowClient
+from workloads.baselines.tensorsocket import payload
+
+BATCHFLOW_ADDRESS = "localhost:50051"
+DATASET_NAME = "cifar10"
+
+# --- Add console output ---
+logging.basicConfig(
+    level=logging.DEBUG,
+    format="%(asctime)s | %(levelname)s | %(message)s",
+    # datefmt="%H:%M:%S",
+    handlers=[logging.FileHandler("simulation.log", mode="w", encoding="utf-8"), logging.StreamHandler()],
+)
+LOGGER = logging.getLogger("simulation")
+
+class SimulatedCache:
+    def __init__(self, capacity: int, policy: str = "no-evict"):
+        self.capacity = capacity
+        self.cache = set()
+        self.policy = policy  # "no-evict" (default), could extend to "lru", "benefit_aware"
+    
+    def get(self, batch_id: str) -> bool:
+        hit = batch_id in self.cache
+        # LOGGER.debug(f"Cache {'HIT' if hit else 'MISS'} for batch {batch_id}")
+        return hit
+    
+    def set(self, batch_id: str) -> bool:
+        """
+        Attempt to insert a batch into cache.
+        Returns True if added, False if not (e.g., cache full under no-evict policy).
+        """
+        if len(self.cache) < self.capacity:
+            self.cache.add(batch_id)
+            # LOGGER.debug(f"Cache insert: {batch_id} (size={len(self.cache)}/{self.capacity})")
+            return True
+        else:
+            if self.policy == "no-evict":
+                # LOGGER.debug(f"Cache full (policy=no-evict). Skipped insert for {batch_id}")
+                return False
+            else:
+                # Placeholder for future eviction policies
+                LOGGER.warning(f"Policy '{self.policy}' not implemented. Insert skipped for {batch_id}")
+                return False
+            
+    def remove(self, batch_id: str):
+        if batch_id in self.cache:
+            self.cache.discard(batch_id)
+            # LOGGER.debug(f"Cache remove: {batch_id} (size={len(self.cache)}/{self.capacity})")
+    
+    def is_full(self) -> bool:
+        return len(self.cache) >= self.capacity
+    
+    def __len__(self):
+        return len(self.cache)
+    
+    def __repr__(self):
+        return f"SimulatedCache(size={len(self.cache)}, capacity={self.capacity}, policy='{self.policy}')"
+
+
+class SimulatedJob:
+    def __init__(self, id: str, gpu_time_per_batch: float, max_batches: int = 10, num_data_workers: int = 1):
+        self.id = id
+        self.gpu_time_per_batch = gpu_time_per_batch
+        self.max_batches = max_batches
+        self.batches_processed = 0
+        self.total_cache_hits = 0
+        self.total_cache_misses = 0
+        self.elapsed_time = 0.0
+        self.num_data_workers = num_data_workers
+        self.bf_client: BatchFlowClient = None
+        self.bf_ref = None  # To be set when job is created in BatchFlow
+        self.end_time = 0.0
+        self.batches_awaiting_processing = deque()
+        self.last_gpu_end_time = 0.0
+        self.data_stall_time = 0.0
+        self.compute_time = 0.0
+        self.max_queue_size = num_data_workers * 2  # arbitrary buffer size
+        self.train_started = False
+
+    def job_done(self) -> bool:
+        return self.batches_processed >= self.max_batches
+    
+    def __lt__(self, other):
+        return self.gpu_time_per_batch < other.gpu_time_per_batch
+    
+# ---------------------------------------------------------------------
+# Main simulation logic
+# ---------------------------------------------------------------------
+    
+def run_nas_simulation(
+        jobs: list[SimulatedJob], 
+        cache: SimulatedCache, 
+        batch_load_time_with_cache: float, 
+        batch_load_time_without_cache: float
+    ):
+
+    event_queue = []
+    event_id = 0
+    time_elapsed = 0.0
+
+
+    # -----------------------------------------------------------------
+    # Job initialization
+    # -----------------------------------------------------------------
+
+    #setup jobs and initial events
+    for job in jobs:
+        job.bf_client = BatchFlowClient(BATCHFLOW_ADDRESS)
+        job.bf_ref = job.bf_client.create_job(dataset_name=DATASET_NAME)
+        for worker_idx in range(job.num_data_workers):
+            heapq.heappush(event_queue, (0, "load_batch", event_id, (job, worker_idx)))
+            event_id += 1
+
+    # -----------------------------------------------------------------
+    # Main simulation loop
+    # -----------------------------------------------------------------
+    
+    while event_queue:
+        # stop if all jobs are complete
+        if all(job.job_done() for job in jobs):
+            LOGGER.info(f"All jobs completed after {time_elapsed:.4f} seconds.")
+            break
+
+        time_elapsed, event_type, _, event_data = heapq.heappop(event_queue)
+
+        # -------------------------------------------------------------
+        # Load batch from dataset / cache
+        # -------------------------------------------------------------
+
+        if event_type == "load_batch":
+            event_data: Tuple[SimulatedJob, int] = event_data 
+            job, worker_idx = event_data
+
+            # if len(job.batches_awaiting_processing) >= job.max_queue_size:
+            #     heapq.heappush(event_queue, (time_elapsed + 0.1,"start_load_batch",event_id, (job, worker_idx)))
+            #     continue
+
+            response = job.bf_client.next_batch(job_id=job.bf_ref)
+            batch_id = response.batch.batch_id
+            LOGGER.debug(f"{time_elapsed} | Job {job.id} worker {worker_idx} started loading batch {batch_id}")
+
+            is_cache_hit = cache.get(batch_id)
+            load_time = batch_load_time_with_cache if is_cache_hit else batch_load_time_without_cache
+            # Schedule when batch finishes loading
+            heapq.heappush(event_queue, (
+                time_elapsed + load_time,"batch_ready",event_id, (job, worker_idx, batch_id, is_cache_hit)),
+            )
+            event_id += 1
+           
+          
+        # -------------------------------------------------------------
+        # Batch finished loading
+        # -------------------------------------------------------------
+        elif event_type == "batch_ready":
+            event_data: Tuple[SimulatedJob, int, str, bool] = event_data
+            job, worker_idx, batch_id, was_cache_hit = event_data
+
+             # Try inserting into cache if not present
+            if not was_cache_hit:
+                inserted = cache.set(batch_id)
+                batch_is_cached = was_cache_hit or inserted
+            else:
+                batch_is_cached = True
+                
+            # Report batch ready
+            job.bf_client.acknowledge_batch(
+                job_id=job.bf_ref,
+                batch_id=batch_id,
+                batch_is_cached=batch_is_cached
+            )
+            job.batches_awaiting_processing.append((batch_id, time_elapsed, was_cache_hit))
+
+            # Schedule next batch load if more remain
+            if len(job.batches_awaiting_processing) + job.batches_processed < job.max_batches:
+                heapq.heappush(event_queue, (time_elapsed, "load_batch", event_id, (job, worker_idx)))
+                event_id += 1
+
+            # Start GPU loop if not already started
+            if not job.train_started:
+                job.train_started = True
+                heapq.heappush(event_queue, (time_elapsed, "train_batch", event_id, (job,)))
+                event_id += 1
+
+            LOGGER.debug(f"{time_elapsed} | Job {job.id} worker {worker_idx} finished loading batch {batch_id}")
+        
+        # -------------------------------------------------------------
+        # GPU begins processing
+        # -------------------------------------------------------------
+        elif event_type == "train_batch":
+            event_data: Tuple[SimulatedJob] = event_data
+            job, = event_data
+
+            if job.job_done():
+                job.bf_client.end_job(job_id=job.bf_ref)
+                job.end_time = time_elapsed
+                LOGGER.info(
+                    f"{time_elapsed:.4f}s | {job.id} completed {job.batches_processed} batches | "
+                    f"hits={job.total_cache_hits}, misses={job.total_cache_misses}, "
+                    f"stall={job.data_stall_time:.3f}s, GPU={job.compute_time:.3f}s"
+                )
+                continue
+            
+            if job.batches_awaiting_processing:
+                batch_id, batch_ready_time, was_cache_hit = job.batches_awaiting_processing.popleft()
+                 # Update stats
+                if was_cache_hit:
+                    job.total_cache_hits += 1
+                else:
+                    job.total_cache_misses += 1
+
+                gpu_start = max(time_elapsed, job.last_gpu_end_time, batch_ready_time)
+                gpu_idle = max(0, batch_ready_time - job.last_gpu_end_time)
+                job.data_stall_time += gpu_idle
+
+                gpu_end = gpu_start + job.gpu_time_per_batch
+                job.last_gpu_end_time = gpu_end
+                job.compute_time += job.gpu_time_per_batch
+
+                heapq.heappush(event_queue, (gpu_end, "end_train_batch", event_id, (job, batch_id)))
+                event_id += 1
+            else:
+                # wait for next ready batch
+                heapq.heappush(event_queue, (time_elapsed + 0.1, "train_batch", event_id, (job,)))
+                event_id += 1
+        
+        # -------------------------------------------------------------
+        # GPU finishes batch
+        # -------------------------------------------------------------
+        elif event_type == "end_train_batch":
+            event_data: Tuple[SimulatedJob, str] = event_data
+            job, batch_id = event_data
+
+            job.batches_processed += 1
+            job.elapsed_time = time_elapsed
+            LOGGER.info(
+                f"{time_elapsed:.4f}s | {job.id} finished batch {batch_id} "
+                f"({job.batches_processed}/{job.max_batches})"
+            )
+
+              # Schedule next training iteration
+            heapq.heappush(event_queue, (time_elapsed, "train_batch", event_id, (job,)))
+            event_id += 1
+
+
+    #PRINT SUMMARY
+    LOGGER.info("=== Job Summary ===")
+    aggreagted_throughput = 0.0
+    aggregrated_peak_throughput = 0.0
+    aggregrated_data_stall = 0.0
+    aggreagted_cache_hits = 0
+    aggreagted_cache_misses = 0
+    aggreagted_batches_processed = 0
+    aggreagted_compute_time = 0.0
+
+    for job in jobs:
+        throughput = job.batches_processed / job.elapsed_time
+        peak_time = job.gpu_time_per_batch * job.batches_processed
+        peak_throughput = job.batches_processed / peak_time if peak_time > 0 else 0.0
+        aggreagted_throughput += throughput
+        aggregrated_peak_throughput += peak_throughput
+        aggregrated_data_stall += job.data_stall_time 
+        aggreagted_cache_hits += job.total_cache_hits
+        aggreagted_cache_misses += job.total_cache_misses
+        aggreagted_batches_processed += job.batches_processed
+        aggreagted_compute_time += job.compute_time
+
+        LOGGER.info(
+            f"{job.id}  | Throughput: {throughput:.2f} | Peak Throughput: {peak_throughput:.2f}|"
+            f"Time: {job.elapsed_time:.2f}s | Stall: {job.data_stall_time:.2f}s | "
+            f"GPU: {job.compute_time:.2f}s | Batches: {job.batches_processed} | Hits: {job.total_cache_hits} | Misses: {job.total_cache_misses}"
+        )
+    
+    LOGGER.info("=== Aggregated Summary ===")
+    LOGGER.info(
+        f"Throughput: {aggreagted_throughput:.2f} | "
+        f"Peak Throughput: {aggregrated_peak_throughput:.2f} | "
+        f"Time: {time_elapsed:.2f}s | "
+        f"Stall: {aggregrated_data_stall:.2f}s | "
+        f"GPU: {aggreagted_compute_time:.2f}s | "
+        f"Batches: {aggreagted_batches_processed} | "
+        f"Hits: {aggreagted_cache_hits} | "
+        f"Misses: {aggreagted_cache_misses}"
+    )
+
+
+if __name__ == "__main__":
+    # Example usage
+
+    batch_load_time_with_cache = 0.5  # seconds
+    batch_load_time_without_cache = 2.0  # seconds
+    num_workers_per_job = 1
+
+    jobs = [
+        SimulatedJob(id="job_1", 
+                    gpu_time_per_batch=1.0,
+                    max_batches=100,
+                    num_data_workers=num_workers_per_job),
+        # SimulatedJob(id="job_2", gpu_time_per_batch=3.0),
+        # SimulatedJob(id="job_3", gpu_time_per_batch=1.5),
+    ]
+    cache = SimulatedCache(capacity=5)
+    run_nas_simulation(jobs, cache, batch_load_time_with_cache, batch_load_time_without_cache)
+
+

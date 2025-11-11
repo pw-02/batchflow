@@ -183,8 +183,6 @@ def main(cfg: DictConfig):
 
         if job_config.workload_name == "imagenet" or job_config.workload_name == "cifar10" or job_config.workload_name == "openimages":
             batchflow_train_image_classifier(job_config, data_config, logger, train_logger, val_logger)
-
-
     else:
         raise ValueError(f"Invalid dataloader name: {job_config.dataloader_name}")
 

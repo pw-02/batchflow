@@ -23,4 +23,4 @@ save_checkpoints : False
 checkpoint_frequency: 1
 checkpoint_dir: 'checkpoints/cifar10'
 
-sim_gpu_time: 0.100  # seconds
+sim_gpu_time: 1.0  # seconds

@@ -17,8 +17,9 @@ from lightning.fabric.loggers import CSVLogger
 from batchflow.client.batchflow_client import BatchFlowClient
 from batchflow.client.bf_torchdataset import BatchFlowIterableDataset
 from workloads.args import BatchFlowConfig, JobConfig
+from workloads.baselines.batchflow.meters import AverageMeter, RollingAverageMeter
 
-
+    
 def batchflow_train_image_classifier(
     config: JobConfig, 
     batchflow_cfg: BatchFlowConfig, 
@@ -82,7 +83,7 @@ def batchflow_train_image_classifier(
     sim_time = config.sim_gpu_time if config.simulation_mode else None
 
     while not should_stop:
-        global_step_count = train_loop(
+        global_step_count = train_one_epoch(
             fabric=fabric,
             job_id=config.job_id,
             train_dataloader=train_dataloader,
@@ -120,7 +121,7 @@ def batchflow_train_image_classifier(
             logger.warning(f"Failed to close BatchFlowClient: {e}")
 
 
-def train_loop(
+def train_one_epoch(
     fabric: Fabric,
     job_id: str,
     train_dataloader: DataLoader,
@@ -135,7 +136,6 @@ def train_loop(
     max_steps: Optional[int] = None,
     max_training_time: Optional[float] = None,
     sim_time: Optional[float] = None,
-    
 ) -> int:
     
     model.train()
@@ -143,11 +143,12 @@ def train_loop(
     first_step_completed_time = None
     total_batches = 0
     step_timer = time.perf_counter()
-    
+
     for batch_idx, (batch, metrics) in enumerate(train_dataloader):
         total_batches += 1
         batch_inputs, batch_labels = batch
         data_stall_time = time.perf_counter() - step_timer
+
         gpu_start = time.perf_counter()
 
         # Simulated training
@@ -167,6 +168,15 @@ def train_loop(
             gpu_time = time.perf_counter() - gpu_start
             acc = compute_topk_accuracy(outputs, batch_labels, topk=(1, 5))
 
+
+        #  # Update averages (skip first batch)
+        # if batch_idx > 0:
+        #     avg_gpu_time.update(gpu_time)
+        #     if getattr(metrics, "cache_hit", 0):
+        #         avg_stall_cache_hit.update(data_stall_time)
+        #     else:
+        #         avg_stall_cache_miss.update(data_stall_time)
+
         bs = batch_inputs.size(0)
         total_samples += bs
         total_train_loss += loss.item() * bs
@@ -181,11 +191,22 @@ def train_loop(
             elapsed_since_first = time.perf_counter() - first_step_completed_time
             throughput = total_batches / elapsed_since_first if elapsed_since_first > 0 else 0.0
 
-            # if bf_client:
-            #     bf_client.report_metrics(
-            #         wait_for_data_time=[wait_for_data_time],
-            #         gpu_processing_time=[gpu_time])
+    
+        # Update share metrics every x number of steps (after warm-up)
+        # if batch_idx > 0 and (batch_idx % 10 == 0 or batch_idx == 1):
+        #     if bf_client:
+        #         bf_client.report_metrics(job_id, 
+        #                                  avg_gpu_time.avg,
+        #                                  avg_stall_cache_hit.avg,
+        #                                  avg_stall_cache_miss.avg)
 
+        if batch_idx > 0:
+             was_cache_hit = getattr(metrics, "cache_hit", 0)
+             bf_client.report_metrics(job_id, 
+                                      gpu_time,
+                                      data_stall_time,
+                                      was_cache_hit)
+             
         elapsed = time.perf_counter() - train_start_time
         report_line = OrderedDict(
               { 

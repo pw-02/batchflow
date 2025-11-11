@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import List, Optional, Any, Set
+from typing import Dict, List, Optional, Any, Set
 import time
 from threading import RLock
 
@@ -68,13 +68,15 @@ class Batch:
         with self._lock:
             self.last_access_time = time.time()
 
-    def update_benefit_score(self):
+    def update_benefit_score(self, job_scores: Dict[str, float]):
         """Recompute benefit score based on recency and number of remaining jobs."""
         with self._lock:
             recency = 0 if not self.last_access_time else (time.time() - self.last_access_time)
             # Example: decays with time, boosted by remaining job count
-            self.benefit_score = 1.0 / (1 + recency) + 0.5 * len(self.jobs_remaining)
+            job_score_sum = sum(job_scores.get(job_id, 0) for job_id in self.jobs_remaining)
+            
 
+            self.benefit_score = 0 / (1 + recency) + 1.0 * job_score_sum
 
     # --------------------------
     # Getters (thread-safe)

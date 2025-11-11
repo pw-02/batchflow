@@ -17,7 +17,7 @@ dispatcher:
   max_threads: 8
 
 cache:
-  use_cache: false
+  use_cache: true
   host: 127.0.0.1
   port: 6379
   policy: benefit_aware

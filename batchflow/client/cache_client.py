@@ -94,7 +94,7 @@ class CacheClient:
                 tensor = self._deserialize(cached_data)
                 deserialize_time = time.perf_counter() - start_time
                 if tensor is not None:
-                    self.logger.info(f"[Cache] ✅ Cache hit for batch {batch_id}")
+                    self.logger.debug(f"[Cache] ✅ Cache hit for batch {batch_id}")
                     return tensor, fetch_time, deserialize_time
             # self.logger.debug(f"[Cache] ❌ Cache miss for batch {batch_id}")
             return None
@@ -112,7 +112,7 @@ class CacheClient:
             
             blob = self._serialize(tensor_data)
             self.client.set(batch_id, blob)
-            self.logger.info(f"[Cache] ✅ Stored batch {batch_id} to cache")
+            self.logger.debug(f"[Cache] ✅ Stored batch {batch_id} to cache")
             did_cache = True
         except Exception as e:
             self.logger.error(f"[Cache] ❌ Failed to store batch {batch_id} to cache: {e}")
