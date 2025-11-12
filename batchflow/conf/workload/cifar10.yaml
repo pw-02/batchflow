@@ -7,3 +7,4 @@ max_dataset_size: null              # No enforced cap; could be used for samplin
 num_partitions: 1                   # Logical partitions for sampler/distributed jobs
 min_lookahead_steps: 25             # How far ahead to prefetch
 storage_backend: "s3://sdl-cifar10/test/"  # Cloud location of raw files
+max_sampling_lokahead: 1000         # Max lookahead for sampling indices

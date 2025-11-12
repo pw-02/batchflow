@@ -12,9 +12,6 @@ from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
 from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.core.prefetch_manager import PrefetchManager
 from batchflow.core.utils import DebugLock
-import time
-from threading import RLock  # RLock allows re-entrant acquisition safely
-
 
 # -------- BATCH MANAGER ----------
 class BatchManager:
@@ -23,7 +20,8 @@ class BatchManager:
                  dataset_cfg: Optional[DatasetConfig] = None,
                  cache_cfg: Optional[CacheConfig] = None,
                  simulated_cache: SimulatedCache = None,
-                 simulated_dataset: BatchFlowSimulatedDataset = None):
+                 simulated_dataset: BatchFlowSimulatedDataset = None,
+                 max_sampling_lookahead: int = 0):
         """Initialize BatchManager with dataset and cache configurations."""    
         self._jobs_lock = DebugLock("jobs_lock", logger)
         self._batches_lock = DebugLock("batches_lock", logger)
@@ -34,6 +32,7 @@ class BatchManager:
         self.latest_epoch_id = -1
         self.partitioned_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {}
         self.cache_manager = None
+        self.max_sampling_lookahead = max_sampling_lookahead
         # Dataset setup
         if dataset_cfg is None and simulated_dataset is not None:
             self.dataset = simulated_dataset
@@ -204,27 +203,66 @@ class BatchManager:
                     b.add_job(job.id)
                     b.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
 
-        # Step 4: Pop next batch ID
-        with job._lock:
-            if not job.pending_batches:
-                return None
-            batch_id = job.pending_batches.popleft()
-            job.mark_batch_started(batch_id)
-
-        # Step 5: Fetch actual Batch object
+        # Step 4: Select next available batch
+        batch_id = self._select_next_ready_batch(job)
+        if not batch_id:
+            self.logger.warning(f"select_batch_for_job: No available batch found for job {job_id}")
+            return None
+          # Step 5: Fetch actual Batch object
         with self._batches_lock:
             batch = self.batch_id_to_batch.get(batch_id)
 
         if not batch:
             self.logger.error(f"select_batch_for_job: Missing batch {batch_id} for job {job_id}")
             return None
+        
+        # Step 6: Update batch metadata
+        status = batch.get_cache_status()
+        if status == BatchCacheStatus.NOT_CACHED:
+            batch.set_caching_in_progress()
 
-        # Step 6: Update batch metadata (thread-safe inside Batch)
         batch.mark_accessed()
 
-        # self.logger.debug(f"Assigned batch {batch.batch_id} to job {job_id}")
         return batch
+
+    # ----------------------------------------------------------------------
+    # Helper method to encapsulate Step 4
+    # ----------------------------------------------------------------------
+
+    def _select_next_ready_batch(self, job:DLTrainingJob) -> Optional[str]:
+        """Return the next ready batch_id for a given job without reordering the queue."""
+        with job._lock:
+            if not job.pending_batches:
+                return None
+
+            max_lookahead = min(len(job.pending_batches), self.max_sampling_lookahead)
+
+            for i in range(max_lookahead):
+                candidate_batch_id = job.pending_batches[i]
+
+                with self._batches_lock:
+                    candidate_batch = self.batch_id_to_batch.get(candidate_batch_id)
+
+                if not candidate_batch:
+                    continue
+
+                status = candidate_batch.get_cache_status()
+                if status in (BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED):
+                    job.mark_batch_started(candidate_batch_id)
+                    del job.pending_batches[i]
+                    return candidate_batch_id
+
+            # All looked-ahead batches are being cached; take the first anyway
+            if job.pending_batches:
+                batch_id = job.pending_batches.popleft()
+                job.mark_batch_started(batch_id)
+                return batch_id
+
+            return None
+
     
+
+
     def get_jobs_cache_sensitivity_scores(self) -> dict[str, float]:
         """Return list of (job_id, sensitivity_score) tuples for all jobs."""
         job_scores={}
@@ -252,7 +290,10 @@ class BatchManager:
         # Update both job and batch states
         job.mark_batch_completed(batch_id)
         batch.mark_job_done(job_id)
-
+        if batch_is_cached:
+            batch.set_cached()
+        else:
+            batch.set_not_cached()
         # Optional: refresh scoring
         batch.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
         

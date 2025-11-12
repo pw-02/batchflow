@@ -4,6 +4,8 @@ from collections import deque
 from typing import Tuple
 
 import time
+
+import numpy as np
 from batchflow.client.batchflow_client import BatchFlowClient
 from workloads.baselines.tensorsocket import payload
 
@@ -12,7 +14,7 @@ DATASET_NAME = "cifar10"
 
 # --- Add console output ---
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
     # datefmt="%H:%M:%S",
     handlers=[logging.FileHandler("simulation.log", mode="w", encoding="utf-8"), logging.StreamHandler()],
@@ -20,14 +22,21 @@ logging.basicConfig(
 LOGGER = logging.getLogger("simulation")
 
 class SimulatedCache:
-    def __init__(self, capacity: int, policy: str = "no-evict"):
+    def __init__(self, capacity: int, policy: str = "no-evict", num_jobs: int = 1, evict_after_use: bool = False):
         self.capacity = capacity
         self.cache = set()
         self.policy = policy  # "no-evict" (default), could extend to "lru", "benefit_aware"
+        self.max_size_used = 0
+        self.num_jobs = num_jobs
+        self.batch_requests_counter: dict[str, int] = {}
+        self.evict_after_use = evict_after_use
     
     def get(self, batch_id: str) -> bool:
         hit = batch_id in self.cache
-        # LOGGER.debug(f"Cache {'HIT' if hit else 'MISS'} for batch {batch_id}")
+        self.batch_requests_counter[batch_id] = self.batch_requests_counter.get(batch_id, 0) + 1
+        #remove from cache if all jobs have requested it (simulating one-time use)
+        if self.evict_after_use and self.batch_requests_counter[batch_id] >= self.num_jobs:
+            self.cache.discard(batch_id)
         return hit
     
     def set(self, batch_id: str) -> bool:
@@ -35,16 +44,21 @@ class SimulatedCache:
         Attempt to insert a batch into cache.
         Returns True if added, False if not (e.g., cache full under no-evict policy).
         """
+        if self.evict_after_use and self.batch_requests_counter[batch_id] >= self.num_jobs:
+            return False  # Do not cache if all jobs have already requested it
+
         if len(self.cache) < self.capacity:
             self.cache.add(batch_id)
-            # LOGGER.debug(f"Cache insert: {batch_id} (size={len(self.cache)}/{self.capacity})")
+            self.max_size_used = max(self.max_size_used, len(self.cache))
             return True
         else:
             if self.policy == "no-evict":
+                self.max_size_used = max(self.max_size_used, len(self.cache))
                 # LOGGER.debug(f"Cache full (policy=no-evict). Skipped insert for {batch_id}")
                 return False
             else:
                 # Placeholder for future eviction policies
+                self.max_size_used = max(self.max_size_used, len(self.cache))   
                 LOGGER.warning(f"Policy '{self.policy}' not implemented. Insert skipped for {batch_id}")
                 return False
             
@@ -137,9 +151,9 @@ def run_nas_simulation(
             event_data: Tuple[SimulatedJob, int] = event_data 
             job, worker_idx = event_data
 
-            # if len(job.batches_awaiting_processing) >= job.max_queue_size:
-            #     heapq.heappush(event_queue, (time_elapsed + 0.1,"start_load_batch",event_id, (job, worker_idx)))
-            #     continue
+            if len(job.batches_awaiting_processing) >= job.max_queue_size:
+                heapq.heappush(event_queue, (time_elapsed + 0.1,"load_batch",event_id, (job, worker_idx)))
+                continue
 
             response = job.bf_client.next_batch(job_id=job.bf_ref)
             batch_id = response.batch.batch_id
@@ -153,7 +167,6 @@ def run_nas_simulation(
             )
             event_id += 1
            
-          
         # -------------------------------------------------------------
         # Batch finished loading
         # -------------------------------------------------------------
@@ -162,6 +175,7 @@ def run_nas_simulation(
             job, worker_idx, batch_id, was_cache_hit = event_data
 
              # Try inserting into cache if not present
+ 
             if not was_cache_hit:
                 inserted = cache.set(batch_id)
                 batch_is_cached = was_cache_hit or inserted
@@ -197,7 +211,7 @@ def run_nas_simulation(
             job, = event_data
 
             if job.job_done():
-                job.bf_client.end_job(job_id=job.bf_ref)
+                # job.bf_client.end_job(job_id=job.bf_ref)
                 job.end_time = time_elapsed
                 LOGGER.info(
                     f"{time_elapsed:.4f}s | {job.id} completed {job.batches_processed} batches | "
@@ -222,7 +236,7 @@ def run_nas_simulation(
                 job.last_gpu_end_time = gpu_end
                 job.compute_time += job.gpu_time_per_batch
 
-                heapq.heappush(event_queue, (gpu_end, "end_train_batch", event_id, (job, batch_id)))
+                heapq.heappush(event_queue, (gpu_end, "end_train_batch", event_id, (job, batch_id, gpu_idle)))
                 event_id += 1
             else:
                 # wait for next ready batch
@@ -233,18 +247,24 @@ def run_nas_simulation(
         # GPU finishes batch
         # -------------------------------------------------------------
         elif event_type == "end_train_batch":
-            event_data: Tuple[SimulatedJob, str] = event_data
-            job, batch_id = event_data
+            event_data: Tuple[SimulatedJob, str, float] = event_data
+            job, batch_id, gpu_idle = event_data
 
             job.batches_processed += 1
             job.elapsed_time = time_elapsed
-            LOGGER.info(
+            LOGGER.debug(
                 f"{time_elapsed:.4f}s | {job.id} finished batch {batch_id} "
                 f"({job.batches_processed}/{job.max_batches})"
             )
 
               # Schedule next training iteration
             heapq.heappush(event_queue, (time_elapsed, "train_batch", event_id, (job,)))
+            job.bf_client.report_metrics(
+                job_id=job.bf_ref,
+                gpu_time=job.gpu_time_per_batch,
+                data_stall_time=gpu_idle,
+                was_cache_hit=was_cache_hit
+            )
             event_id += 1
 
 
@@ -271,40 +291,48 @@ def run_nas_simulation(
         aggreagted_compute_time += job.compute_time
 
         LOGGER.info(
-            f"{job.id}  | Throughput: {throughput:.2f} | Peak Throughput: {peak_throughput:.2f}|"
+            f"{job.id} | Throughput: {throughput:.2f}/{peak_throughput:.2f} | "
             f"Time: {job.elapsed_time:.2f}s | Stall: {job.data_stall_time:.2f}s | "
-            f"GPU: {job.compute_time:.2f}s | Batches: {job.batches_processed} | Hits: {job.total_cache_hits} | Misses: {job.total_cache_misses}"
+            f"GPU: {job.compute_time:.2f}s | Batches: {job.batches_processed} | Hits: {job.total_cache_hits} | Miss: {job.total_cache_misses}"
         )
     
     LOGGER.info("=== Aggregated Summary ===")
     LOGGER.info(
-        f"Throughput: {aggreagted_throughput:.2f} | "
-        f"Peak Throughput: {aggregrated_peak_throughput:.2f} | "
+        f"Throughput: {aggreagted_throughput:.2f}/{aggregrated_peak_throughput:.2f} | "
         f"Time: {time_elapsed:.2f}s | "
         f"Stall: {aggregrated_data_stall:.2f}s | "
         f"GPU: {aggreagted_compute_time:.2f}s | "
         f"Batches: {aggreagted_batches_processed} | "
         f"Hits: {aggreagted_cache_hits} | "
-        f"Misses: {aggreagted_cache_misses}"
+        f"Misses: {aggreagted_cache_misses} | "
+        f"Cache Used: {cache.max_size_used}"
     )
 
 
 if __name__ == "__main__":
     # Example usage
 
-    batch_load_time_with_cache = 0.5  # seconds
-    batch_load_time_without_cache = 2.0  # seconds
-    num_workers_per_job = 1
+    batch_load_time_with_cache = 0.01  # seconds
+    batch_load_time_without_cache = 1.3 #seconds
+    num_workers_per_job = 4
+    max_batches_per_job = 2000
+    cache_capacity = np.inf  # infinite capacity
 
-    jobs = [
-        SimulatedJob(id="job_1", 
-                    gpu_time_per_batch=1.0,
-                    max_batches=100,
-                    num_data_workers=num_workers_per_job),
-        # SimulatedJob(id="job_2", gpu_time_per_batch=3.0),
-        # SimulatedJob(id="job_3", gpu_time_per_batch=1.5),
-    ]
-    cache = SimulatedCache(capacity=5)
+    gpu_times = [ 0.044663904,  
+                 0.104419951,  
+                 0.33606359,  
+                 0.587271165]  # seconds per batch for each job
+    jobs = []
+
+    for idx, gpu_time in enumerate(gpu_times):
+        jobs.append(
+            SimulatedJob(
+                id=f"job_{idx+1}",
+                gpu_time_per_batch=gpu_time,
+                max_batches=max_batches_per_job,
+                num_data_workers=num_workers_per_job
+            )
+        )
+
+    cache = SimulatedCache(capacity=cache_capacity, policy="no-evict", num_jobs=len(jobs), evict_after_use=True)
     run_nas_simulation(jobs, cache, batch_load_time_with_cache, batch_load_time_without_cache)
-
-
