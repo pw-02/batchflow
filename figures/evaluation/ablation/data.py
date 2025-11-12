@@ -16,7 +16,7 @@ ablation_results = {
                     "throughput": 7.3267,
                 }
             },
-            "+ Disaggregation": {
+            "+ Coordination": {
                 "aggregate_metrics": {
                     "throughput": 10,
                 }
@@ -39,7 +39,7 @@ ablation_results = {
                     "throughput":  4.97019011465463,
                 }
             },
-            "+ Disaggregation": {
+            "+ Coordination": {
                 "aggregate_metrics": {
                     "throughput": 8,
                 }
@@ -63,7 +63,7 @@ ablation_results = {
                     "throughput": 2,
                 }
             },
-            "+ Disaggregation": {
+            "+ Coordination": {
                 "aggregate_metrics": {
                     "throughput": 4,
                 }

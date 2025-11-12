@@ -5,7 +5,7 @@ import numpy as np
 # --- Custom style mapping (like your visual_map_plot) ---
 visual_map_plot = {
     "Baseline": {"color": "#e0e1e1", "hatch": ""},
-    "+ Disaggregation": {"color": "#EB9B07", "hatch": ""},
+    "+ Coordination": {"color": "#EB9B07", "hatch": ""},
     "+ Caching": {"color": "#127A7A", "hatch": ""},
 }
 
@@ -25,7 +25,7 @@ plt.rcParams.update({
 
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
-fig, axes = plt.subplots(1, len(workload_ids), figsize=(8, 2.8), sharey=True)
+fig, axes = plt.subplots(1, len(workload_ids), figsize=(8, 2.2), sharey=True)
 
 bar_width = 0.5
 
@@ -89,21 +89,21 @@ for ab, style in visual_map_plot.items():
     handles.append(patch)
     labels.append(ab)
 
-    axes[i].legend(
-        handles, labels,
-        loc="upper center",
-        # ncol=len(labels),
-        # frameon=True,
-        # bbox_to_anchor=(0.5, 1.12)
-    )
+#     axes[i].legend(
+#         handles, labels,
+#         loc="upper center",
+#         # ncol=len(labels),
+#         # frameon=True,
+#         # bbox_to_anchor=(0.5, 1.12)
+#     )
 
-# fig.legend(
-#     handles, labels,
-#     loc="upper center",
-#     ncol=len(labels),
-#     frameon=True,
-#     bbox_to_anchor=(0.5, 1.12)
-# )
+fig.legend(
+    handles, labels,
+    loc="upper center",
+    ncol=len(labels),
+    frameon=True,
+    bbox_to_anchor=(0.5, 1.12)
+)
 
 # --- Layout ---
 plt.tight_layout(rect=[0, 0, 1, 0.97])

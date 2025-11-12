@@ -314,17 +314,22 @@ if __name__ == "__main__":
 
     batch_load_time_with_cache = 0.01  # seconds
     batch_load_time_without_cache = 1.3 #seconds
-    num_workers_per_job = 4
-    max_batches_per_job = 2000
+    num_workers_per_job = 6
+    max_batches_per_job = 1000
     cache_capacity = np.inf  # infinite capacity
 
-    gpu_times = [ 0.044663904,  
+    nas_gpu_times = [0.044663904,  
                  0.104419951,  
                  0.33606359,  
                  0.587271165]  # seconds per batch for each job
+    
+    hpo_gpu_times = [0.104419951,  
+                 0.104419951,  
+                0.104419951,  
+                 0.104419951]  # seconds per batch for each job
     jobs = []
 
-    for idx, gpu_time in enumerate(gpu_times):
+    for idx, gpu_time in enumerate(nas_gpu_times):
         jobs.append(
             SimulatedJob(
                 id=f"job_{idx+1}",
