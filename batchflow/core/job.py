@@ -39,6 +39,8 @@ class DLTrainingJob:
         self.data_stalls_on_cache_hit = RollingAverageMeter("Data Stall (cache hit)", window_size=50)
         self.cache_sensitivity_score: float = 1.0
 
+        self.required_prefetch_depth: int = 0
+
         # Thread safety
         self._lock = RLock()
 
@@ -46,7 +48,7 @@ class DLTrainingJob:
         with self._lock:
             if not self.gpu_times_per_batch:
                 return 1.0 # Default value
-            return sum(self.gpu_times_per_batch) / len(self.gpu_times_per_batch)
+            return self.gpu_times_per_batch.avg
 
     def get_data_stall_on_cache_hit(self) -> float:
         with self._lock:
@@ -73,7 +75,13 @@ class DLTrainingJob:
 
             self.cache_sensitivity_score = score
             return score
-
+        
+    def compute_prefetch_depth_requirement(self):
+        with self._lock:
+            bacthes_per_second = 1.0 / self.get_gpu_time_per_batch()
+            required_concurrency = bacthes_per_second * self.get_data_stall_on_cache_miss()
+            self.required_prefetch_depth = max(int(required_concurrency), 1)
+            print(f"Computed required prefetch depth for {self.id}: {self.required_prefetch_depth}")
 
     # --- Batch bookkeeping ---
     def add_pending_batch(self, batch_id: str):
@@ -120,3 +128,5 @@ class DLTrainingJob:
             else:
                 self.data_stalls_on_cache_miss.update(data_stall)
             self.compute_cache_sensitivity_score()
+            self.compute_prefetch_depth_requirement()
+ 

@@ -166,6 +166,25 @@ class BatchManager:
 
         self.logger.debug(f"Job {job.id} assigned to partition {best_pair} (epoch={best_pair[0]})")
         return best_pair
+    
+    def select_batch_for_worker(self) -> Optional[Batch]:
+        
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     def select_batch_for_job(self, job_id: str) -> Optional[Batch]:
         """Select and return the next batch object for a given job."""
@@ -177,7 +196,7 @@ class BatchManager:
             self.logger.warning(f"select_batch_for_job: Job {job_id} not found")
             return None
 
-        # Step 2: Check if the job’s pending queue is empty
+        # Step 2: Refill queue if needed
         with job._lock:
             needs_refill = not job.pending_batches
 
@@ -203,18 +222,38 @@ class BatchManager:
                     b.add_job(job.id)
                     b.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
 
-        # Step 4: Select next available batch
-        batch_id = self._select_next_ready_batch(job)
-        if not batch_id:
-            self.logger.warning(f"select_batch_for_job: No available batch found for job {job_id}")
-            return None
-          # Step 5: Fetch actual Batch object
+        # Step 4:  Decide whether to fetch or assist
+        
+        if len(job.currently_processing_batches) >= job.required_prefetch_depth:
+            task_type = "ASSIST"
+            # Job has reached its prefetch/in-flight limit — look for another job to help
+            job_to_help = None
+            max_deficit = 0
+
+            # Find job with largest deficit
+            for other_job_id, other_job in self.jobs.items():
+                if other_job_id == job_id:
+                    continue  # skip self
+                # Compute how far below target this job is
+                deficit = other_job.required_prefetch_depth - len(other_job.currently_processing_batches)
+                # Pick the job with the largest deficit (most data-starved)
+                if deficit > max_deficit:
+                    job_to_help = other_job
+                    max_deficit = deficit
+            # If no job needs help, just proceed with own job
+            if job_to_help:
+                job = job_to_help
+            else:
+                task_type = "FETCH"
+        else:
+            task_type = "FETCH"
+                
+        # Step 5: Select next available batch
+        batch_id = self._select_next_ready_batch(job_to_help)
+
+        # Step 5: Fetch actual Batch object
         with self._batches_lock:
             batch = self.batch_id_to_batch.get(batch_id)
-
-        if not batch:
-            self.logger.error(f"select_batch_for_job: Missing batch {batch_id} for job {job_id}")
-            return None
         
         # Step 6: Update batch metadata
         status = batch.get_cache_status()
@@ -222,35 +261,41 @@ class BatchManager:
             batch.set_caching_in_progress()
 
         batch.mark_accessed()
-
-        return batch
+        return batch, task_type
 
     # ----------------------------------------------------------------------
     # Helper method to encapsulate Step 4
     # ----------------------------------------------------------------------
 
-    def _select_next_ready_batch(self, job:DLTrainingJob) -> Optional[str]:
+    def _select_next_ready_batch(self, job:DLTrainingJob, task_type) -> Optional[str]:
         """Return the next ready batch_id for a given job without reordering the queue."""
         with job._lock:
             if not job.pending_batches:
                 return None
+            
+            prefetch_depth = job.required_prefetch_depth
 
-            max_lookahead = min(len(job.pending_batches), self.max_sampling_lookahead)
+            if len(job.currently_processing_batches) >= prefetch_depth:
+                # Already at prefetch limit choose a different batch that could help with another job
+                pass
+            else: 
+                max_lookahead = min(len(job.pending_batches), self.max_sampling_lookahead)
 
-            for i in range(max_lookahead):
-                candidate_batch_id = job.pending_batches[i]
+                for i in range(max_lookahead):
+                    candidate_batch_id = job.pending_batches[i]
 
-                with self._batches_lock:
-                    candidate_batch = self.batch_id_to_batch.get(candidate_batch_id)
+                    with self._batches_lock:
+                        candidate_batch = self.batch_id_to_batch.get(candidate_batch_id)
 
-                if not candidate_batch:
-                    continue
+                    if not candidate_batch:
+                        continue
 
-                status = candidate_batch.get_cache_status()
-                if status in (BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED):
-                    job.mark_batch_started(candidate_batch_id)
-                    del job.pending_batches[i]
-                    return candidate_batch_id
+                    status = candidate_batch.get_cache_status()
+                    if status in (BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED):
+                        if task_type == "FETCH":
+                            job.mark_batch_started(candidate_batch_id)
+                            del job.pending_batches[i]
+                        return candidate_batch_id
 
             # All looked-ahead batches are being cached; take the first anyway
             if job.pending_batches:

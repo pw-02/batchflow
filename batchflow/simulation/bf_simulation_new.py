@@ -262,7 +262,7 @@ def run_nas_simulation(
             job.bf_client.report_metrics(
                 job_id=job.bf_ref,
                 gpu_time=job.gpu_time_per_batch,
-                data_stall_time=gpu_idle,
+                data_stall_time=batch_load_time_with_cache if was_cache_hit else batch_load_time_without_cache,
                 was_cache_hit=was_cache_hit
             )
             event_id += 1
@@ -314,19 +314,15 @@ if __name__ == "__main__":
 
     batch_load_time_with_cache = 0.01  # seconds
     batch_load_time_without_cache = 1.3 #seconds
-    num_workers_per_job = 6
+    num_workers_per_job = 4
     max_batches_per_job = 1000
     cache_capacity = np.inf  # infinite capacity
-
-    nas_gpu_times = [0.044663904,  
-                 0.104419951,  
-                 0.33606359,  
-                 0.587271165]  # seconds per batch for each job
     
-    hpo_gpu_times = [0.104419951,  
-                 0.104419951,  
-                0.104419951,  
-                 0.104419951]  # seconds per batch for each job
+    # num_workers = [30,  13,   4,   3]  # seconds per batch for each job
+    nas_gpu_times = [0.044663904,   0.104419951,   0.33606359,   0.587271165]  # seconds per batch for each job
+    hpo_gpu_times = [0.104419951,   0.104419951,  0.104419951,  0.104419951]  # seconds per batch for each job
+    
+    single_job_gpu_time = [0.044663904]  # seconds per batch for single job
     jobs = []
 
     for idx, gpu_time in enumerate(nas_gpu_times):
@@ -335,7 +331,7 @@ if __name__ == "__main__":
                 id=f"job_{idx+1}",
                 gpu_time_per_batch=gpu_time,
                 max_batches=max_batches_per_job,
-                num_data_workers=num_workers_per_job
+                num_data_workers=num_workers_per_job,
             )
         )
 
