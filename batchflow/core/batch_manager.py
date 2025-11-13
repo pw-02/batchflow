@@ -38,6 +38,7 @@ class BatchManager:
         
         self.batch_creation_times_on_cache_miss = RollingAverageMeter("Batch Creation Time (cache miss)", window_size=100)
         self.batch_creation_times_on_cache_hit = RollingAverageMeter("Batch Creation Time (cache hit)", window_size=100)
+        self.enable_cross_job_batch_reuse = dataset_cfg.enable_cross_job_batch_reuse if dataset_cfg else True
         
         # Dataset setup
         if dataset_cfg is None and simulated_dataset is not None:
@@ -67,6 +68,7 @@ class BatchManager:
 
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name}({self.dataset.path})")
          # Create initial batches for the first epoch
+        # if self.enable_cross_job_batch_reuse:
         self._sample_batches_for_epoch()
 
     def _sample_batches_for_epoch(self):
@@ -278,11 +280,21 @@ class BatchManager:
 
             # Load that partition's batches
             with self._batches_lock:
-                part_batches = self.partitioned_epoch_batches.get((epoch_id, partition_id), [])
+                #do a deep copy if setting enable_cross_job_batch_reuse is false
+                if not self.enable_cross_job_batch_reuse:
+                    part_batches = [
+                        Batch(b.batch_id, b.samples.copy()) 
+                        for b in self.partitioned_epoch_batches.get((epoch_id, partition_id), [])
+                    ]
+                else:
+                    part_batches = self.partitioned_epoch_batches.get((epoch_id, partition_id), [])
 
             # Refill job queue with batch IDs
             if part_batches:
                 for b in part_batches:
+                    if not self.enable_cross_job_batch_reuse:
+                        b.batch_id = f"{b.batch_id}_job{job.id}"
+                        self.batch_id_to_batch[b.batch_id] = b
                     job.add_pending_batch(b.batch_id)
                     b.add_job(job.id)
                     b.update_benefit_score(self.get_jobs_cache_sensitivity_scores())

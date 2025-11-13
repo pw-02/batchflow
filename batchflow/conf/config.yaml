@@ -4,6 +4,7 @@ defaults:
   - override hydra/hydra_logging: disabled
   - override hydra/job_logging: disabled
 
+
 worker:
   host: localhost
   base_port: 50052

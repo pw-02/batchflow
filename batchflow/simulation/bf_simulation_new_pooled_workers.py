@@ -21,7 +21,11 @@ logging.basicConfig(
 LOGGER = logging.getLogger("simulation")
 
 class SimulatedCache:
-    def __init__(self, capacity: int, policy: str = "no-evict", num_jobs: int = 1, evict_after_use: bool = False):
+    def __init__(self, capacity: int, 
+                 policy: str = "no-evict", 
+                 num_jobs: int = 1, 
+                 evict_after_use: bool = False):
+        
         self.capacity = capacity
         self.cache = set()
         self.policy = policy  # "no-evict" (default), could extend to "lru", "benefit_aware"
@@ -98,6 +102,12 @@ class SimulatedJob:
         self.compute_time = 0.0
         self.max_queue_size = num_data_workers * 2  # arbitrary buffer size
 
+        self.consecutive_cache_poll_no_responses = 0  # for backoff logic with caching pool
+    
+    def cache_poll_backoff(self) -> float:
+        self.consecutive_cache_poll_no_responses += 1
+        return 0.1 * self.consecutive_cache_poll_no_responses
+
     def job_done(self) -> bool:
         return self.batches_processed >= self.max_batches
     
@@ -108,6 +118,14 @@ class PrefetchDataWorker:
     def __init__(self, id: int):
         self.id = id
         self.bf_client: BatchFlowClient = BatchFlowClient(BATCHFLOW_ADDRESS)
+        self.backoff_time = 0.1  # seconds
+        self.consecutive_no_batch_responses = 0
+        self.cache_hits = 0
+        self.cache_misses = 0
+
+    def backoff(self):
+        self.consecutive_no_batch_responses += 1
+        return self.backoff_time * self.consecutive_no_batch_responses
     
 # ---------------------------------------------------------------------
 # Main simulation logic
@@ -161,12 +179,17 @@ def run_nas_simulation(
             resp = worker.bf_client.worker_next_batch(worker_id=f"prefetch_{worker.id}")
             if resp.message == "No more batches available":
                 # Keep checking until coordinator has no work left at all
-                heapq.heappush(event_queue, (time_elapsed + 1, "prefetch_fetch_batch", event_id, (worker,)))
+                heapq.heappush(event_queue, (time_elapsed + worker.backoff(), "prefetch_fetch_batch", event_id, (worker,)))
                 event_id += 1
                 continue
-
+            
+            worker.consecutive_no_batch_responses = 0  # reset backoff counter on successful fetch
             batch_id = resp.batch.batch_id
             hit = cache.get(batch_id)
+            if hit:
+                worker.cache_hits += 1
+            else:
+                worker.cache_misses += 1
             load = batch_load_time_with_cache if hit else batch_load_time_without_cache
             finish = time_elapsed + load
             in_flight_loads[batch_id] = finish
@@ -229,6 +252,7 @@ def run_nas_simulation(
                 # Ready immediately
                 heapq.heappush(event_queue, (time_elapsed, "job_batch_ready", event_id, (job, worker_idx, batch_id, was_cache_hit)))
                 event_id += 1
+                job.consecutive_cache_poll_no_responses = 0  # reset backoff counter on successful hit
             
             elif batch_id in in_flight_loads:
                 # If prefetch is in progress
@@ -240,10 +264,11 @@ def run_nas_simulation(
                     (job, worker_idx, batch_id, was_cache_hit)
                 ))
                 event_id += 1
+                job.consecutive_cache_poll_no_responses = 0  # reset backoff counter on successful hit
             else:
                 # Not ready yet, poll again shortly
                 heapq.heappush(event_queue, (
-                    time_elapsed + 0.1,
+                    time_elapsed + job.cache_poll_backoff(),
                     "job_poll_batch",
                     event_id,
                     (job, worker_idx, batch_id, was_cache_hit)
@@ -335,6 +360,21 @@ def run_nas_simulation(
             )
 
     #PRINT SUMMARY
+    LOGGER.info("=== Workers Summary ===")
+    total_cache_hits = 0
+    total_cache_misses = 0
+    for worker in data_workers:
+        total_cache_hits += worker.cache_hits
+        total_cache_misses += worker.cache_misses
+        # LOGGER.info(
+        #     f"Prefetch Worker {worker.id} | Cache Hits: {worker.cache_hits} | "
+        #     f"Cache Misses: {worker.cache_misses}"
+        # )
+    LOGGER.info(
+        f"Total Prefetch Workers: {len(data_workers)} | Cache Hits: {total_cache_hits} | "
+        f"Cache Misses: {total_cache_misses}"
+    )
+
     LOGGER.info("=== Job Summary ===")
     aggreagted_throughput = 0.0
     aggregrated_peak_throughput = 0.0
@@ -375,16 +415,18 @@ def run_nas_simulation(
         f"Misses: {aggreagted_cache_misses} | "
         f"Cache Used: {cache.max_size_used}"
     )
+    
+ 
 
 
 if __name__ == "__main__":
     # Example usage
 
-    batch_load_time_with_cache = 0.01  # seconds
+    batch_load_time_with_cache = 0.01 # seconds
     batch_load_time_without_cache = 1.3 #seconds
     num_workers_per_job = 1
     num_prefetch_data_workers = 50
-    max_batches_per_job = 8000
+    max_batches_per_job = 500
     cache_capacity = np.inf  # infinite capacity
     
     # num_workers = [30,  13,   4,   3]  # seconds per batch for each job
