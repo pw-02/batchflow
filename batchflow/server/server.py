@@ -108,14 +108,21 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             )
         
     def JobAcknowledgeBatch(self, request, context):
-        job_id = request.job_id
-        batch_id = request.batch_id
-        batch_is_cached = request.batch_is_cached
-        self.logger.debug(f"[Job {job_id}] completed Batch {batch_id} (cached={batch_is_cached})")
-        # Mark batch as acknowledged in job manager
-        self.batch_manager.mark_batch_acknowledged_by_job(job_id, batch_id, batch_is_cached)
-        return empty_pb2.Empty()
-    
+        try:
+            job_id = request.job_id
+            batch_id = request.batch_id
+            self.logger.debug(f"[Job {job_id}] completed Batch {batch_id}")
+            # Mark batch as acknowledged in job manager
+            self.batch_manager.mark_batch_acknowledged_by_job(job_id, batch_id)
+            return empty_pb2.Empty()
+        
+        except Exception as e:
+            self.logger.error(f"Error acknowledging batch for job {job_id}: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return empty_pb2.Empty()
+
+
     def JobReportMetrics(self, request, context):  
         try:
             self.batch_manager.update_job_performance_metrics(
@@ -128,6 +135,58 @@ class BatchFlowServicer(pb_grpc.BatchFlowServiceServicer):
             return empty_pb2.Empty()
         except Exception as e:
             self.logger.error(f"Error reporting training metrics: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return empty_pb2.Empty()
+    
+    def WorkerNextBatch(self, request, context):
+        worker_id = request.worker_id
+        try:
+            next_batch = self.batch_manager.select_batch_for_worker()
+            if not next_batch:
+                return pb.WorkerNextBatchResponse(
+                    batch=None,
+                    message="No more batches available"
+                )
+
+            pb_batch = pb.Batch(
+                batch_id=next_batch.batch_id,
+                samples=[
+                    pb.Sample(path=s[0], label=s[1])
+                    for s in next_batch.samples
+                ],
+                cache_status=pb.BatchCacheStatus.Value(next_batch.cache_status.name)
+            )
+
+            self.logger.debug(f"Next batch retrieved for worker {worker_id}: {next_batch.batch_id}")
+
+            return pb.WorkerNextBatchResponse(
+                batch=pb_batch,
+                message=""
+            )
+        except Exception as e:
+            self.logger.error(f"Error retrieving next batch for worker {worker_id}: {e}", exc_info=True)
+            context.set_details(str(e))
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return pb.WorkerNextBatchResponse(
+                batch=None,
+                message=str(e)
+            )
+    
+    def WorkerAcknowledgeBatch(self, request, context):
+        try:
+            worker_id = request.worker_id
+            batch_id = request.batch_id
+            batch_is_cached = request.batch_is_cached
+            was_cache_hit = request.was_cache_hit
+            creation_time = request.batch_creation_time
+            self.logger.debug(f"[Worker {worker_id}] completed Batch {batch_id} (cached={batch_is_cached})")
+            # Mark batch as acknowledged in job manager
+            self.batch_manager.mark_batch_acknowledged_by_worker(worker_id, batch_id, batch_is_cached, was_cache_hit, creation_time)
+            return empty_pb2.Empty()
+        
+        except Exception as e:
+            self.logger.error(f"Error acknowledging batch for worker {worker_id}: {e}", exc_info=True)
             context.set_details(str(e))
             context.set_code(grpc.StatusCode.INTERNAL)
             return empty_pb2.Empty()

@@ -21,7 +21,7 @@ class BatchFlowClient:
         resp = self.stub.GetDatasetDetails(pb.DatasetDetailsRequest(dataset_name=dataset_name))
         return MessageToDict(resp.dataset)
 
-    def next_batch(self, job_id: str) -> pb.JobNextBatchResponse:
+    def job_next_batch(self, job_id: str) -> pb.JobNextBatchResponse:
         """Fetch the next batch, returning the full response."""
         resp = self.stub.JobNextBatch(pb.JobNextBatchRequest(job_id=job_id))
         # Optionally attach a human-readable cache status
@@ -33,13 +33,37 @@ class BatchFlowClient:
             except Exception:
                 resp.batch.cache_status = "UNKNOWN"
         return resp
+    
+    def worker_next_batch(self, worker_id: str) -> pb.WorkerNextBatchResponse:
+        """Fetch the next batch for a worker, returning the full response."""
+        resp = self.stub.WorkerNextBatch(pb.WorkerNextBatchRequest(worker_id=worker_id))
+        # Optionally attach a human-readable cache status
+        if hasattr(resp, "batch") and hasattr(resp.batch, "cache_status"):
+            try:
+                resp.batch.cache_status = self._enum_name(
+                    pb.BatchCacheStatus, resp.batch.cache_status
+                )
+            except Exception:
+                resp.batch.cache_status = "UNKNOWN"
+        return resp
 
-    def acknowledge_batch(self, job_id: str, batch_id: str, batch_is_cached: bool):
+    def job_acknowledge_batch(self, job_id: str, batch_id: str, batch_is_cached: bool):
         self.stub.JobAcknowledgeBatch(
             pb.JobAcknowledgeBatchRequest(
                 job_id=job_id, 
                 batch_id=batch_id,
                 batch_is_cached=batch_is_cached
+            )
+        )
+    
+    def worker_acknowledge_batch(self, worker_id: str, batch_id: str, batch_is_cached: bool, was_cache_hit: bool, batch_creation_time: float):
+        self.stub.WorkerAcknowledgeBatch(
+            pb.WorkerAcknowledgeBatchRequest(
+                worker_id=worker_id, 
+                batch_id=batch_id,
+                batch_is_cached=batch_is_cached,
+                was_cache_hit=was_cache_hit,
+                batch_creation_time=batch_creation_time
             )
         )
 

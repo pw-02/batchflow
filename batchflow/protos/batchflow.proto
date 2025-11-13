@@ -24,6 +24,9 @@ service BatchFlowService {
   rpc JobAcknowledgeBatch(JobAcknowledgeBatchRequest) returns (google.protobuf.Empty);
   rpc JobReportMetrics(JobReportMetricsRequest) returns (google.protobuf.Empty);
   rpc JobEnded(JobEndedRequest) returns (google.protobuf.Empty);
+
+  rpc WorkerNextBatch(WorkerNextBatchRequest) returns (WorkerNextBatchResponse);
+  rpc WorkerAcknowledgeBatch(WorkerAcknowledgeBatchRequest) returns (google.protobuf.Empty);
 }
 
 // ---------------------------------------------
@@ -116,6 +119,17 @@ message Batch {
   BatchCacheStatus cache_status = 3;
 }
 
+message WorkerNextBatchRequest {
+  string worker_id = 1;
+}
+
+message WorkerNextBatchResponse {
+  Batch batch = 1;
+  string message = 3;
+}
+
+
+
 message JobNextBatchResponse {
   Batch batch = 1;
   string message = 3;
@@ -130,6 +144,14 @@ message CacheEndpoint {
 // Acknowledgment & Metrics
 // ---------------------------------------------
 
+
+message WorkerAcknowledgeBatchRequest {
+  string worker_id = 1;
+  string batch_id = 2;
+  bool batch_is_cached = 3;
+  bool was_cache_hit = 4;
+  double batch_creation_time = 5;
+}
 message JobAcknowledgeBatchRequest {
   string job_id = 1;
   string batch_id = 2;

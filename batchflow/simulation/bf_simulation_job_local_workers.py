@@ -155,7 +155,7 @@ def run_nas_simulation(
                 heapq.heappush(event_queue, (time_elapsed + 0.1,"load_batch",event_id, (job, worker_idx)))
                 continue
 
-            response = job.bf_client.next_batch(job_id=job.bf_ref)
+            response = job.bf_client.job_next_batch(job_id=job.bf_ref)
             batch_id = response.batch.batch_id
             LOGGER.debug(f"{time_elapsed} | Job {job.id} worker {worker_idx} started loading batch {batch_id}")
 
@@ -183,7 +183,7 @@ def run_nas_simulation(
                 batch_is_cached = True
                 
             # Report batch ready
-            job.bf_client.acknowledge_batch(
+            job.bf_client.job_acknowledge_batch(
                 job_id=job.bf_ref,
                 batch_id=batch_id,
                 batch_is_cached=batch_is_cached
@@ -235,6 +235,10 @@ def run_nas_simulation(
                 gpu_end = gpu_start + job.gpu_time_per_batch
                 job.last_gpu_end_time = gpu_end
                 job.compute_time += job.gpu_time_per_batch
+                if gpu_idle > 0:
+                    LOGGER.debug(
+                        f"{time_elapsed:.2f}s | {job.id} GPU idle for {gpu_idle:.2f}s before processing batch {batch_id}"
+                    )
 
                 heapq.heappush(event_queue, (gpu_end, "end_train_batch", event_id, (job, batch_id, gpu_idle)))
                 event_id += 1
@@ -252,7 +256,7 @@ def run_nas_simulation(
 
             job.batches_processed += 1
             job.elapsed_time = time_elapsed
-            LOGGER.debug(
+            LOGGER.info(
                 f"{time_elapsed:.4f}s | {job.id} finished batch {batch_id} "
                 f"({job.batches_processed}/{job.max_batches})"
             )
@@ -314,15 +318,15 @@ if __name__ == "__main__":
 
     batch_load_time_with_cache = 0.01  # seconds
     batch_load_time_without_cache = 1.3 #seconds
-    num_workers_per_job = 4
-    max_batches_per_job = 1000
+    num_workers_per_job = 6
+    max_batches_per_job = 500
     cache_capacity = np.inf  # infinite capacity
     
     # num_workers = [30,  13,   4,   3]  # seconds per batch for each job
-    nas_gpu_times = [0.044663904,   0.104419951,   0.33606359,   0.587271165]  # seconds per batch for each job
+    nas_gpu_times = [0.044663904, 0.104419951,   0.33606359,   0.587271165]  # seconds per batch for each job
     hpo_gpu_times = [0.104419951,   0.104419951,  0.104419951,  0.104419951]  # seconds per batch for each job
-    
-    single_job_gpu_time = [0.044663904]  # seconds per batch for single job
+    two_job_gpu_time = [0.104419951, 0.587271165]  # seconds per batch for two jobs
+    single_job_gpu_time = [0.104419951]  # seconds per batch for single job
     jobs = []
 
     for idx, gpu_time in enumerate(nas_gpu_times):
@@ -336,4 +340,7 @@ if __name__ == "__main__":
         )
 
     cache = SimulatedCache(capacity=cache_capacity, policy="no-evict", num_jobs=len(jobs), evict_after_use=True)
+    sim_start = time.perf_counter()
     run_nas_simulation(jobs, cache, batch_load_time_with_cache, batch_load_time_without_cache)
+    sim_end = time.perf_counter()
+    LOGGER.info(f"Simulation time: {sim_end - sim_start:.4f} seconds.")

@@ -3,7 +3,7 @@ from threading import RLock
 from typing import Optional, Tuple, Deque, Set
 from collections import deque
 from datetime import datetime, timezone
-
+import math
 from workloads.baselines.batchflow.meters import RollingAverageMeter
 
 class JobStatus(str, Enum):
@@ -25,7 +25,6 @@ class DLTrainingJob:
         # Mini-batch tracking (store batch IDs, not objects)
         self.pending_batches: Deque[str] = deque()
         self.currently_processing_batches: Set[str] = set()
-        self.batches_acknowledged: Set[str] = set()
 
         # Partition / epoch tracking
         self.current_epoch_partition: Optional[Tuple[int, int]] = None
@@ -39,14 +38,14 @@ class DLTrainingJob:
         self.data_stalls_on_cache_hit = RollingAverageMeter("Data Stall (cache hit)", window_size=50)
         self.cache_sensitivity_score: float = 1.0
 
-        self.required_prefetch_depth: int = 0
+        self.required_prefetch_depth: int = 16  # Initial default value
 
         # Thread safety
         self._lock = RLock()
 
     def get_gpu_time_per_batch(self) -> float:
         with self._lock:
-            if not self.gpu_times_per_batch:
+            if self.gpu_times_per_batch.count_window == 0:
                 return 1.0 # Default value
             return self.gpu_times_per_batch.avg
 
@@ -79,9 +78,23 @@ class DLTrainingJob:
     def compute_prefetch_depth_requirement(self):
         with self._lock:
             bacthes_per_second = 1.0 / self.get_gpu_time_per_batch()
-            required_concurrency = bacthes_per_second * self.get_data_stall_on_cache_miss()
+            required_concurrency =  math.ceil(bacthes_per_second * self.get_data_stall_on_cache_miss())
             self.required_prefetch_depth = max(int(required_concurrency), 1)
-            print(f"Computed required prefetch depth for {self.id}: {self.required_prefetch_depth}")
+            #add on a buffer of 1
+            # self.required_prefetch_depth += 1
+            # print(f"Computed required prefetch depth for {self.id}: {self.required_prefetch_depth}")
+            
+    
+    def compute_required_prefetch_depth(self, batch_creation_time_on_cache_miss: float):
+        with self._lock:
+            bacthes_per_second = 1.0 / self.get_gpu_time_per_batch()
+            required_concurrency =  math.ceil(bacthes_per_second * batch_creation_time_on_cache_miss)
+            return max(int(required_concurrency), 1)
+            self.required_prefetch_depth = max(int(required_concurrency), 1)
+            return self.required_prefetch_depth
+        
+
+
 
     # --- Batch bookkeeping ---
     def add_pending_batch(self, batch_id: str):
@@ -97,9 +110,6 @@ class DLTrainingJob:
     def mark_batch_completed(self, batch_id: str):
         """Job has completed this batch."""
         with self._lock:
-            if batch_id in self.batches_acknowledged:
-                return False  # idempotent
-            self.batches_acknowledged.add(batch_id)
             self.currently_processing_batches.discard(batch_id)
             self.num_batches_processed += 1
             return True

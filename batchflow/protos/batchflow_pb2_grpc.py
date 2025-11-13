@@ -76,6 +76,16 @@ class BatchFlowServiceStub(object):
                 request_serializer=batchflow__pb2.JobEndedRequest.SerializeToString,
                 response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
                 _registered_method=True)
+        self.WorkerNextBatch = channel.unary_unary(
+                '/batchflow.BatchFlowService/WorkerNextBatch',
+                request_serializer=batchflow__pb2.WorkerNextBatchRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.WorkerNextBatchResponse.FromString,
+                _registered_method=True)
+        self.WorkerAcknowledgeBatch = channel.unary_unary(
+                '/batchflow.BatchFlowService/WorkerAcknowledgeBatch',
+                request_serializer=batchflow__pb2.WorkerAcknowledgeBatchRequest.SerializeToString,
+                response_deserializer=google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+                _registered_method=True)
 
 
 class BatchFlowServiceServicer(object):
@@ -133,6 +143,18 @@ class BatchFlowServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def WorkerNextBatch(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def WorkerAcknowledgeBatch(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_BatchFlowServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -174,6 +196,16 @@ def add_BatchFlowServiceServicer_to_server(servicer, server):
             'JobEnded': grpc.unary_unary_rpc_method_handler(
                     servicer.JobEnded,
                     request_deserializer=batchflow__pb2.JobEndedRequest.FromString,
+                    response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
+            ),
+            'WorkerNextBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.WorkerNextBatch,
+                    request_deserializer=batchflow__pb2.WorkerNextBatchRequest.FromString,
+                    response_serializer=batchflow__pb2.WorkerNextBatchResponse.SerializeToString,
+            ),
+            'WorkerAcknowledgeBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.WorkerAcknowledgeBatch,
+                    request_deserializer=batchflow__pb2.WorkerAcknowledgeBatchRequest.FromString,
                     response_serializer=google_dot_protobuf_dot_empty__pb2.Empty.SerializeToString,
             ),
     }
@@ -393,6 +425,60 @@ class BatchFlowService(object):
             target,
             '/batchflow.BatchFlowService/JobEnded',
             batchflow__pb2.JobEndedRequest.SerializeToString,
+            google_dot_protobuf_dot_empty__pb2.Empty.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WorkerNextBatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.BatchFlowService/WorkerNextBatch',
+            batchflow__pb2.WorkerNextBatchRequest.SerializeToString,
+            batchflow__pb2.WorkerNextBatchResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def WorkerAcknowledgeBatch(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.BatchFlowService/WorkerAcknowledgeBatch',
+            batchflow__pb2.WorkerAcknowledgeBatchRequest.SerializeToString,
             google_dot_protobuf_dot_empty__pb2.Empty.FromString,
             options,
             channel_credentials,

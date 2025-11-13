@@ -203,34 +203,9 @@ class BatchManager:
                     b.add_job(job.id)
                     b.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
 
-        # Step 4:  Decide whether to fetch or assist
         
-        if len(job.currently_processing_batches) >= job.required_prefetch_depth:
-            task_type = "ASSIST"
-            # Job has reached its prefetch/in-flight limit — look for another job to help
-            job_to_help = None
-            max_deficit = 0
-
-            # Find job with largest deficit
-            for other_job_id, other_job in self.jobs.items():
-                if other_job_id == job_id:
-                    continue  # skip self
-                # Compute how far below target this job is
-                deficit = other_job.required_prefetch_depth - len(other_job.currently_processing_batches)
-                # Pick the job with the largest deficit (most data-starved)
-                if deficit > max_deficit:
-                    job_to_help = other_job
-                    max_deficit = deficit
-            # If no job needs help, just proceed with own job
-            if job_to_help:
-                job = job_to_help
-            else:
-                task_type = "FETCH"
-        else:
-            task_type = "FETCH"
-                
         # Step 5: Select next available batch
-        batch_id = self._select_next_ready_batch(job_to_help)
+        batch_id = self._select_next_ready_batch(job)
 
         # Step 5: Fetch actual Batch object
         with self._batches_lock:
@@ -242,13 +217,13 @@ class BatchManager:
             batch.set_caching_in_progress()
 
         batch.mark_accessed()
-        return batch, task_type
+        return batch
 
     # ----------------------------------------------------------------------
     # Helper method to encapsulate Step 4
     # ----------------------------------------------------------------------
 
-    def _select_next_ready_batch(self, job:DLTrainingJob, task_type) -> Optional[str]:
+    def _select_next_ready_batch(self, job:DLTrainingJob) -> Optional[str]:
         """Return the next ready batch_id for a given job without reordering the queue."""
         with job._lock:
             if not job.pending_batches:
@@ -273,9 +248,8 @@ class BatchManager:
 
                     status = candidate_batch.get_cache_status()
                     if status in (BatchCacheStatus.CACHED, BatchCacheStatus.NOT_CACHED):
-                        if task_type == "FETCH":
-                            job.mark_batch_started(candidate_batch_id)
-                            del job.pending_batches[i]
+                        job.mark_batch_started(candidate_batch_id)
+                        del job.pending_batches[i]
                         return candidate_batch_id
 
             # All looked-ahead batches are being cached; take the first anyway
@@ -285,9 +259,6 @@ class BatchManager:
                 return batch_id
 
             return None
-
-    
-
 
     def get_jobs_cache_sensitivity_scores(self) -> dict[str, float]:
         """Return list of (job_id, sensitivity_score) tuples for all jobs."""
