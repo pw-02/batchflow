@@ -41,7 +41,7 @@ DATASET_NAME = dataset_config.name
 # Logging
 # ---------------------------------------------------------------------
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.DEBUG,
     format="%(asctime)s | %(levelname)s | %(message)s",
     # datefmt="%H:%M:%S",
     handlers=[logging.FileHandler("simulation.log", mode="w", encoding="utf-8"), logging.StreamHandler()],
@@ -104,7 +104,8 @@ def run_nas_simulation(
         cache: SimulatedCache, 
         batch_load_time_with_cache: float, 
         batch_load_time_without_cache: float,
-        cache_policy: str = 'lru'
+        cache_policy: str = 'lru',
+        evict_after_use: bool = False
     ):
 
     in_flight_loads = {}
@@ -116,7 +117,8 @@ def run_nas_simulation(
     bf_manager = BatchManager(logger=LOGGER,
                               dataset_cfg=dataset_config,
                               cache_cfg=cache_config,
-                              simulated_cache=cache)
+                              simulated_cache=cache,
+                              evict_after_use=evict_after_use)
     
     # -----------------------------------------------------------------
     # Job initialization
@@ -127,7 +129,7 @@ def run_nas_simulation(
         event_id += 1
 
     for job in jobs:
-        job.bf_ref = bf_manager.register_job(dataset_name=DATASET_NAME)
+        job.bf_ref = bf_manager.register_job(dataset_name=DATASET_NAME, gpu_time_per_batch=job.gpu_time_per_batch)
         for worker_idx in range(job.num_data_workers):
             heapq.heappush(event_queue, (0, "job_fetch_batch", event_id, (job, worker_idx)))
             event_id += 1
@@ -156,7 +158,8 @@ def run_nas_simulation(
                 heapq.heappush(event_queue, (time_elapsed + worker.backoff(), "prefetch_fetch_batch", event_id, (worker,)))
                 event_id += 1
                 continue
-            
+            LOGGER.debug(f"{time_elapsed:.2f} | Prefetch Worker {worker.id} assigned batch {batch.batch_id}")
+
             worker.consecutive_no_batch_responses = 0  # reset backoff counter on successful fetch
             batch_id = batch.batch_id
             hit = cache.get(batch_id)
@@ -221,19 +224,14 @@ def run_nas_simulation(
             LOGGER.debug(f"{time_elapsed:.2f} | Job {job.id} assigned batch {batch_id}")
             
             # Immediately schedule poll
-            heapq.heappush(event_queue, (
-                time_elapsed,
-                "job_poll_batch",
-                event_id,
-                (job, worker_idx, batch_id, None)
-            ))
+            heapq.heappush(event_queue, (time_elapsed, "job_poll_batch", event_id,
+                        (job, worker_idx, batch_id, None)))
             event_id += 1
 
         elif event_type == "job_poll_batch":
             job, worker_idx, batch_id, was_cache_hit = event_data
             # Check cache
             hit = cache.get(batch_id)
-
             if was_cache_hit is None:
                 was_cache_hit = hit
 
@@ -241,23 +239,12 @@ def run_nas_simulation(
                 # Ready immediately
                 heapq.heappush(event_queue, (time_elapsed, "job_batch_ready", event_id, (job, worker_idx, batch_id, was_cache_hit)))
                 event_id += 1
-                job.consecutive_cache_poll_no_responses = 0  # reset backoff counter on successful hit
-            
-            elif batch_id in in_flight_loads:
-                # If prefetch is in progress
-                remaining_ready_time = in_flight_loads[batch_id]
-                heapq.heappush(event_queue, (
-                    remaining_ready_time,
-                    "job_batch_ready",
-                    event_id,
-                    (job, worker_idx, batch_id, was_cache_hit)
-                ))
-                event_id += 1
-                job.consecutive_cache_poll_no_responses = 0  # reset backoff counter on successful hit
+                job.consecutive_cache_poll_no_responses = 0  # reset backoff counter on successful hit         
             else:
+                job.consecutive_cache_poll_no_responses += 1
                 # Not ready yet, poll again shortly
                 heapq.heappush(event_queue, (
-                    time_elapsed + job.cache_poll_backoff(),
+                    time_elapsed + 0.01,
                     "job_poll_batch",
                     event_id,
                     (job, worker_idx, batch_id, was_cache_hit)
@@ -269,11 +256,9 @@ def run_nas_simulation(
             job, worker_idx, batch_id, hit = event_data
             job.batches_awaiting_processing.append((batch_id, time_elapsed, hit))
             
-            #TODO: Is this even needed here?
             bf_manager.mark_batch_acknowledged_by_job(
                 job_id=job.bf_ref,
-                batch_id=batch_id,
-            )
+                batch_id=batch_id)
 
              # Spawn next fetch if more needed
             if len(job.batches_awaiting_processing) + job.batches_processed < job.max_batches:
@@ -285,7 +270,6 @@ def run_nas_simulation(
                 job.train_started = True
                 heapq.heappush(event_queue, (time_elapsed, "gpu_step", event_id, (job,)))
                 event_id += 1
-
             LOGGER.debug(f"{time_elapsed:.2f} | Job {job.id} finished loading batch {batch_id}")
 
         # -----------------------------------------------------
@@ -430,16 +414,16 @@ if __name__ == "__main__":
     num_workers_per_job = 1
     num_prefetch_data_workers = 16
     max_batches_per_job = 500
-    cache_capacity = 200 #np.inf  # infinite capacity
+    cache_capacity = 250 #np.inf  # infinite capacity
     
-    # num_workers = [30,  13,   4,   3]  # seconds per batch for each job
+    # num_workers = [30,13,4,3]  # seconds per batch for each job
     nas_gpu_times = [0.044663904, 0.104419951,   0.33606359,   0.587271165]  # seconds per batch for each job
     hpo_gpu_times = [0.104419951,   0.104419951,  0.104419951,  0.104419951]  # seconds per batch for each job
     two_job_gpu_time = [0.104419951, 0.587271165]  # seconds per batch for two jobs
     single_job_gpu_time = [0.104419951]  # seconds per batch for single job
     jobs = []
 
-    for idx, gpu_time in enumerate(nas_gpu_times):
+    for idx, gpu_time in enumerate(two_job_gpu_time):
         jobs.append(
             SimulatedJob(
                 id=f"job_{idx+1}",
@@ -455,7 +439,8 @@ if __name__ == "__main__":
 
     cache = SimulatedCache(capacity=cache_capacity, policy="no-evict", num_jobs=len(jobs), evict_after_use=False)
     sim_start = time.perf_counter()
-    cache_policy = 'fifo'  # options: 'lru', 'mru', 'lfu', 'no-evict', 'fifo'
+    cache_policy = 'benefit_aware'  # options: 'lru', 'mru', 'lfu', 'no-evict', 'fifo', 'benefit_aware'
+    evict_after_use = False
 
     run_nas_simulation(
         jobs, 
@@ -463,6 +448,7 @@ if __name__ == "__main__":
         cache, 
         batch_load_time_with_cache, 
         batch_load_time_without_cache,
-        cache_policy=cache_policy)
+        cache_policy=cache_policy,
+        evict_after_use=evict_after_use)
     sim_end = time.perf_counter()
     LOGGER.info(f"Simulation time: {sim_end - sim_start:.4f} seconds.")

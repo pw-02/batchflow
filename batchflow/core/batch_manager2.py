@@ -8,6 +8,7 @@ from batchflow.core.dataset import Dataset
 from batchflow.core.batch import Batch, BatchCacheStatus
 from batchflow.core.job import DLTrainingJob, JobStatus
 from batchflow.core.args import CacheConfig, DatasetConfig
+from batchflow.core.meters import RollingAverageMeter
 from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
 from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.core.prefetch_manager import PrefetchManager
@@ -33,6 +34,9 @@ class BatchManager:
         self.partitioned_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {}
         self.cache_manager = None
         self.max_sampling_lookahead = max_sampling_lookahead
+        self.batch_creation_times_on_cache_miss = RollingAverageMeter("Batch Creation Time (cache miss)", window_size=100)
+        self.batch_creation_times_on_cache_hit = RollingAverageMeter("Batch Creation Time (cache hit)", window_size=100)
+        self.enable_cross_job_batch_reuse = dataset_cfg.enable_cross_job_batch_reuse if dataset_cfg else True
         # Dataset setup
         if dataset_cfg is None and simulated_dataset is not None:
             self.dataset = simulated_dataset
@@ -201,7 +205,7 @@ class BatchManager:
                 for b in part_batches:
                     job.add_pending_batch(b.batch_id)
                     b.add_job(job.id)
-                    b.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
+                    b.update_benefit_score(self.get_jobs_cache_sensitivity_scores(b.batch_id))
 
         
         # Step 5: Select next available batch
@@ -216,7 +220,7 @@ class BatchManager:
         if status == BatchCacheStatus.NOT_CACHED:
             batch.set_caching_in_progress()
 
-        batch.mark_accessed()
+        # batch.mark_accessed()
         return batch
 
     # ----------------------------------------------------------------------
@@ -260,12 +264,26 @@ class BatchManager:
 
             return None
 
-    def get_jobs_cache_sensitivity_scores(self) -> dict[str, float]:
+    def get_jobs_cache_sensitivity_scores(self, target_batch_id) -> dict[str, float]:
         """Return list of (job_id, sensitivity_score) tuples for all jobs."""
         job_scores={}
         for job_id, job in self.jobs.items():
-            job_scores[job_id] = job.cache_sensitivity_score
-        return job_scores
+            distance = 0
+            # if target_batch_id in job.pending_batches:
+            #     first_batch = job.pending_batches[0]
+            #     first_idx  = self.batch_index(first_batch)
+            #     target_idx = self.batch_index(target_batch_id)
+            #     distance = target_idx - first_idx
+            # else:
+            #     distance = len(job.pending_batches) + 1
+            
+            score = job.compute_required_prefetch_depth(
+                    batch_creation_time_on_cache_miss=self.batch_creation_times_on_cache_miss.avg 
+                    if self.batch_creation_times_on_cache_miss.count_window > 0 else 1.5
+                )
+            job_scores[job_id] = score, distance
+        
+        return  job_scores
 
     
     def mark_batch_acknowledged_by_job(self, job_id: str, batch_id: str, batch_is_cached: bool):
@@ -292,14 +310,14 @@ class BatchManager:
         else:
             batch.set_not_cached()
         # Optional: refresh scoring
-        batch.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
+        batch.update_benefit_score(self.get_jobs_cache_sensitivity_scores(batch.batch_id))
         
-        if self.cache_manager:
-            self.cache_manager.mark_batch_access(
-                batch_id,
-                benefit_score=batch.benefit_score,
-                is_cached=batch_is_cached
-            )
+        # if self.cache_manager:
+        #     self.cache_manager.mark_batch_access(
+        #         batch_id,
+        #         benefit_score=batch.benefit_score,
+        #         is_cached=batch_is_cached
+        #     )
     
     def update_job_performance_metrics(self, job_id: str, 
                                        gpu_time: float,
@@ -312,6 +330,11 @@ class BatchManager:
         if not job:
             self.logger.warning(f"Job {job_id} not found when updating metrics")
             return
+        
+        if was_cache_hit:
+            self.batch_creation_times_on_cache_hit.update(data_stall_time)
+        else:
+            self.batch_creation_times_on_cache_miss.update(data_stall_time)
 
         job.update_performance_metrics(gpu_time, data_stall_time, was_cache_hit) 
 

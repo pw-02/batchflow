@@ -11,24 +11,13 @@ from batchflow.simulation.simulated_cache import SimulatedCache
 
 # --------- Base Policy ---------
 class BaseCachePolicy:
-
-    def get(self):
-        raise NotImplementedError
-
-    def set(self):
-        raise NotImplementedError
-    
-    def exists(self) -> bool:
-        raise NotImplementedError
-    
-    def eviction_candidate(self):
-        raise NotImplementedError
-
-    def delete(self):
-        raise NotImplementedError
-    
-    def __len__(self):
-        raise NotImplementedError
+    def get(self, key): raise NotImplementedError
+    def set(self, key): raise NotImplementedError
+    def exists(self, key) -> bool: raise NotImplementedError
+    def eviction_candidate(self): raise NotImplementedError
+    def delete(self, key): raise NotImplementedError
+    def __len__(self): raise NotImplementedError
+    def list_items(self): raise NotImplementedError
     
 
 # --------- LRU Policy ---------
@@ -138,7 +127,92 @@ class ShadowFIFOPolicy(BaseCachePolicy):
 
     def list_items(self):
         return list(self.q.keys())
+    
 
+
+# --------- Benefit-Aware Policy ---------
+class BenefitAwarePolicy(BaseCachePolicy):
+    """
+    Benefit-aware eviction:
+    - lower score = worse = evict first
+    - score must be numeric (float)
+    - counter resolves ties
+    """
+
+    def __init__(self, logger=None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.heap = heapdict()            # key -> (score, counter)
+        self.counter = 0
+
+    # ---------------------------------------------------------
+    # Insert/update
+    # ---------------------------------------------------------
+    def set(self, key, new_score: float = None):
+        if new_score is None:
+            new_score = 1.0
+
+        if key in self.heap:
+            _, ctr = self.heap[key]
+            self.heap[key] = (float(new_score), ctr)
+        else:
+            self.counter += 1
+            self.heap[key] = (float(new_score), self.counter)
+
+    # ---------------------------------------------------------
+    # Access
+    # ---------------------------------------------------------
+    def get(self, key):
+        """Return the score (does NOT change it)."""
+        if key not in self.heap:
+            return None
+        score, _ = self.heap[key]
+        return score
+
+    def exists(self, key):
+        return key in self.heap
+
+    # ---------------------------------------------------------
+    # Eviction
+    # ---------------------------------------------------------
+    def eviction_candidate(self, incoming_score=None):
+        """Return the lowest-benefit item."""
+        if not self.heap:
+            return None
+
+        key, (score, ctr) = self.heap.peekitem()
+
+        if incoming_score is None:
+            return key   # unconditional eviction candidate
+
+        # If incoming score is better than the worst one → evict victim
+        if incoming_score > score:
+            return key
+        
+        # Otherwise don’t evict: incoming is worse
+        return None
+    
+    def update_score_if_exists(self, key, new_score: float):
+        if key in self.heap:
+            _, ctr = self.heap[key]
+            self.heap[key] = (float(new_score), ctr)
+
+    # ---------------------------------------------------------
+    # Delete
+    # ---------------------------------------------------------
+    def delete(self, key):
+        if key in self.heap:
+            del self.heap[key]
+
+    # ---------------------------------------------------------
+    # Misc
+    # ---------------------------------------------------------
+    def __len__(self):
+        return len(self.heap)
+
+    def list_items(self):
+        """Return items sorted from worst → best benefit."""
+        return [k for k, (score, ctr) in sorted(self.heap.items(), key=lambda kv: kv[1])]
+    
 
     
 # --------- Benefit Aware Policy ---------
@@ -161,33 +235,48 @@ class CacheManager:
             self.policy = BaseCachePolicy()  # No-op policy
         elif self.policy_name.lower() == 'fifo':
             self.policy = ShadowFIFOPolicy(logger=self.logger)
+        elif self.policy_name.lower() == 'benefit_aware':
+            self.policy = BenefitAwarePolicy(logger=self.logger)
 
     def set_batch_is_cached(self, batch:Batch, is_cached: bool = False):
         with self.lock:
-            
             batch_id = batch.batch_id
-            
             if not is_cached:
                 self.policy.delete(batch_id)
                 batch.set_not_cached()
             else:
-                self.policy.set(batch_id)
+                if isinstance(self.policy, BenefitAwarePolicy):
+                    benefit_score = batch.get_benefit_score()
+                    self.policy.set(batch_id, benefit_score)
+                else:
+                    self.policy.set(batch_id)
                 batch.set_cached()
             return True
     
 
-    def choose_eviction_candidates(self, num_needed=1) -> Optional[str]:
+    def choose_eviction_candidates(self, num_needed=1, incoming_score=None) -> Optional[str]:
         with self.lock:
             if self.policy_name.lower() == 'no-evict':
                 return []
-            victims = []
-            for _ in range(num_needed):
-                v = self.policy.eviction_candidate()
-                if v is None:
-                    break
-                victims.append(v)
-                # IMPORTANT: do not remove from LRU yet
-            return victims
+            
+            elif isinstance(self.policy, BenefitAwarePolicy):
+                victims = []
+                for _ in range(num_needed):
+                    v = self.policy.eviction_candidate(incoming_score)
+                    if v is None:
+                        break
+                    victims.append(v)
+                    # IMPORTANT: do not remove from BenefitAware yet
+                return victims
+            else:
+                victims = []
+                for _ in range(num_needed):
+                    v = self.policy.eviction_candidate()
+                    if v is None:
+                        break
+                    victims.append(v)
+                    # IMPORTANT: do not remove from LRU yet
+                return victims
     
     
     def set_batch_evicted(self, batch:Batch):
@@ -196,13 +285,42 @@ class CacheManager:
             self.policy.delete(batch_id)
             batch.set_not_cached()
     
-        
     def notify_cache_full(self):
         with self.lock:
             if self.capacity == np.inf:
                 self.logger.info(f"Cache capacity discovered: {len(self.base_cache)}")
             self.capacity = len(self.base_cache)
+    
+    def evict_batch(self, batch:Batch) -> bool:
+        with self.lock:
+            batch_id = batch.batch_id
+            try:
+                if self.base_cache.exists(batch_id):
+                    if isinstance(self.base_cache, SimulatedCache):
+                        success = self.base_cache.remove(batch_id)
+                    elif isinstance(self.base_cache, redis.StrictRedis):
+                        success = self.base_cache.delete(batch_id) > 0
+                    else:
+                        success = False
 
+                    if success:
+                        self.policy.delete(batch_id)
+                        self.logger.debug(f"Evicted batch {batch_id}.")
+                        batch.set_not_cached()
+                        return True
+                self.policy.delete(batch_id)
+                batch.set_not_cached()
+                return False
+            except Exception as e:
+                self.logger.error(f"Eviction failed for {batch_id}: {e}", exc_info=True)
+                return False
+    
+    def update_score_on_access(self, batch:Batch, benefit_score: Optional[float] = None):
+        with self.lock:
+            batch_id = batch.batch_id
+            if isinstance(self.policy, BenefitAwarePolicy):
+                if benefit_score is not None:
+                    self.policy.update_score_if_exists(batch_id, benefit_score)
 
 
 

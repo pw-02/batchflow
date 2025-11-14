@@ -1,7 +1,9 @@
 from enum import Enum
-from typing import Dict, List, Optional, Any, Set
+from typing import Dict, List, Optional, Any, Set, Tuple
 import time
 from threading import RLock
+
+import numpy as np
 
 
 class BatchCacheStatus(Enum):
@@ -23,7 +25,6 @@ class Batch:
 
         # --- Scheduling / benefit ---
         self.benefit_score: float = 0.0
-        self.eviction_eligible: bool = False # can be evicted from cache?
 
         # --- Concurrency ---
         self._lock = RLock()
@@ -50,33 +51,46 @@ class Batch:
         """Register that this batch is needed by a job."""
         with self._lock:
             self.jobs_remaining.add(job_id)
-            self.eviction_eligible = False  # new job => cannot evict yet
-
 
     def mark_job_done(self, job_id: str):
         """Mark that one job has finished with this batch."""
         with self._lock:
             self.jobs_remaining.discard(job_id)
-            if not self.jobs_remaining:
-                self.eviction_eligible = True
-
-    # --------------------------
-    # Access tracking
-    # --------------------------
-    def mark_accessed(self):
-        """Mark that this batch was recently accessed (e.g., dispatched or prefetched)."""
-        with self._lock:
             self.last_access_time = time.time()
 
-    def update_benefit_score(self, job_scores: Dict[str, float]):
-        """Recompute benefit score based on recency and number of remaining jobs."""
-        with self._lock:
-            recency = 0 if not self.last_access_time else (time.time() - self.last_access_time)
-            # Example: decays with time, boosted by remaining job count
-            job_score_sum = sum(job_scores.get(job_id, 0) for job_id in self.jobs_remaining)
-            
 
-            self.benefit_score = 0 / (1 + recency) + 1.0 * job_score_sum
+    # # --------------------------
+    # # Access tracking
+    # # --------------------------
+    # def mark_accessed(self):
+    #     """Mark that this batch was recently accessed (e.g., dispatched or prefetched)."""
+    #     with self._lock:
+    #         self.last_access_time = time.time()
+
+    # def update_benefit_score(self, job_scores: Dict[str, float]):
+    #     """Recompute benefit score based on recency and number of remaining jobs."""
+    #     with self._lock:
+    #         recency = 0 if not self.last_access_time else (time.time() - self.last_access_time)
+    #         # Example: decays with time, boosted by remaining job count
+    #         job_score_sum = sum(job_scores.get(job_id, 0) for job_id in self.jobs_remaining)
+    #         self.benefit_score = job_score_sum
+    #         self.benefit_score = 0 / (1 + recency) + 1.0 * job_score_sum
+
+    def update_benefit_score(self, job_scores: Dict[str, Tuple[float, int]]):
+        """Recompute benefit score based on job priorities and positions."""
+        total = 0.0
+
+        with self._lock:
+            for job_id, (priority, pos) in job_scores.items():
+                if job_id not in self.jobs_remaining:
+                    continue
+                # Higher for high-priority and earlier-needed batches
+                # contrib = priority * (1.0 / (pos + 1))
+                contrib = priority * np.exp(-0.7 * pos) # exponential decay with position
+                total += contrib
+            self.benefit_score = total
+        return total
+
 
     # --------------------------
     # Getters (thread-safe)

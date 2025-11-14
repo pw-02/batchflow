@@ -13,7 +13,7 @@ class JobStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 class DLTrainingJob:
-    def __init__(self, job_id: str, ):
+    def __init__(self, job_id: str, gpu_time_per_batch: float = 1.0, logger=None):
         self.id = job_id
         self.status = JobStatus.ACTIVE
         self.start_time: Optional[datetime] = datetime.now(timezone.utc)
@@ -37,6 +37,9 @@ class DLTrainingJob:
         self.data_stalls_on_cache_miss = RollingAverageMeter("Data Stall (cache miss)", window_size=50)
         self.data_stalls_on_cache_hit = RollingAverageMeter("Data Stall (cache hit)", window_size=50)
         self.cache_sensitivity_score: float = 1.0
+
+        self.gpu_times_per_batch.update(gpu_time_per_batch)
+        # self.required_prefetch_depth = self.compute_required_prefetch_depth(gpu_time_per_batch)
 
         self.required_prefetch_depth: int = 16  # Initial default value
 

@@ -78,6 +78,9 @@ class SimulatedCache:
     
     def __repr__(self):
         return f"SimulatedCache(size={len(self.cache)}, capacity={self.capacity}, policy='{self.policy}')"
+    
+    def exists(self, batch_id: str) -> bool:
+        return batch_id in self.cache
 
 
 

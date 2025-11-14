@@ -13,7 +13,7 @@ from batchflow.simulation.simulated_dataset import BatchFlowSimulatedDataset
 from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.core.prefetch_manager import PrefetchManager
 from batchflow.core.utils import DebugLock
-from workloads.baselines.batchflow.meters import RollingAverageMeter
+from batchflow.core.meters import RollingAverageMeter
 
 # -------- BATCH MANAGER ----------
 class BatchManager:
@@ -23,7 +23,9 @@ class BatchManager:
                  cache_cfg: Optional[CacheConfig] = None,
                  simulated_cache: SimulatedCache = None,
                  simulated_dataset: BatchFlowSimulatedDataset = None,
-                 max_sampling_lookahead: int = 0):
+                 max_sampling_lookahead: int = 0,
+                 evict_after_use: bool = True):
+        
         """Initialize BatchManager with dataset and cache configurations."""    
         self._jobs_lock = DebugLock("jobs_lock", logger)
         self._batches_lock = DebugLock("batches_lock", logger)
@@ -35,6 +37,7 @@ class BatchManager:
         self.partitioned_epoch_batches: Dict[Tuple[int, int], List[Batch]] = {}
         self.cache_manager = None
         self.max_sampling_lookahead = max_sampling_lookahead
+        self.evict_after_use = evict_after_use
         
         self.batch_creation_times_on_cache_miss = RollingAverageMeter("Batch Creation Time (cache miss)", window_size=100)
         self.batch_creation_times_on_cache_hit = RollingAverageMeter("Batch Creation Time (cache hit)", window_size=100)
@@ -124,10 +127,10 @@ class BatchManager:
 
 
     # -------- Job Management --------
-    def register_job(self, dataset_name) -> str:
+    def register_job(self, dataset_name, gpu_time_per_batch=1) -> str:
         with self._jobs_lock:
             job_id = f"job_{len(self.jobs) + 1}_{dataset_name}"
-            self.jobs[job_id] = DLTrainingJob(job_id=job_id)
+            self.jobs[job_id] = DLTrainingJob(job_id=job_id, gpu_time_per_batch=gpu_time_per_batch, logger=self.logger)
             return job_id
     
 
@@ -182,6 +185,88 @@ class BatchManager:
 
         self.logger.debug(f"Job {job.id} assigned to partition {best_pair} (epoch={best_pair[0]})")
         return best_pair
+    
+    # def select_batch_for_worker(self) -> Optional[Batch]:
+    #     """
+    #     Selects the next batch for a worker based on *normalized* prefetch deficit,
+    #     so small jobs are not starved by large jobs with deeper lookahead windows.
+    #     """
+    #     with self._jobs_lock:
+    #         active_jobs = [j for j in self.jobs.values() if j.pending_batches]
+
+    #     if not active_jobs:
+    #         return None, None
+
+    #     job_deficits = []
+    #     for job in active_jobs:
+    #         with job._lock:
+
+    #             job.required_prefetch_depth = job.compute_required_prefetch_depth(
+    #                 batch_creation_time_on_cache_miss=self.batch_creation_times_on_cache_miss.avg 
+    #                 if self.batch_creation_times_on_cache_miss.count_window > 0 else 1.5
+    #             )
+    #             #first check window batches from the job that are currently being processed
+    #             window_batches = list(job.currently_processing_batches)[:job.required_prefetch_depth]
+
+    #             while len(window_batches) < job.required_prefetch_depth:
+    #                 #look ahead into pending batches to fill the lookahead window
+    #                 lookahead_index = len(window_batches)
+    #                 if lookahead_index >= len(job.pending_batches):
+    #                     break
+    #                 next_batch_id = job.pending_batches[lookahead_index]
+    #                 window_batches.append(next_batch_id)
+                
+    #             cache_in_progress_or_cached = 0
+    #             with self._batches_lock:
+    #                 for b_id in window_batches:
+    #                     if (b := self.batch_id_to_batch.get(b_id)) and (
+    #                         b.get_cache_status() == BatchCacheStatus.CACHED or 
+    #                         b.get_cache_status() == BatchCacheStatus.IN_PROGRESS
+    #                     ):
+    #                         cache_in_progress_or_cached += 1
+
+    #             deficit = job.required_prefetch_depth - cache_in_progress_or_cached
+    #             normalized_deficit = max(deficit, 0) / (job.required_prefetch_depth + 1e-6)
+
+    #             # Track absolute + normalized for optional tie-breaking
+    #             job_deficits.append((job, deficit, normalized_deficit))
+
+    #     # Step 2: Pick the job with the *highest normalized* deficit
+    #     # Break ties by absolute deficit or time since last assignment
+    #     job_to_fill, abs_def, norm_def = max(
+    #         job_deficits,
+    #         key=lambda x: (x[2], x[1], -getattr(x[0], "last_assigned_time", 0)),
+    #         default=(None, 0, 0),
+    #     )
+
+    #     if not job_to_fill or norm_def <= 0:
+    #         return None, None
+
+    #     # Step 3: Select first missing batch in lookahead window
+    #     with job_to_fill._lock:
+    #         job_to_fill:DLTrainingJob = job_to_fill
+    #         batch_id = None
+    #         for b_id in job_to_fill.currently_processing_batches:
+    #             if (b := self.batch_id_to_batch.get(b_id)) and b.get_cache_status() == BatchCacheStatus.NOT_CACHED:
+    #                 batch_id = b_id
+    #                 break
+    #         if batch_id is None:
+    #             for b_id in job_to_fill.pending_batches:
+    #                 if (b := self.batch_id_to_batch.get(b_id)) and b.get_cache_status() == BatchCacheStatus.NOT_CACHED:
+    #                     batch_id = b_id
+    #                     break
+            
+    #         with self._batches_lock:
+    #             batch = self.batch_id_to_batch.get(batch_id)
+    #         if batch:
+    #             #get eviction candidate from cache manager
+    #             eviction_candidates = self.cache_manager.choose_eviction_candidates(incoming_score=batch.benefit_score)
+    #             batch.set_caching_in_progress()
+    #             return batch, eviction_candidates
+    #         else:
+    #             return None, eviction_candidates
+
+
     
     def select_batch_for_worker(self) -> Optional[Batch]:
         """
@@ -257,7 +342,7 @@ class BatchManager:
                 batch = self.batch_id_to_batch.get(batch_id)
             if batch:
                 #get eviction candidate from cache manager
-                eviction_candidates = self.cache_manager.choose_eviction_candidates()
+                eviction_candidates = self.cache_manager.choose_eviction_candidates(incoming_score=batch.benefit_score)
                 batch.set_caching_in_progress()
                 return batch, eviction_candidates
             else:
@@ -307,21 +392,39 @@ class BatchManager:
                         self.batch_id_to_batch[b.batch_id] = b
                     job.add_pending_batch(b.batch_id)
                     b.add_job(job.id)
-                    b.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
+                    b.update_benefit_score(self.get_jobs_cache_sensitivity_scores(b.batch_id))
 
         batch_id = job.pending_batches.popleft()
         job.mark_batch_started(batch_id)
         batch = self.batch_id_to_batch.get(batch_id)
         return batch
     
+    def batch_index(self,batch_id: str) -> int:
+        # Faster than regex, zero overhead
+        return int(batch_id.rsplit('b', 1)[1])
 
 
-    def get_jobs_cache_sensitivity_scores(self) -> dict[str, float]:
+
+    def get_jobs_cache_sensitivity_scores(self, target_batch_id) -> dict[str, float]:
         """Return list of (job_id, sensitivity_score) tuples for all jobs."""
         job_scores={}
         for job_id, job in self.jobs.items():
-            job_scores[job_id] = job.cache_sensitivity_score
-        return job_scores
+            distance = 0
+            # if target_batch_id in job.pending_batches:
+            #     first_batch = job.pending_batches[0]
+            #     first_idx  = self.batch_index(first_batch)
+            #     target_idx = self.batch_index(target_batch_id)
+            #     distance = target_idx - first_idx
+            # else:
+            #     distance = len(job.pending_batches) + 1
+            
+            score = job.compute_required_prefetch_depth(
+                    batch_creation_time_on_cache_miss=self.batch_creation_times_on_cache_miss.avg 
+                    if self.batch_creation_times_on_cache_miss.count_window > 0 else 1.5
+                )
+            job_scores[job_id] = score, distance
+        
+        return  job_scores
     
 
     def mark_batch_acknowledged_by_worker(self, 
@@ -376,14 +479,22 @@ class BatchManager:
         job.mark_batch_completed(batch_id)
         batch.mark_job_done(job_id)
         # Optional: refresh scoring
-        batch.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
+        batch.update_benefit_score(self.get_jobs_cache_sensitivity_scores(batch.batch_id))
+
+        if len(batch.jobs_remaining) == 0 and self.evict_after_use:
+            # All jobs done with this batch
+            self.cache_manager.evict_batch(batch)
+        elif self.cache_manager.policy_name == 'benefit_aware':
+            self.cache_manager.update_score_on_access(batch, benefit_score=batch.benefit_score)
+
         
         # if self.cache_manager:
         #     self.cache_manager.mark_batch_access(
         #         batch_id,
         #         benefit_score=batch.benefit_score,
         #         is_cached=(batch.get_cache_status() == BatchCacheStatus.CACHED))
-            
+    
+
 
 
 
