@@ -425,7 +425,7 @@ if __name__ == "__main__":
     batch_load_time_with_cache = 0.01 # seconds
     batch_load_time_without_cache = 1.3 #seconds
     num_workers_per_job = 1
-    num_prefetch_data_workers = 50
+    num_prefetch_data_workers = 16
     max_batches_per_job = 500
     cache_capacity = np.inf  # infinite capacity
     

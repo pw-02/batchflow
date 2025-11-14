@@ -151,7 +151,12 @@ class Dataset:
             return (self.num_samples + self.batch_size - 1) // self.batch_size
 
     def _transform_pipeline_json(self):
-        return json.dumps(OmegaConf.to_container(self.transform_pipeline, resolve=True))
+        if isinstance(self.transform_pipeline, str):
+            return self.transform_pipeline
+        if isinstance(self.transform_pipeline, dict):
+            return json.dumps(self.transform_pipeline)
+        else:
+            return json.dumps(OmegaConf.to_container(self.transform_pipeline, resolve=True))
 
     def get_details(self):
         return {

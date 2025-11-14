@@ -1,138 +1,293 @@
 import logging
 import threading
+import time
+import collections
 from typing import Optional, Union
 import numpy as np
 import redis
 from heapdict import heapdict
+from batchflow.core.batch import Batch
 from batchflow.simulation.simulated_cache import SimulatedCache
 
-# --------- Benefit-Aware Policy ---------
-class BenefitAwarePolicy:
-    """
-    Benefit-aware eviction policy:
-    - Higher benefit_score => more valuable to keep
-    - Evicts the lowest-benefit item (min-heap on priority)
-    - Ties broken by insertion order (older evicted first)
-    """
+# --------- Base Policy ---------
+class BaseCachePolicy:
+
+    def get(self):
+        raise NotImplementedError
+
+    def set(self):
+        raise NotImplementedError
+    
+    def exists(self) -> bool:
+        raise NotImplementedError
+    
+    def eviction_candidate(self):
+        raise NotImplementedError
+
+    def delete(self):
+        raise NotImplementedError
+    
+    def __len__(self):
+        raise NotImplementedError
+    
+
+# --------- LRU Policy ---------
+class ShadowLRUPolicy(BaseCachePolicy):
     def __init__(self, logger=None):
         self.logger = logger or logging.getLogger(__name__)
-        self.reuse_scores = heapdict()  # key -> (priority, counter)
-        self.counter = 0
-
-    def cache_length(self) -> int:
-        return len(self.reuse_scores)
-
-    def insert_or_update(self, key, benefit_score: float):
-        if benefit_score is None:
-            benefit_score = 0.0
-        priority = -float(benefit_score)
-        self.counter += 1
-        self.reuse_scores[key] = (priority, self.counter)
-        self.logger.debug(f"Inserted/updated {key}: benefit={benefit_score}, priority={priority}, order={self.counter}")
-
-    def peek_min_benefit(self):
-        """Return (key, benefit) of lowest-benefit item without removing it."""
-        if not self.reuse_scores:
-            return None
-        key, (priority, _) = self.reuse_scores.peekitem()
-        return key, -priority
-
-    def get_evict_candidate(self, incoming_score: Optional[float] = None):
-        """Return candidate key if it makes sense to evict."""
-        if not self.reuse_scores:
-            return None
-
-        key, (priority, _) = self.reuse_scores.peekitem()
-        current_lowest_benefit = -priority
-
-        if incoming_score is None or current_lowest_benefit < incoming_score:
-            return key
+        self.lru  = collections.OrderedDict()
+    
+    def get(self, key):
+        if key in self.lru:
+            self.lru .move_to_end(key)
+            return self.lru[key]
+        return None
+    
+    def set(self, key):
+        if key not in self.lru:
+            self.lru [key] = True
+        self.lru.move_to_end(key)
+    
+    def exists(self, key) -> bool:
+        return key in self.lru
+    
+    def eviction_candidate(self):
+        if self.lru :
+            return next(iter(self.lru))
         return None
 
-    def contains(self, key) -> bool:
-        return key in self.reuse_scores
-
-    def remove(self, key):
-        if key in self.reuse_scores:
-            del self.reuse_scores[key]
-            self.logger.debug(f"Removed {key} from policy.")
-
-    def get_score(self, key):
-        val = self.reuse_scores.get(key)
-        return -val[0] if val else None
-
-    def has_items(self) -> bool:
-        return bool(self.reuse_scores)
+    def delete(self, key):
+        if key in self.lru:
+            del self.lru[key]
 
     def __len__(self):
-        return len(self.reuse_scores)
+        return len(self.lru)
+    
+    def list_items(self):
+        return list(self.lru.keys())
+    
+
+# --------- MRU Policy ---------
+class ShadowMRUPolicy(BaseCachePolicy):
+    def __init__(self, logger=None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.mru = collections.OrderedDict()
+
+    def get(self, key):
+        if key in self.mru:
+            # MRU means the last accessed becomes the most-recent
+            self.mru.move_to_end(key)
+            return self.mru[key]
+        return None
+
+    def set(self, key):
+        if key not in self.mru:
+            self.mru[key] = True
+        # Always move to end to mark as "most recent"
+        self.mru.move_to_end(key)
+
+    def exists(self, key) -> bool:
+        return key in self.mru
+
+    def eviction_candidate(self):
+        """Return the MOST recently used key (rightmost in OrderedDict)."""
+        if self.mru:
+            # Last item is MRU → eviction victim
+            return next(reversed(self.mru))
+        return None
+
+    def delete(self, key):
+        if key in self.mru:
+            del self.mru[key]
+
+    def __len__(self):
+        return len(self.mru)
+
+    def list_items(self):
+        return list(self.mru.keys())
+
+class ShadowFIFOPolicy(BaseCachePolicy):
+    def __init__(self, logger=None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.q = collections.OrderedDict()   # preserves insertion order
+
+    def get(self, key):
+        """FIFO does NOT reorder on get."""
+        return self.q.get(key, None)
+
+    def set(self, key):
+        """Insert only if new; maintain insertion order."""
+        if key not in self.q:
+            self.q[key] = True
+
+    def exists(self, key) -> bool:
+        return key in self.q
+
+    def eviction_candidate(self):
+        """Evict the earliest inserted key (front of OrderedDict)."""
+        if self.q:
+            return next(iter(self.q))
+        return None
+
+    def delete(self, key):
+        if key in self.q:
+            del self.q[key]
+
+    def __len__(self):
+        return len(self.q)
+
+    def list_items(self):
+        return list(self.q.keys())
 
 
-# --------- Cache Manager ---------
+    
+# --------- Benefit Aware Policy ---------
 class CacheManager:
     def __init__(self,
                  base_cache: Union[SimulatedCache, redis.Redis],
-                 policy='benefit_aware',
-                 max_capacity: Optional[int] = np.inf,
+                 policy='lru',
                  logger: Optional[logging.Logger] = None):
         
-        self.base_cache = base_cache
-        self.policy_name = policy
         self.logger = logger or logging.getLogger(__name__)
-        self.capacity = max_capacity
+        self.base_cache = base_cache
+        self.policy_name = policy #hardcodde for now
         self.lock = threading.RLock()
-        self.policy = BenefitAwarePolicy(logger=self.logger)
+        
+        if self.policy_name.lower() == 'lru':
+            self.policy = ShadowLRUPolicy(logger=self.logger)
+        elif self.policy_name.lower() == 'mru':
+            self.policy = ShadowMRUPolicy(logger=self.logger)
+        elif self.policy_name.lower() == 'no-evict':
+            self.policy = BaseCachePolicy()  # No-op policy
+        elif self.policy_name.lower() == 'fifo':
+            self.policy = ShadowFIFOPolicy(logger=self.logger)
 
-    def is_full(self) -> bool:
-        return self.capacity != np.inf and len(self.policy) >= self.capacity
-
-    def _evict(self, key) -> bool:
-        try:
-            if self.base_cache.exists(key):
-                if isinstance(self.base_cache, SimulatedCache):
-                    success = self.base_cache.delete(key)
-                elif isinstance(self.base_cache, redis.StrictRedis):
-                    success = self.base_cache.delete(key) > 0
-                else:
-                    success = False
-
-                if success:
-                    self.policy.remove(key)
-                    self.logger.debug(f"Evicted batch {key}.")
-                    return True
-            self.policy.remove(key)
+    def set_batch_is_cached(self, batch:Batch, is_cached: bool = False):
+        with self.lock:
             
-            return False
-        except Exception as e:
-            self.logger.error(f"Eviction failed for {key}: {e}", exc_info=True)
-            return False
-
-    def mark_batch_access(self, batch_id: str, benefit_score: Optional[float] = None, is_cached: bool = False):
-        with self.lock:
+            batch_id = batch.batch_id
+            
             if not is_cached:
-                self.policy.remove(batch_id)
+                self.policy.delete(batch_id)
+                batch.set_not_cached()
             else:
-                self.policy.insert_or_update(batch_id, benefit_score or 0.0)
+                self.policy.set(batch_id)
+                batch.set_cached()
             return True
+    
 
-    def maybe_evict_one(self, incoming_score: Optional[float] = None):
+    def choose_eviction_candidates(self, num_needed=1) -> Optional[str]:
         with self.lock:
-            if not self.policy.has_items():
-                return False, None
-
-            evict_id = self.policy.get_evict_candidate(incoming_score)
-            if evict_id is None and self.is_full():
-                evict_id, _ = self.policy.peek_min_benefit()
-
-            if evict_id and self._evict(evict_id):
-                return True, evict_id
-            return False, None
-
-    def get_evict_candidate(self):
+            if self.policy_name.lower() == 'no-evict':
+                return []
+            victims = []
+            for _ in range(num_needed):
+                v = self.policy.eviction_candidate()
+                if v is None:
+                    break
+                victims.append(v)
+                # IMPORTANT: do not remove from LRU yet
+            return victims
+    
+    
+    def set_batch_evicted(self, batch:Batch):
         with self.lock:
-            return self.policy.get_evict_candidate()
-
-    def evict_if_cached(self, batch_id):
+            batch_id = batch.batch_id
+            self.policy.delete(batch_id)
+            batch.set_not_cached()
+    
+        
+    def notify_cache_full(self):
         with self.lock:
-            if self.policy.contains(batch_id):
-                self._evict(batch_id)
+            if self.capacity == np.inf:
+                self.logger.info(f"Cache capacity discovered: {len(self.base_cache)}")
+            self.capacity = len(self.base_cache)
+
+
+
+
+
+
+
+
+
+
+# # --------- Cache Manager ---------
+# class CacheManager:
+#     def __init__(self,
+#                  base_cache: Union[SimulatedCache, redis.Redis],
+#                  policy='benefit_aware',
+#                  max_capacity: Optional[int] = np.inf,
+#                  logger: Optional[logging.Logger] = None):
+        
+#         self.base_cache = base_cache
+#         self.policy_name = policy
+#         self.logger = logger or logging.getLogger(__name__)
+#         self.capacity = max_capacity
+#         self.lock = threading.RLock()
+#         self.policy = ShadowLRUPolicy(logger=self.logger)
+
+#     def is_full(self) -> bool:
+#         return self.capacity != np.inf and len(self.policy) >= self.capacity
+
+#     def _evict(self, key) -> bool:
+#         try:
+#             if self.base_cache.exists(key):
+#                 if isinstance(self.base_cache, SimulatedCache):
+#                     success = self.base_cache.delete(key)
+#                 elif isinstance(self.base_cache, redis.StrictRedis):
+#                     success = self.base_cache.delete(key) > 0
+#                 else:
+#                     success = False
+
+#                 if success:
+#                     self.policy.remove(key)
+#                     self.logger.debug(f"Evicted batch {key}.")
+#                     return True
+#             self.policy.remove(key)
+            
+#             return False
+#         except Exception as e:
+#             self.logger.error(f"Eviction failed for {key}: {e}", exc_info=True)
+#             return False
+    
+#     def set_batch_is_cached(self, batch_id: str, benefit_score: Optional[float] = None, is_cached: bool = False):
+#         with self.lock:
+            
+
+
+        
+
+
+
+
+
+#     def mark_batch_access(self, batch_id: str, benefit_score: Optional[float] = None, is_cached: bool = False):
+#         with self.lock:
+#             if not is_cached:
+#                 self.policy.remove(batch_id)
+#             else:
+#                 self.policy.insert_or_update(batch_id, benefit_score or 0.0)
+#             return True
+
+#     def maybe_evict_one(self, incoming_score: Optional[float] = None):
+#         with self.lock:
+#             if not self.policy.has_items():
+#                 return False, None
+
+#             evict_id = self.policy.get_evict_candidate(incoming_score)
+#             if evict_id is None and self.is_full():
+#                 evict_id, _ = self.policy.peek_min_benefit()
+
+#             if evict_id and self._evict(evict_id):
+#                 return True, evict_id
+#             return False, None
+
+#     def get_evict_candidate(self):
+#         with self.lock:
+#             return self.policy.get_evict_candidate()
+
+#     def evict_if_cached(self, batch_id):
+#         with self.lock:
+#             if self.policy.contains(batch_id):
+#                 self._evict(batch_id)

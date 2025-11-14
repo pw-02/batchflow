@@ -61,10 +61,18 @@ class BatchManager:
         if self.cache_cfg.use_cache:
             redis_client = redis.StrictRedis(host=self.cache_cfg.cache_host, 
                                              port=self.cache_cfg.cache_port)
-            self.cache_manager = CacheManager(base_cache=redis_client,
+            self.cache_manager: CacheManager = CacheManager(base_cache=redis_client,
                                               policy=self.cache_cfg.cache_policy,
                                               logger=self.logger)
             self.logger.info("CacheManager initialized")
+        
+        if not self.cache_cfg.use_cache and simulated_cache is not None:
+            self.logger.info("Using simulated cache")
+            self.cache_manager: CacheManager = CacheManager(base_cache=simulated_cache,
+                                              policy=self.cache_cfg.cache_policy,
+                                              logger=self.logger)
+    
+
 
         self.logger.info(f"BatchManager initialized with dataset {self.dataset.name}({self.dataset.path})")
          # Create initial batches for the first epoch
@@ -184,7 +192,7 @@ class BatchManager:
             active_jobs = [j for j in self.jobs.values() if j.pending_batches]
 
         if not active_jobs:
-            return None
+            return None, None
 
         job_deficits = []
         for job in active_jobs:
@@ -229,7 +237,7 @@ class BatchManager:
         )
 
         if not job_to_fill or norm_def <= 0:
-            return None
+            return None, None
 
         # Step 3: Select first missing batch in lookahead window
         with job_to_fill._lock:
@@ -248,10 +256,12 @@ class BatchManager:
             with self._batches_lock:
                 batch = self.batch_id_to_batch.get(batch_id)
             if batch:
+                #get eviction candidate from cache manager
+                eviction_candidates = self.cache_manager.choose_eviction_candidates()
                 batch.set_caching_in_progress()
-                return batch
+                return batch, eviction_candidates
             else:
-                return None
+                return None, eviction_candidates
 
     def select_batch_for_job(self, job_id: str) -> Optional[Batch]:
         """Select and return the next batch object for a given job."""
@@ -293,7 +303,7 @@ class BatchManager:
             if part_batches:
                 for b in part_batches:
                     if not self.enable_cross_job_batch_reuse:
-                        b.batch_id = f"{b.batch_id}_job{job.id}"
+                        b.batch_id = f"{b.batch_id}_{job.id}"
                         self.batch_id_to_batch[b.batch_id] = b
                     job.add_pending_batch(b.batch_id)
                     b.add_job(job.id)
@@ -314,12 +324,13 @@ class BatchManager:
         return job_scores
     
 
-    
-    def mark_batch_acknowledged_by_worker(self, worker_id: str, 
+    def mark_batch_acknowledged_by_worker(self, 
+                                          worker_id: str, 
                                           batch_id: str, 
                                           batch_is_cached: bool, 
                                           was_cache_hit: bool, 
-                                          creation_time: float):
+                                          batch_creation_time: float,
+                                          evicted_batches: List[str] = []):
         
         """Called when a worker finishes processing a batch."""
         # For now, we don't track workers in detail, so just update the batch cache status
@@ -327,15 +338,22 @@ class BatchManager:
             batch = self.batch_id_to_batch.get(batch_id)
 
         # Update batch state
-        if batch_is_cached:
-            batch.set_cached()
-        else:
-            batch.set_not_cached()
-        
+        self.cache_manager.set_batch_is_cached(batch, is_cached=batch_is_cached)
+
         if was_cache_hit:
-            self.batch_creation_times_on_cache_hit.update(creation_time)
+            self.batch_creation_times_on_cache_hit.update(batch_creation_time)
         else:
-            self.batch_creation_times_on_cache_miss.update(creation_time)
+            self.batch_creation_times_on_cache_miss.update(batch_creation_time)
+
+        for victim_id in evicted_batches:
+            with self._batches_lock:
+                victim_batch = self.batch_id_to_batch.get(victim_id)
+
+            if victim_batch is None:
+                self.logger.warning(f"Worker {worker_id} reported eviction of unknown batch {victim_id}")
+                continue
+
+            self.cache_manager.set_batch_evicted(victim_batch)
 
 
     def mark_batch_acknowledged_by_job(self, job_id: str, batch_id: str):
@@ -359,12 +377,15 @@ class BatchManager:
         batch.mark_job_done(job_id)
         # Optional: refresh scoring
         batch.update_benefit_score(self.get_jobs_cache_sensitivity_scores())
-        if self.cache_manager:
-            self.cache_manager.mark_batch_access(
-                batch_id,
-                benefit_score=batch.benefit_score,
-                is_cached=(batch.get_cache_status() == BatchCacheStatus.CACHED))
-    
+        
+        # if self.cache_manager:
+        #     self.cache_manager.mark_batch_access(
+        #         batch_id,
+        #         benefit_score=batch.benefit_score,
+        #         is_cached=(batch.get_cache_status() == BatchCacheStatus.CACHED))
+            
+
+
 
     def update_job_performance_metrics(self, 
                                        job_id: str, 

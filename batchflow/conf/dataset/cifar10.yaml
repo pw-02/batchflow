@@ -9,7 +9,7 @@ max_sampling_lookahead: 20
 consider_bottleneck_sensitivity: false
 use_dynamic_partition_scheduling: false
 use_prefetching: true
-enable_cross_job_batch_reuse: true # Cross-job batch reuse is always recommended, the setting is for testing purposes only
+enable_cross_job_batch_reuse: true   # Cross-job batch reuse is always recommended, the setting is for testing purposes only
 
 transform_pipeline:
       resize: [32, 32]
