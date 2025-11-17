@@ -41,7 +41,7 @@ DATASET_NAME = dataset_config.name
 # Logging
 # ---------------------------------------------------------------------
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
     # datefmt="%H:%M:%S",
     handlers=[logging.FileHandler("simulation.log", mode="w", encoding="utf-8"), logging.StreamHandler()],
@@ -81,7 +81,7 @@ class SimulatedJob:
     
     def __lt__(self, other):
         return self.gpu_time_per_batch < other.gpu_time_per_batch
-    
+
 class PrefetchDataWorker:
     def __init__(self, id: int):
         self.id = id
@@ -105,10 +105,9 @@ def run_nas_simulation(
         batch_load_time_with_cache: float, 
         batch_load_time_without_cache: float,
         cache_policy: str = 'lru',
-        evict_after_use: bool = False
+        evict_after_use: bool = False,
+        use_cache: bool = False,
     ):
-    
-    in_flight_loads = {}
     event_queue = []
     event_id = 0
     time_elapsed = 0.0
@@ -125,7 +124,7 @@ def run_nas_simulation(
     # -----------------------------------------------------------------
     #setup jobs and initial events
     for data_worker in data_workers:
-        heapq.heappush(event_queue, (0, "prefetch_fetch_batch", event_id, (data_worker,)))
+        heapq.heappush(event_queue, (0, "prefetch_batch", event_id, (data_worker,)))
         event_id += 1
 
     for job in jobs:
@@ -137,7 +136,6 @@ def run_nas_simulation(
     # -----------------------------------------------------------------
     # Main simulation loop
     # -----------------------------------------------------------------
-    
     while event_queue:
         # stop if all jobs are complete
         time_elapsed, event_type, _, event_data = heapq.heappop(event_queue)
@@ -146,137 +144,73 @@ def run_nas_simulation(
             LOGGER.info(f"All jobs finished at t={time_elapsed:.2f}s")
             break
 
-        # -----------------------------------------------------
+        # ----------------------------------------------------
         # Prefetch worker requests a batch
         # -----------------------------------------------------
-        if event_type == "prefetch_fetch_batch":
-            (worker,) = event_data
-            batch, eviction_candidates = bf_manager.select_batch_for_worker()
-            
+
+        if event_type  == "prefetch_batch":
+            worker, = event_data
+            worker:PrefetchDataWorker = worker
+
+            batch, job_bf_ref = bf_manager.select_batch_for_worker()
+          
             if batch is None:
                 # Keep checking until coordinator has no work left at all
-                heapq.heappush(event_queue, (time_elapsed + worker.backoff(), "prefetch_fetch_batch", event_id, (worker,)))
+                heapq.heappush(event_queue, (time_elapsed + worker.backoff(), "prefetch_batch", event_id, (worker,)))
                 event_id += 1
                 continue
-            LOGGER.debug(f"{time_elapsed:.2f} | Prefetch Worker {worker.id} assigned batch {batch.batch_id}")
 
+            LOGGER.debug(f"{time_elapsed:.2f} | Prefetch Worker {worker.id} assigned batch {batch.batch_id} for job {job_bf_ref}")
             worker.consecutive_no_batch_responses = 0  # reset backoff counter on successful fetch
             batch_id = batch.batch_id
-            hit = cache.get(batch_id)
-            if hit:
+
+            if use_cache:
+                was_cache_hit = cache.get(batch_id)
+            else:
+                was_cache_hit = False
+            
+            if was_cache_hit:
                 worker.cache_hits += 1
             else:
                 worker.cache_misses += 1
-            load = batch_load_time_with_cache if hit else batch_load_time_without_cache
-            finish = time_elapsed + load
-            in_flight_loads[batch_id] = finish
-            heapq.heappush(event_queue, (finish, "prefetch_done", event_id, (worker, batch_id, hit, eviction_candidates)))
-            event_id += 1
-        
-        elif event_type == "prefetch_done":
-            worker, batch_id, hit, eviction_candidates = event_data
-            inserted = cache.set(batch_id)
-            batches_evicted = []
 
-            if not inserted and eviction_candidates:
-                # Try evictions in given order
-                for victim in eviction_candidates:
-                    # Remove victim (SimulatedCache.remove returns None → treat as bool)
-                    removed = cache.remove(victim)
-                    if removed:
-                        batches_evicted.append(victim)
-
-                    # Retry insert after removing each victim
-                    inserted = cache.set(batch_id)
-                    if inserted:
-                        break
-
-            bf_manager.mark_batch_acknowledged_by_worker(
-                worker_id=f"prefetch_{worker.id}",
-                batch_id=batch_id,
-                batch_is_cached=inserted,
-                was_cache_hit=hit,
-                batch_creation_time= batch_load_time_with_cache if hit else batch_load_time_without_cache,
-                evicted_batches=batches_evicted
-            )
-            LOGGER.debug(f"{time_elapsed:.2f} | Prefetch Worker {worker.id} finished batch {batch_id} (hit={hit}, inserted={inserted})")
-
-            # immediately ask for next batch
-            heapq.heappush(event_queue, (time_elapsed, "prefetch_fetch_batch", event_id, (worker,)))
+            load = batch_load_time_with_cache if was_cache_hit else batch_load_time_without_cache
+            heapq.heappush(event_queue, (time_elapsed + load, "job_batch_ready", event_id, (worker, batch_id, job_bf_ref, was_cache_hit)))
             event_id += 1
 
-        # -----------------------------------------------------
-        # Job worker requests its next batch
-        # -----------------------------------------------------
-        elif event_type == "job_fetch_batch":
-            job, worker_idx = event_data
-
-            if job.job_done():
-                continue
-
-            if len(job.batches_awaiting_processing) >= job.max_queue_size:
-                heapq.heappush(event_queue, (time_elapsed + 0.1,"job_fetch_batch",event_id, (job, worker_idx)))
-                continue
-
-            # Request batch from coordinator
-            batch = bf_manager.select_batch_for_job(job_id=job.bf_ref)
-            batch_id = batch.batch_id
-            LOGGER.debug(f"{time_elapsed:.2f} | Job {job.id} assigned batch {batch_id}")
-            
-            # Immediately schedule poll
-            heapq.heappush(event_queue, (time_elapsed, "job_poll_batch", event_id,
-                        (job, worker_idx, batch_id, None)))
-            event_id += 1
-
-        elif event_type == "job_poll_batch":
-            job, worker_idx, batch_id, was_cache_hit = event_data
-            # Check cache
-            hit = cache.get(batch_id)
-            if was_cache_hit is None:
-                was_cache_hit = hit
-
-            if hit:
-                # Ready immediately
-                heapq.heappush(event_queue, (time_elapsed, "job_batch_ready", event_id, (job, worker_idx, batch_id, was_cache_hit)))
-                event_id += 1
-                job.consecutive_cache_poll_no_responses = 0  # reset backoff counter on successful hit         
-            else:
-                job.consecutive_cache_poll_no_responses += 1
-                # Not ready yet, poll again shortly
-                heapq.heappush(event_queue, (
-                    time_elapsed + 0.01,
-                    "job_poll_batch",
-                    event_id,
-                    (job, worker_idx, batch_id, was_cache_hit)
-                ))
-                event_id += 1
-        
         elif event_type == "job_batch_ready":
-            event_data: Tuple[SimulatedJob, int, str, bool] = event_data
-            job, worker_idx, batch_id, hit = event_data
-            job.batches_awaiting_processing.append((batch_id, time_elapsed, hit))
+            worker, batch_id, job_bf_ref, was_cache_hit  = event_data
+           
+            #find job object
+            job = next(j for j in jobs if j.bf_ref == job_bf_ref)
+            job.batches_awaiting_processing.append((batch_id, time_elapsed, was_cache_hit))
+
+            #add to cache if miss
+            if use_cache and not was_cache_hit:
+                cache.set(batch_id)
             
-            bf_manager.mark_batch_acknowledged_by_job(
-                job_id=job.bf_ref,
-                batch_id=batch_id)
-
-             # Spawn next fetch if more needed
-            if len(job.batches_awaiting_processing) + job.batches_processed < job.max_batches:
-                heapq.heappush(event_queue, (time_elapsed, "job_fetch_batch", event_id, (job, worker_idx)))
-                event_id += 1
-
-            # Start GPU if idle
+            # Start GPU loop if not already started
             if not job.train_started:
                 job.train_started = True
                 heapq.heappush(event_queue, (time_elapsed, "gpu_step", event_id, (job,)))
                 event_id += 1
-            LOGGER.debug(f"{time_elapsed:.2f} | Job {job.id} finished loading batch {batch_id}")
 
-        # -----------------------------------------------------
-        # GPU attempts to consume batch
-        # -----------------------------------------------------
+            LOGGER.debug(f"{time_elapsed} | Batch {batch_id} for job {job_bf_ref} ready (hit={was_cache_hit})")
+
+            bf_manager.mark_batch_acknowledged_by_worker(
+                job_id=job_bf_ref,
+                batch_id=batch_id,
+                was_cache_hit=was_cache_hit,
+                batch_creation_time=batch_load_time_without_cache if not was_cache_hit else batch_load_time_with_cache,
+            )
+            # Schedule next fetch for worker
+            heapq.heappush(event_queue, (time_elapsed, "prefetch_batch", event_id, (worker,)))
+            event_id += 1
+        
         elif event_type == "gpu_step":
+            event_data: Tuple[SimulatedJob] = event_data
             job, = event_data
+
             if job.job_done():
                 LOGGER.info(
                     f"{time_elapsed:.2f}s | {job.id} completed {job.batches_processed} batches | "
@@ -285,14 +219,14 @@ def run_nas_simulation(
                 )
                 job.elapsed_time = time_elapsed
                 continue
-              
+
             if not job.batches_awaiting_processing:
                 heapq.heappush(event_queue, (time_elapsed + 0.01, "gpu_step", event_id, (job,)))
                 event_id += 1
                 continue
-            
-            batch_id, ready_time, hit = job.batches_awaiting_processing.popleft()
-            if hit:
+
+            batch_id, ready_time, was_cache_hit = job.batches_awaiting_processing.popleft()
+            if was_cache_hit:
                 job.total_cache_hits += 1
             else:
                 job.total_cache_misses += 1
@@ -302,7 +236,7 @@ def run_nas_simulation(
             job.data_stall_time += stall
 
             if stall > 0:
-                    LOGGER.debug(
+                    LOGGER.info(
                         f"{time_elapsed:.2f}s | {job.id} GPU idle for {stall:.2f}s before processing batch {batch_id}"
                     )
 
@@ -311,26 +245,33 @@ def run_nas_simulation(
             job.compute_time += job.gpu_time_per_batch
 
             heapq.heappush(event_queue,
-                           (gpu_end, "gpu_done", event_id, (job, batch_id, hit)))
+                           (gpu_end, "gpu_done", event_id, (job, batch_id)))
             event_id += 1
-        
+            
+
         # -----------------------------------------------------
         # GPU completes batch
         # -----------------------------------------------------
         elif event_type == "gpu_done":
-            job, batch_id, hit = event_data
+            job, batch_id = event_data
             job.batches_processed += 1
             heapq.heappush(event_queue, (time_elapsed, "gpu_step", event_id, (job,)))
             event_id += 1
-            LOGGER.debug(f"{time_elapsed:.2f}s | {job.id} finished batch {batch_id} "f"({job.batches_processed}/{job.max_batches})")
+            
             job.elapsed_time = time_elapsed
             #TODO: Check if this needed every time
             bf_manager.update_job_performance_metrics(
                 job_id=job.bf_ref,
+                batch_id=batch_id,
                 gpu_time=job.gpu_time_per_batch,
                 data_stall_time=batch_load_time_without_cache,
                 was_cache_hit=False
             )
+            LOGGER.debug(f"{time_elapsed:.2f}s | {job.id} finished batch {batch_id} "f"({job.batches_processed}/{job.max_batches})")
+    # -----------------------------------------------------------------
+
+
+
 
     #PRINT SUMMARY
     # LOGGER.info("=== Workers Summary ===")
@@ -412,7 +353,7 @@ if __name__ == "__main__":
     batch_load_time_with_cache = 0.01 # seconds
     batch_load_time_without_cache = 1.3 #seconds
     num_workers_per_job = 1
-    num_prefetch_data_workers = 16
+    num_prefetch_data_workers = 30
     max_batches_per_job = 500
     cache_capacity = 250 #np.inf  # infinite capacity
     
@@ -423,7 +364,7 @@ if __name__ == "__main__":
     single_job_gpu_time = [0.104419951]  # seconds per batch for single job
     jobs = []
 
-    for idx, gpu_time in enumerate(two_job_gpu_time):
+    for idx, gpu_time in enumerate(nas_gpu_times):
         jobs.append(
             SimulatedJob(
                 id=f"job_{idx+1}",
@@ -432,7 +373,7 @@ if __name__ == "__main__":
                 num_data_workers=num_workers_per_job,
             )
         )
-
+        
     data_workers = []
     for worker_idx in range(num_prefetch_data_workers):
         data_workers.append(PrefetchDataWorker(id=worker_idx))
@@ -449,6 +390,7 @@ if __name__ == "__main__":
         batch_load_time_with_cache, 
         batch_load_time_without_cache,
         cache_policy=cache_policy,
-        evict_after_use=evict_after_use)
+        evict_after_use=evict_after_use,
+        use_cache=True)
     sim_end = time.perf_counter()
     LOGGER.info(f"Simulation time: {sim_end - sim_start:.4f} seconds.")

@@ -54,6 +54,7 @@ def main():
     ax.set_ylabel("Cache Growth (Batches/hour)")
     ax.grid(True, linestyle="--", alpha=0.5)
     plt.tight_layout()
+    plt.show()
     plt.savefig("cache_growth_batches.pdf", bbox_inches="tight")
     plt.close()
 

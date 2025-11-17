@@ -186,132 +186,71 @@ class BatchManager:
         self.logger.debug(f"Job {job.id} assigned to partition {best_pair} (epoch={best_pair[0]})")
         return best_pair
     
-    # def select_batch_for_worker(self) -> Optional[Batch]:
-    #     """
-    #     Selects the next batch for a worker based on *normalized* prefetch deficit,
-    #     so small jobs are not starved by large jobs with deeper lookahead windows.
-    #     """
-    #     with self._jobs_lock:
-    #         active_jobs = [j for j in self.jobs.values() if j.pending_batches]
 
-    #     if not active_jobs:
-    #         return None, None
-
-    #     job_deficits = []
-    #     for job in active_jobs:
-    #         with job._lock:
-
-    #             job.required_prefetch_depth = job.compute_required_prefetch_depth(
-    #                 batch_creation_time_on_cache_miss=self.batch_creation_times_on_cache_miss.avg 
-    #                 if self.batch_creation_times_on_cache_miss.count_window > 0 else 1.5
-    #             )
-    #             #first check window batches from the job that are currently being processed
-    #             window_batches = list(job.currently_processing_batches)[:job.required_prefetch_depth]
-
-    #             while len(window_batches) < job.required_prefetch_depth:
-    #                 #look ahead into pending batches to fill the lookahead window
-    #                 lookahead_index = len(window_batches)
-    #                 if lookahead_index >= len(job.pending_batches):
-    #                     break
-    #                 next_batch_id = job.pending_batches[lookahead_index]
-    #                 window_batches.append(next_batch_id)
-                
-    #             cache_in_progress_or_cached = 0
-    #             with self._batches_lock:
-    #                 for b_id in window_batches:
-    #                     if (b := self.batch_id_to_batch.get(b_id)) and (
-    #                         b.get_cache_status() == BatchCacheStatus.CACHED or 
-    #                         b.get_cache_status() == BatchCacheStatus.IN_PROGRESS
-    #                     ):
-    #                         cache_in_progress_or_cached += 1
-
-    #             deficit = job.required_prefetch_depth - cache_in_progress_or_cached
-    #             normalized_deficit = max(deficit, 0) / (job.required_prefetch_depth + 1e-6)
-
-    #             # Track absolute + normalized for optional tie-breaking
-    #             job_deficits.append((job, deficit, normalized_deficit))
-
-    #     # Step 2: Pick the job with the *highest normalized* deficit
-    #     # Break ties by absolute deficit or time since last assignment
-    #     job_to_fill, abs_def, norm_def = max(
-    #         job_deficits,
-    #         key=lambda x: (x[2], x[1], -getattr(x[0], "last_assigned_time", 0)),
-    #         default=(None, 0, 0),
-    #     )
-
-    #     if not job_to_fill or norm_def <= 0:
-    #         return None, None
-
-    #     # Step 3: Select first missing batch in lookahead window
-    #     with job_to_fill._lock:
-    #         job_to_fill:DLTrainingJob = job_to_fill
-    #         batch_id = None
-    #         for b_id in job_to_fill.currently_processing_batches:
-    #             if (b := self.batch_id_to_batch.get(b_id)) and b.get_cache_status() == BatchCacheStatus.NOT_CACHED:
-    #                 batch_id = b_id
-    #                 break
-    #         if batch_id is None:
-    #             for b_id in job_to_fill.pending_batches:
-    #                 if (b := self.batch_id_to_batch.get(b_id)) and b.get_cache_status() == BatchCacheStatus.NOT_CACHED:
-    #                     batch_id = b_id
-    #                     break
-            
-    #         with self._batches_lock:
-    #             batch = self.batch_id_to_batch.get(batch_id)
-    #         if batch:
-    #             #get eviction candidate from cache manager
-    #             eviction_candidates = self.cache_manager.choose_eviction_candidates(incoming_score=batch.benefit_score)
-    #             batch.set_caching_in_progress()
-    #             return batch, eviction_candidates
-    #         else:
-    #             return None, eviction_candidates
-
-
-    
     def select_batch_for_worker(self) -> Optional[Batch]:
         """
         Selects the next batch for a worker based on *normalized* prefetch deficit,
         so small jobs are not starved by large jobs with deeper lookahead windows.
         """
+        # with self._jobs_lock:
+        #     active_jobs = [j for j in self.jobs.values() if len(j.batches_ready)<j.required_prefetch_depth]
+
         with self._jobs_lock:
-            active_jobs = [j for j in self.jobs.values() if j.pending_batches]
+            active_jobs = [j for j in self.jobs.values()]
 
         if not active_jobs:
             return None, None
 
         job_deficits = []
+        
         for job in active_jobs:
-            with job._lock:
 
+            # Step 2: Refill pending job batches if needed
+            with job._lock:
+                needs_refill = not job.pending_batches
+
+                if needs_refill:
+                    #mark current partition as consumed
+                    job.mark_partition_consumed()
+                
+                    next_epoch_partition = self._select_next_partition_for_job(job)
+                    epoch_id, partition_id = next_epoch_partition
+
+                    # Assign partition (DLTrainingJob handles locking internally)
+                    job.assign_partition(epoch=epoch_id, partition=partition_id)
+
+                    # Load that partition's batches
+                    with self._batches_lock:
+                        #do a deep copy if setting enable_cross_job_batch_reuse is false
+                        if not self.enable_cross_job_batch_reuse:
+                            part_batches = [
+                                Batch(b.batch_id, b.samples.copy()) 
+                                for b in self.partitioned_epoch_batches.get((epoch_id, partition_id), [])
+                            ]
+                        else:
+                            part_batches = self.partitioned_epoch_batches.get((epoch_id, partition_id), [])
+
+                    # Refill job queue with batch IDs
+                    if part_batches:
+                        for b in part_batches:
+                            if not self.enable_cross_job_batch_reuse:
+                                b.batch_id = f"{b.batch_id}_{job.id}"
+                                self.batch_id_to_batch[b.batch_id] = b
+                            job.add_pending_batch(b.batch_id)
+                            b.add_job(job.id)
+                            b.update_benefit_score(self.get_jobs_cache_sensitivity_scores(b.batch_id))
+                
+            # Compute prefetch deficit i.e., the number of batches that should always be in progress from a data loading perspective
                 job.required_prefetch_depth = job.compute_required_prefetch_depth(
                     batch_creation_time_on_cache_miss=self.batch_creation_times_on_cache_miss.avg 
                     if self.batch_creation_times_on_cache_miss.count_window > 0 else 1.5
                 )
-                #first check window batches from the job that are currently being processed
-                window_batches = list(job.currently_processing_batches)[:job.required_prefetch_depth]
 
-                while len(window_batches) < job.required_prefetch_depth:
-                    #look ahead into pending batches to fill the lookahead window
-                    lookahead_index = len(window_batches)
-                    if lookahead_index >= len(job.pending_batches):
-                        break
-                    next_batch_id = job.pending_batches[lookahead_index]
-                    window_batches.append(next_batch_id)
-                
-                cache_in_progress_or_cached = 0
-                with self._batches_lock:
-                    for b_id in window_batches:
-                        if (b := self.batch_id_to_batch.get(b_id)) and (
-                            b.get_cache_status() == BatchCacheStatus.CACHED or 
-                            b.get_cache_status() == BatchCacheStatus.IN_PROGRESS
-                        ):
-                            cache_in_progress_or_cached += 1
-
-                deficit = job.required_prefetch_depth - cache_in_progress_or_cached
+                deficit = job.required_prefetch_depth - len(job.batches_in_progress)
                 normalized_deficit = max(deficit, 0) / (job.required_prefetch_depth + 1e-6)
-
                 # Track absolute + normalized for optional tie-breaking
                 job_deficits.append((job, deficit, normalized_deficit))
+
 
         # Step 2: Pick the job with the *highest normalized* deficit
         # Break ties by absolute deficit or time since last assignment
@@ -325,79 +264,21 @@ class BatchManager:
             return None, None
 
         # Step 3: Select first missing batch in lookahead window
+        # print(f"Selected job {job_to_fill.id} with normalized deficit {norm_def:.3f}")
         with job_to_fill._lock:
             job_to_fill:DLTrainingJob = job_to_fill
-            batch_id = None
-            for b_id in job_to_fill.currently_processing_batches:
-                if (b := self.batch_id_to_batch.get(b_id)) and b.get_cache_status() == BatchCacheStatus.NOT_CACHED:
-                    batch_id = b_id
-                    break
-            if batch_id is None:
-                for b_id in job_to_fill.pending_batches:
-                    if (b := self.batch_id_to_batch.get(b_id)) and b.get_cache_status() == BatchCacheStatus.NOT_CACHED:
-                        batch_id = b_id
-                        break
+            batch_id = job_to_fill.pending_batches.popleft()
+            job_to_fill.batches_in_progress.add(batch_id)
             
             with self._batches_lock:
                 batch = self.batch_id_to_batch.get(batch_id)
+            
             if batch:
                 #get eviction candidate from cache manager
-                eviction_candidates = self.cache_manager.choose_eviction_candidates(incoming_score=batch.benefit_score)
-                batch.set_caching_in_progress()
-                return batch, eviction_candidates
+                return batch, job_to_fill.id
             else:
-                return None, eviction_candidates
-
-    def select_batch_for_job(self, job_id: str) -> Optional[Batch]:
-        """Select and return the next batch object for a given job."""
-        # Step 1: Lookup the job (protected by global jobs lock)
-        with self._jobs_lock:
-            job = self.jobs.get(job_id)
-        
-        if not job:
-            self.logger.warning(f"select_batch_for_job: Job {job_id} not found")
-            return None
-
-        # Step 2: Refill queue if needed
-        with job._lock:
-            needs_refill = not job.pending_batches
-
-        # Step 3: If empty, assign a new partition and refill queue
-        if needs_refill:
-            #mark current partition as consumed
-            job.mark_partition_consumed()
-        
-            next_epoch_partition = self._select_next_partition_for_job(job)
-            epoch_id, partition_id = next_epoch_partition
-
-            # Assign partition (DLTrainingJob handles locking internally)
-            job.assign_partition(epoch=epoch_id, partition=partition_id)
-
-            # Load that partition's batches
-            with self._batches_lock:
-                #do a deep copy if setting enable_cross_job_batch_reuse is false
-                if not self.enable_cross_job_batch_reuse:
-                    part_batches = [
-                        Batch(b.batch_id, b.samples.copy()) 
-                        for b in self.partitioned_epoch_batches.get((epoch_id, partition_id), [])
-                    ]
-                else:
-                    part_batches = self.partitioned_epoch_batches.get((epoch_id, partition_id), [])
-
-            # Refill job queue with batch IDs
-            if part_batches:
-                for b in part_batches:
-                    if not self.enable_cross_job_batch_reuse:
-                        b.batch_id = f"{b.batch_id}_{job.id}"
-                        self.batch_id_to_batch[b.batch_id] = b
-                    job.add_pending_batch(b.batch_id)
-                    b.add_job(job.id)
-                    b.update_benefit_score(self.get_jobs_cache_sensitivity_scores(b.batch_id))
-
-        batch_id = job.pending_batches.popleft()
-        job.mark_batch_started(batch_id)
-        batch = self.batch_id_to_batch.get(batch_id)
-        return batch
+                return None, None
+            
     
     def batch_index(self,batch_id: str) -> int:
         # Faster than regex, zero overhead
@@ -428,78 +309,33 @@ class BatchManager:
     
 
     def mark_batch_acknowledged_by_worker(self, 
-                                          worker_id: str, 
+                                          job_id: str,
                                           batch_id: str, 
-                                          batch_is_cached: bool, 
                                           was_cache_hit: bool, 
-                                          batch_creation_time: float,
-                                          evicted_batches: List[str] = []):
+                                          batch_creation_time: float):
         
         """Called when a worker finishes processing a batch."""
         # For now, we don't track workers in detail, so just update the batch cache status
         with self._batches_lock:
             batch = self.batch_id_to_batch.get(batch_id)
 
-        # Update batch state
-        self.cache_manager.set_batch_is_cached(batch, is_cached=batch_is_cached)
-
         if was_cache_hit:
             self.batch_creation_times_on_cache_hit.update(batch_creation_time)
         else:
             self.batch_creation_times_on_cache_miss.update(batch_creation_time)
-
-        for victim_id in evicted_batches:
-            with self._batches_lock:
-                victim_batch = self.batch_id_to_batch.get(victim_id)
-
-            if victim_batch is None:
-                self.logger.warning(f"Worker {worker_id} reported eviction of unknown batch {victim_id}")
-                continue
-
-            self.cache_manager.set_batch_evicted(victim_batch)
-
-
-    def mark_batch_acknowledged_by_job(self, job_id: str, batch_id: str):
-        """Called when a job finishes processing a batch."""
+        
+        #remove batch from job's in-progress set
         with self._jobs_lock:
-            job = self.jobs.get(job_id)
-        
-        if not job:
-            self.logger.warning(f"Job {job_id} not found when acknowledging batch {batch_id}")
-            return
-
-        with self._batches_lock:
-            batch = self.batch_id_to_batch.get(batch_id)
-        
-        if not batch:
-            self.logger.warning(f"Batch {batch_id} not found when acknowledged by job {job_id}")
-            return
-        
-        # Update both job and batch states
-        job.mark_batch_completed(batch_id)
-        batch.mark_job_done(job_id)
-        # Optional: refresh scoring
-        batch.update_benefit_score(self.get_jobs_cache_sensitivity_scores(batch.batch_id))
-
-        if len(batch.jobs_remaining) == 0 and self.evict_after_use:
-            # All jobs done with this batch
-            self.cache_manager.evict_batch(batch)
-        elif self.cache_manager.policy_name == 'benefit_aware':
-            self.cache_manager.update_score_on_access(batch, benefit_score=batch.benefit_score)
-
-        
-        # if self.cache_manager:
-        #     self.cache_manager.mark_batch_access(
-        #         batch_id,
-        #         benefit_score=batch.benefit_score,
-        #         is_cached=(batch.get_cache_status() == BatchCacheStatus.CACHED))
-    
-
+            job:DLTrainingJob = self.jobs.get(job_id)
+            if job:
+                job.batches_in_progress.discard(batch_id)
+                job.batches_ready.add(batch_id)
 
 
 
     def update_job_performance_metrics(self, 
-                                       job_id: str, 
+                                       job_id: str,
+                                       batch_id: str,
                                        gpu_time: float,
                                        data_stall_time: float,
                                        was_cache_hit: bool):
@@ -510,8 +346,10 @@ class BatchManager:
         if not job:
             self.logger.warning(f"Job {job_id} not found when updating metrics")
             return
-
-        job.update_performance_metrics(gpu_time, data_stall_time, was_cache_hit) 
+        
+        with self._jobs_lock:
+            job.batches_ready.discard(batch_id)
+            job.update_performance_metrics(gpu_time, data_stall_time, was_cache_hit) 
 
         
 

@@ -24,6 +24,12 @@ class DLTrainingJob:
 
         # Mini-batch tracking (store batch IDs, not objects)
         self.pending_batches: Deque[str] = deque()
+        self.batches_in_progress: Set[str] = set()
+        self.batches_ready: Set[str] = set()
+
+
+
+
         self.currently_processing_batches: Set[str] = set()
 
         # Partition / epoch tracking
