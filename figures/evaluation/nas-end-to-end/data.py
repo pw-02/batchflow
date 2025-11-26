@@ -10,7 +10,7 @@ workloads = {
     "W1": {
         "workload_id": "W1",
         "dataset": "ImageNet-1K",
-        "task": "Image Classification",
+        "task": "Image Classification (W1)",
         "dataloader_systems": {
             "PyTorch": {
                 "aggregate_metrics": {
@@ -57,7 +57,7 @@ workloads = {
                     "prep_stall_pct": 0.1203,
                     "gpu_time_pct": 0.7773,
                     "cache_hit_pct": 0.9988,
-                    "cpu_util": 46.50,
+                    "cpu_util": 66.50,
                     "gpu_util": 76.10
                 }
             },
@@ -80,7 +80,7 @@ workloads = {
     "W2": {
         "workload_id": "W2",
         "dataset": "OpenImages",
-        "task": "Vision Transformer",
+        "task": "Vision Transformer (W2)",
         "dataloader_systems": {
             "PyTorch": {
                 "aggregate_metrics": {
@@ -128,7 +128,7 @@ workloads = {
                     "prep_stall_pct": 0.139288544,
                     "gpu_time_pct": 0.719011788,
                     "cache_hit_pct": 0,
-                    "cpu_util": 51,
+                    "cpu_util": 61,
                     "gpu_util": 67.84053156146179
                 }
             },  "Ideal": {
@@ -149,7 +149,7 @@ workloads = {
     "W3": {
         "workload_id": "W3",
         "dataset": "COCO",
-        "task": "Multi-modal (finetune)",
+        "task": "Multi-modal Retrieval (W3)",
         "dataloader_systems": {
             "PyTorch": {
                 "aggregate_metrics": {
@@ -197,7 +197,7 @@ workloads = {
                     "prep_stall_pct": 0.0625,
                     "gpu_time_pct": 0.8529,
                     "cache_hit_pct": 80,
-                    "cpu_util":  60.86549912434317,
+                    "cpu_util":  80.86549912434317,
                     "gpu_util": 80.873467600700526
                 }
             }, 

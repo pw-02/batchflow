@@ -9,20 +9,32 @@ batchflow_label = "BatchFlow"
 pytorch_label = "PyTorch"
 ideal_label = "Ideal"
 
+# visual_map_plot = {
+#     coordl_label: {"color": "#A3B6CE", "hatch": ""},
+#     tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
+#     batchflow_label: {"color": "#127A7A", "hatch": ""},
+#     ideal_label: {"color": "#555555", "hatch": ""},
+#     pytorch_label: {"color": "#e0e1e1", "hatch": ""},
+# }
 visual_map_plot = {
-    coordl_label: {"color": "#A3B6CE", "hatch": ""},
+    coordl_label:       {"color": "#A3B6CE", "hatch": ""},
     tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
-    batchflow_label: {"color": "#127A7A", "hatch": ""},
-    ideal_label: {"color": "#555555", "hatch": ""},
-    pytorch_label: {"color": "#e0e1e1", "hatch": ""},
-    # tfdata_label: {"color": "#91cf60", "hatch": ""},
+    batchflow_label:    {"color": "#127A7A", "hatch": ""},
+    ideal_label:        {"color": "#555555", "hatch": ""},
+    pytorch_label:      {"color": "#CCCCCC", "hatch": ""},
 }
-
+# visual_map_plot = {
+#     pytorch_label:      {"color": "#e6e6e6", "hatch": ""},
+#     coordl_label:       {"color": "#b5c7d3", "hatch": ""},
+#     tensorsocket_label: {"color": "#7a9eb2", "hatch": ""},   # medium blue
+#     batchflow_label:    {"color": "#2f667c", "hatch": ""},   # dark teal
+#     ideal_label:        {"color": "#555555", "hatch": ""},   # near-black
+# }
 # --- Hatching map for time breakdown components ---
 component_hatch = {
     "io_stalls_pct": {"hatch": "//", "label": "I/O"},
     "prep_stall_pct": {"hatch": "...", "label": "Prep"},
-    "gpu_time_pct": {"hatch": "", "label": "GPU"},
+    "gpu_time_pct": {"hatch": "", "label": "Train"},
 }
 
 # --- Matplotlib publication style ---
@@ -64,7 +76,7 @@ for i, wid in enumerate(workload_ids):
     gpu_vals = [wdata["dataloader_systems"][s]["aggregate_metrics"]["gpu_time_pct"] * 100 for s in systems]
 
     x = np.arange(len(systems))
-    bar_width = 0.65
+    bar_width = 0.60
 
     # Stacked bars (colored by system, hatched by component)
     for xi, sys in zip(x, systems):
@@ -91,7 +103,7 @@ for i, wid in enumerate(workload_ids):
     ax.set_xticklabels([wdata["task"]], ha="center")
     if i == 0:
         ax.set_ylabel("Time Breakdown (%)", labelpad=4)
-    ax.set_ylim(0, 123)
+    ax.set_ylim(0, 130)
     # ax.set_axisbelow(True)
     ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7)
 

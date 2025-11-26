@@ -5,19 +5,26 @@ import numpy as np
 # --- Custom style mapping (like your visual_map_plot) ---
 visual_map_plot = {
     "Baseline": {"color": "#e0e1e1", "hatch": ""},
+    "+ Disaggregation": {"color": "#A3B6CE", "hatch": ""},
     "+ Coordination": {"color": "#EB9B07", "hatch": ""},
-    "+ Caching": {"color": "#127A7A", "hatch": ""},
+    "+ Caching (full)": {"color": "#127A7A", "hatch": ""},
 }
+# visual_map_plot = {
+#     "Baseline": {"color": "#e0e1e1", "hatch": ""},
+#     "+ Disaggregation": {"color": "#b5c7d3", "hatch": ""},
+#     "+ Coordination": {"color": "#7a9eb2", "hatch": ""},
+#     "+ Caching (full)": {"color": "#2f667c", "hatch": ""},
+# }
 
 plt.rcParams.update({
-    "font.size": 13,
+    "font.size": 11,
     "font.family": "serif",
     "font.serif": ["Linux Libertine", "Libertine", "Times"],
     "axes.linewidth": 1.2,
-    "axes.labelsize": 12,
-    "xtick.labelsize": 11,
-    "ytick.labelsize": 11,
-    "legend.fontsize": 11,
+    "axes.labelsize": 11,
+    "xtick.labelsize": 10,
+    "ytick.labelsize": 10,
+    "legend.fontsize": 10,
     "pdf.fonttype": 42,
     "ps.fonttype": 42,
 })
@@ -25,7 +32,7 @@ plt.rcParams.update({
 
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
-fig, axes = plt.subplots(1, len(workload_ids), figsize=(8, 2.2), sharey=True)
+fig, axes = plt.subplots(1, len(workload_ids), figsize=(8, 2), sharey=True)
 
 bar_width = 0.5
 
@@ -56,20 +63,20 @@ for i, wid in enumerate(workload_ids):
         )
 
         # --- Annotate speedup ---
-        if ab != "Baseline":
-            speedup = thr / baseline
-            ax.text(
-                xi, thr + 0.2,              # slightly above bar
-                f"×{speedup:.2f}",          # or f"+{(speedup-1)*100:.0f}%" for percent
-                ha="center", va="bottom",
-                fontsize=10, fontweight="semibold"
-            )
+        # if ab != "Baseline":
+        #     speedup = thr / baseline
+        #     ax.text(
+        #         xi, thr + 0.2,              # slightly above bar
+        #         f"×{speedup:.2f}",          # or f"+{(speedup-1)*100:.0f}%" for percent
+        #         ha="center", va="bottom",
+        #         fontsize=10, fontweight="semibold"
+        #     )
 
     # Axis formatting
     ax.set_xticks([np.mean(x)])
     ax.set_xticklabels([wdata["task"]], ha="center")
     if i == 0:
-        ax.set_ylabel("Throughput (batches/s)", labelpad=4)
+        ax.set_ylabel("Throughput (batches/s)")
     ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7)
     ax.set_axisbelow(True)
     ax.set_ylim(bottom=0)

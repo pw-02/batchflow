@@ -11,14 +11,29 @@ batchflow_label = "BatchFlow"
 pytorch_label = "PyTorch"
 ideal_label = "Ideal"
 
+# visual_map_plot = {
+#     coordl_label: {"color": "#A3B6CE", "hatch": ""},
+#     tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
+#     batchflow_label: {"color": "#127A7A", "hatch": ""},
+#     ideal_label: {"color": "#555555", "hatch": ""},
+#     pytorch_label: {"color": "#e0e1e1", "hatch": ""},
+#     # tfdata_label: {"color": "#91cf60", "hatch": ""},
+# }
 visual_map_plot = {
-    coordl_label: {"color": "#A3B6CE", "hatch": ""},
+    coordl_label:       {"color": "#A3B6CE", "hatch": ""},
     tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
-    batchflow_label: {"color": "#127A7A", "hatch": ""},
-    ideal_label: {"color": "#555555", "hatch": ""},
-    pytorch_label: {"color": "#e0e1e1", "hatch": ""},
-    # tfdata_label: {"color": "#91cf60", "hatch": ""},
+    batchflow_label:    {"color": "#127A7A", "hatch": ""},
+    ideal_label:        {"color": "#555555", "hatch": ""},
+    pytorch_label:      {"color": "#CCCCCC", "hatch": ""},
 }
+# visual_map_plot = {
+#     pytorch_label:      {"color": "#e6e6e6", "hatch": ""},
+#     coordl_label:       {"color": "#b5c7d3", "hatch": ""},
+#     tensorsocket_label: {"color": "#7a9eb2", "hatch": ""},   # medium blue
+#     batchflow_label:    {"color": "#2f667c", "hatch": ""},   # dark teal
+#     ideal_label:        {"color": "#555555", "hatch": ""},   # near-black
+# }
+
 def thousands_formatter(x, pos):
     if x >= 1000:
         return f"{x/1000:.0f}K"
@@ -44,14 +59,14 @@ plt.rcParams.update({
 COST_PER_HOUR = 12.24   # USD per hour for EC2 instance
 SECONDS_PER_HOUR = 3600
 
-COST_PER_HOUR_FOR_BATCHFLOW = 12.24 + (2.04 *1) +  3.12
+COST_PER_HOUR_FOR_BATCHFLOW = 12.24 + (2.04 *1) +  0.477
 
 # USD per hour for EC2 instance
-bar_width = 0.65
+bar_width = 0.6
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
 
-fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.5), sharey=True)
+fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.3), sharey=True)
 #remove ideal from workload systems
 for wid in workload_ids:
     if "Ideal" in workloads[wid]["dataloader_systems"]:
@@ -92,7 +107,7 @@ for i, wid in enumerate(workload_ids):
         ax.set_ylabel("Cost (batches/$)", labelpad=4)
     ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7)
     ax.set_axisbelow(True)
-    ax.set_ylim(bottom=0)
+    ax.set_ylim(bottom=0, top=5000)
 
     ax.yaxis.set_major_formatter(FuncFormatter(thousands_formatter))
 

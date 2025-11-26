@@ -9,15 +9,29 @@ batchflow_label = "BatchFlow"
 pytorch_label = "PyTorch"
 ideal_label = "Ideal"
 
-visual_map_plot = {
-    coordl_label: {"color": "#A3B6CE", "hatch": ""},
-    tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
-    batchflow_label: {"color": "#127A7A", "hatch": ""},
-    pytorch_label: {"color": "#e0e1e1", "hatch": ""},
-    ideal_label: {"color": "#555555", "hatch": ""},
+# visual_map_plot = {
+#     coordl_label: {"color": "#A3B6CE", "hatch": ""},
+#     tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
+#     batchflow_label: {"color": "#127A7A", "hatch": ""},
+#     pytorch_label: {"color": "#e0e1e1", "hatch": ""},
+#     ideal_label: {"color": "#555555", "hatch": ""},
 
-    # tfdata_label: {"color": "#91cf60", "hatch": ""},
+#     # tfdata_label: {"color": "#91cf60", "hatch": ""},
+# }
+visual_map_plot = {
+    coordl_label:       {"color": "#A3B6CE", "hatch": ""},
+    tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
+    batchflow_label:    {"color": "#127A7A", "hatch": ""},
+    ideal_label:        {"color": "#555555", "hatch": ""},
+    pytorch_label:      {"color": "#CCCCCC", "hatch": ""},
 }
+# visual_map_plot = {
+#     pytorch_label:      {"color": "#e6e6e6", "hatch": ""},
+#     coordl_label:       {"color": "#b5c7d3", "hatch": ""},
+#     tensorsocket_label: {"color": "#7a9eb2", "hatch": ""},   # medium blue
+#     batchflow_label:    {"color": "#2f667c", "hatch": ""},   # dark teal
+#     ideal_label:        {"color": "#555555", "hatch": ""},   # near-black
+# }
 
 # --- Matplotlib style for publication ---
 plt.rcParams.update({

@@ -9,11 +9,16 @@ ablation_results = {
     "W1": {
         "workload_id": "W1",
         "dataset": "ImageNet-1K",
-        "task": "Image Classification",
+        "task": "Image Classification (W1)",
         "ablation_results": {
             "Baseline": {
                 "aggregate_metrics": {
                     "throughput": 7.3267,
+                }
+            },
+            "+ Disaggregation": {
+                "aggregate_metrics": {
+                    "throughput": 9.5,
                 }
             },
             "+ Coordination": {
@@ -21,7 +26,7 @@ ablation_results = {
                     "throughput": 13,
                 }
             },
-            "+ Caching": {
+            "+ Caching (full)": {
                 "aggregate_metrics": {
                     "throughput": 18.0325,
                 }
@@ -32,11 +37,16 @@ ablation_results = {
     "W2": {
         "workload_id": "W2",
         "dataset": "OpenImages",
-        "task": "Vision Transformer",
+        "task": "Vision Transformer (W2)",
         "ablation_results": {
             "Baseline": {
                 "aggregate_metrics": {
                     "throughput":  6.97019011465463,
+                }
+            },
+             "+ Disaggregation": {
+                "aggregate_metrics": {
+                    "throughput": 9,
                 }
             },
             "+ Coordination": {
@@ -44,7 +54,7 @@ ablation_results = {
                     "throughput": 12,
                 }
             },
-            "+ Caching": {
+            "+ Caching (full)": {
                 "aggregate_metrics": {
                     "throughput": 17,
                 }
@@ -56,11 +66,16 @@ ablation_results = {
     "W3": {
         "workload_id": "W3",
         "dataset": "COCO",
-        "task": "Multi-modal (finetune)",
+        "task": "Multi-modal Retrieval (W3)",
        "ablation_results": {
             "Baseline": {
                 "aggregate_metrics": {
                     "throughput": 2,
+                }
+            },
+             "+ Disaggregation": {
+                "aggregate_metrics": {
+                    "throughput": 5,
                 }
             },
             "+ Coordination": {
@@ -68,7 +83,7 @@ ablation_results = {
                     "throughput": 7,
                 }
             },
-            "+ Caching": {
+            "+ Caching (full)": {
                 "aggregate_metrics": {
                     "throughput": 11,
                 }

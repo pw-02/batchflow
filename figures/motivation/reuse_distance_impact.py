@@ -73,7 +73,7 @@ def main():
         color="#006d77", label="ResNet-50"
     )
 
-    ax.set_xlabel("Data Stall per Batch (s)")
+    ax.set_xlabel("Mini-batch reuse distance (s)")
     ax.set_ylabel("Throughput (Batches/hour)")
     ax.grid(True, linestyle=":", linewidth=0.8, alpha=0.5)
     ax.legend(frameon=True, loc="upper right", handlelength=1.8)
