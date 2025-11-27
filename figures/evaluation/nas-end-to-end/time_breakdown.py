@@ -48,7 +48,7 @@ plt.rcParams.update({
     "legend.fontsize": 12,
     "xtick.labelsize": 12,
     "ytick.labelsize": 12,
-    "pdf.fonttype": 42,
+    "pdf.fonttype":42,
     "ps.fonttype": 42,
 })
 
