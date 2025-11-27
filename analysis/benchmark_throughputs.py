@@ -2,7 +2,7 @@ import torch
 import torchvision.models as models
 import time
 
-def benchmark(model_fn, device="cuda", batch_size=128, num_iters=50):
+def benchmark(model_fn, device="cuda", batch_size=64, num_iters=50):
     model = model_fn().to(device)
     model.train()
 
