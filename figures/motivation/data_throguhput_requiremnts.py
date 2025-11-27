@@ -15,14 +15,18 @@ plt.rcParams.update({
 
 # --- Example Models and GPUs ---
 models = ["ResNet-50", "MobileNetV2", "EfficientNet-B0", "ViT-B"]
-gpus = ["V100", "A100", "H100"]   # your three GPUs
+gpus = ["V100", "RTX-4090"]   # your three GPUs
 
 # --- Replace with your real measurements (samples/sec) ---
 throughput = {
     "V100": [450, 320, 380, 500],
-    "A100": [700, 520, 610, 800],
-    "H100": [900, 720, 830, 1100],
+    "RTX-4090":[5.57, 12.37, 9.54, 2.27],
 }
+
+#multiply throughput values by batch size to get samples/sec
+batch_size = 128
+for gpu in gpus:
+    throughput[gpu] = [x * batch_size for x in throughput[gpu]]
 
 # --- Plotting ---
 x = np.arange(len(models))
@@ -38,7 +42,7 @@ for i, gpu in enumerate(gpus):
            label=gpu, color=colors[i])
 
 # --- Labels and Styling ---
-ax.set_ylabel("Consumption Rate (Batch/sec)")
+ax.set_ylabel("Samples/sec")
 ax.set_xlabel("Model Architecture")
 ax.set_xticks(x)
 ax.set_xticklabels(models, rotation=0)

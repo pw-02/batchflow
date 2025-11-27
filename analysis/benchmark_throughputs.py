@@ -33,10 +33,11 @@ def benchmark(model_fn, device="cuda", batch_size=128, num_iters=50):
     iters_per_sec = num_iters / (end - start)
     return iters_per_sec
 if __name__ == "__main__":
-    
+
     models_to_test = {
         "ResNet-50": models.resnet50,
         "MobileNetV2": models.mobilenet_v2,
+        "ResNet-18": models.resnet18,
         "EfficientNet-B0": models.efficientnet_b0,
         "ViT-B_16": models.vit_b_16,
     }
