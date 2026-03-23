@@ -1,4 +1,0 @@
-name: torch
-shuffle: false
-drop_last: false
-num_torch_workers: 1

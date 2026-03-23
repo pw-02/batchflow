@@ -1,6 +1,8 @@
 boto3
 grpcio
 grpcio-tools
+
+
 awscli
 hydra-core
 numpy
@@ -20,25 +22,3 @@ heapdict
 ruamel_yaml==0.17.21
 opencv-python==4.6.0.66
 torchtext
-#Pillow==9.3.0
-
-# torchvision
-# transformers
-# hydra
-# twine
-# pandas
-#nlp workload
-#tiktoken
-#datasets
-#wandb
-#transformers
-#export PYTHONPATH=/workspaces/super-dl
-
-# # Train split (~513 GB)
-# aws s3 sync s3://open-images-dataset/train s3://openimagesbf/openimages/train --no-sign-request
-
-# # Validation split (~12 GB)
-# aws s3 sync s3://open-images-dataset/validation s3://openimagesbf/openimages/validation --no-sign-request
-
-# # Test split (~36 GB)
-# aws s3 sync s3://open-images-dataset/test s3://your-bucket-name/openimages/test --no-sign-request

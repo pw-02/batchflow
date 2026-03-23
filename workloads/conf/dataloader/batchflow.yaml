@@ -1,5 +1,0 @@
-name: batchflow
-batchflow_host: localhost #localhost
-batchflow_port: 50051 #50051
-num_local_workers: 0
-dry_run: false
