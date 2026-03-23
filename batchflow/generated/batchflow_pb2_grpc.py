@@ -3,7 +3,7 @@
 import grpc
 import warnings
 
-import batchflow_pb2 as batchflow__pb2
+import batchflow.generated.batchflow_pb2 as batchflow__pb2
 
 GRPC_GENERATED_VERSION = '1.78.0'
 GRPC_VERSION = grpc.__version__

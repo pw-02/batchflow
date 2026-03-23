@@ -1,3 +1,6 @@
+
+
+$env:PYTHONPATH=".;$env:PYTHONPATH"
 cd disdl
 export PYTHONPATH=.:$PYTHONPATH
 conda activate bf
