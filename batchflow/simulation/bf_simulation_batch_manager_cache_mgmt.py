@@ -7,7 +7,7 @@ import numpy as np
 from batchflow.client.batchflow_client import BatchFlowClient
 from batchflow.core.args import DatasetConfig, CacheConfig
 from batchflow.core.batch_manager import BatchManager
-from batchflow.simulation.simulated_cache import SimulatedCache
+from batchflow.simulation.simulated_cache import SimulatedCacheBF as SimulatedCache
 
 # ---------------------------------------------------------------------
 dataset_config: DatasetConfig = DatasetConfig(
@@ -41,7 +41,7 @@ DATASET_NAME = dataset_config.name
 # Logging
 # ---------------------------------------------------------------------
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(message)s",
     # datefmt="%H:%M:%S",
     handlers=[logging.FileHandler("simulation.log", mode="w", encoding="utf-8"), logging.StreamHandler()],
@@ -423,7 +423,7 @@ if __name__ == "__main__":
     single_job_gpu_time = [0.104419951]  # seconds per batch for single job
     jobs = []
 
-    for idx, gpu_time in enumerate(two_job_gpu_time):
+    for idx, gpu_time in enumerate(nas_gpu_times):
         jobs.append(
             SimulatedJob(
                 id=f"job_{idx+1}",

@@ -73,11 +73,13 @@ def main():
         color="#006d77", label="ResNet-50"
     )
 
-    ax.set_xlabel("Mini-batch reuse distance (s)")
+    ax.set_xlabel("Data stall per mini-batch (s)")
     ax.set_ylabel("Throughput (Batches/hour)")
     ax.grid(True, linestyle=":", linewidth=0.8, alpha=0.5)
-    ax.legend(frameon=True, loc="upper right", handlelength=1.8)
-    ax.set_xlim(0, 1.0)
+    ax.legend(frameon=True, loc="upper left", handlelength=1.8)
+    # ax.set_xlim(0, 1.0)
+    ax.set_xlim(1.0, 0.0)
+
 #     ax.tick_params(direction="out", length=4, width=0.8)
 
     #format y axi as theya re thousands
@@ -102,12 +104,14 @@ def main():
         color="#006d77", label="Cache Growth"
     )
 
-    ax.set_xlabel("Data Stall per Batch (s)")
+    ax.set_xlabel("Data stall per mini-batch (s)")
     ax.set_ylabel("Cache Growth (GB/hour)")
     ax.grid(True, linestyle=":", linewidth=0.8, alpha=0.5)
-    ax.set_xlim(0, 1.0)
+    # ax.set_xlim(0, 1.0)
+    ax.set_xlim(1.0, 0.0)
+
     ax.tick_params(direction="out", length=4, width=0.8)
-    ax.legend(frameon=True, loc="upper right", handlelength=1.6)
+    ax.legend(frameon=True, loc="upper left", handlelength=1.6)
 #     ax.yaxis.set_major_formatter(FuncFormatter(thousands_formatter))
 
 #     # --- Annotate with number of batches ---

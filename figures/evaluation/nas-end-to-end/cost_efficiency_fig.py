@@ -2,8 +2,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from data import workloads
 from matplotlib.ticker import FuncFormatter
+import csv
 
-# --- Custom system appearance map ---
 # --- Custom system appearance map ---
 coordl_label = "CoorDL"
 tensorsocket_label = "TensorSocket"
@@ -11,28 +11,13 @@ batchflow_label = "BatchFlow"
 pytorch_label = "PyTorch"
 ideal_label = "Ideal"
 
-# visual_map_plot = {
-#     coordl_label: {"color": "#A3B6CE", "hatch": ""},
-#     tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
-#     batchflow_label: {"color": "#127A7A", "hatch": ""},
-#     ideal_label: {"color": "#555555", "hatch": ""},
-#     pytorch_label: {"color": "#e0e1e1", "hatch": ""},
-#     # tfdata_label: {"color": "#91cf60", "hatch": ""},
-# }
 visual_map_plot = {
-    coordl_label:       {"color": "#A3B6CE", "hatch": ""},
-    tensorsocket_label: {"color": "#EB9B07", "hatch": ""},
-    batchflow_label:    {"color": "#127A7A", "hatch": ""},
-    ideal_label:        {"color": "#555555", "hatch": ""},
+    coordl_label:       {"color": "#A3B6CE", "hatch": ""}, 
+    tensorsocket_label: {"color": "#EB9B07", "hatch": ""}, 
+    batchflow_label:    {"color": "#127A7A", "hatch": ""}, 
+    ideal_label:        {"color": "#555555", "hatch": ""}, 
     pytorch_label:      {"color": "#CCCCCC", "hatch": ""},
 }
-# visual_map_plot = {
-#     pytorch_label:      {"color": "#e6e6e6", "hatch": ""},
-#     coordl_label:       {"color": "#b5c7d3", "hatch": ""},
-#     tensorsocket_label: {"color": "#7a9eb2", "hatch": ""},   # medium blue
-#     batchflow_label:    {"color": "#2f667c", "hatch": ""},   # dark teal
-#     ideal_label:        {"color": "#555555", "hatch": ""},   # near-black
-# }
 
 def thousands_formatter(x, pos):
     if x >= 1000:
@@ -58,19 +43,22 @@ plt.rcParams.update({
 # --- Experiment setup ---
 COST_PER_HOUR = 12.24   # USD per hour for EC2 instance
 SECONDS_PER_HOUR = 3600
+COST_PER_HOUR_FOR_BATCHFLOW = 12.24 + (2.04 * 2) +  0.477
 
-COST_PER_HOUR_FOR_BATCHFLOW = 12.24 + (2.04 *1) +  0.477
-
-# USD per hour for EC2 instance
 bar_width = 0.6
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
 
-fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.3), sharey=True)
-#remove ideal from workload systems
+fig, axes = plt.subplots(1, 3, figsize=(10.4, 3), sharey=True)
+
+# Remove ideal from workload systems
 for wid in workload_ids:
     if "Ideal" in workloads[wid]["dataloader_systems"]:
         del workloads[wid]["dataloader_systems"]["Ideal"]
+
+# --- Prepare raw data list to save ---
+raw_data = []
+
 # --- Plot each workload ---
 for i, wid in enumerate(workload_ids):
     ax = axes[i]
@@ -89,30 +77,40 @@ for i, wid in enumerate(workload_ids):
             efficiency = (throughput * SECONDS_PER_HOUR) / COST_PER_HOUR
             cost_efficiency.append(efficiency)
 
+    # Save the raw data (system, workload, cost efficiency)
+    for sys, eff in zip(systems, cost_efficiency):
+        raw_data.append([wdata["task"], sys, eff])
+
     # Bar chart — custom colors & hatches
-    bar_width = 0.6
     x = np.arange(len(systems))
     for xi, sys in zip(x, systems):
         props = visual_map_plot.get(sys, {"color": "#999999", "hatch": ""})
         ax.bar(xi, cost_efficiency[systems.index(sys)],
                color=props["color"], hatch=props["hatch"],
                edgecolor="black", linewidth=2.0,
-                width=bar_width
+               width=bar_width
                )
 
     # --- Axis labels and formatting ---
     ax.set_xticks([np.mean(x)])
     ax.set_xticklabels([wdata["task"]], ha="center")
     if i == 0:
-        ax.set_ylabel("Cost (batches/$)", labelpad=4)
+        ax.set_ylabel("Cost Efficiency (batches/$)", labelpad=4)
     ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7)
     ax.set_axisbelow(True)
-    ax.set_ylim(bottom=0, top=5000)
+    ax.set_ylim(bottom=0, top=4500)
 
     ax.yaxis.set_major_formatter(FuncFormatter(thousands_formatter))
-
 
 # --- Layout and save ---
 plt.tight_layout(rect=[0, 0, 1, 0.97])
 plt.savefig("fig_cost_efficiency.pdf", bbox_inches="tight", pad_inches=0.03)
 plt.show()
+
+# --- Save raw data to a CSV file ---
+with open("raw_cost_efficiency_data.csv", mode="w", newline="") as file:
+    writer = csv.writer(file)
+    writer.writerow(["Workload", "System", "Cost Efficiency (batches/$)"])  # Header row
+    writer.writerows(raw_data)
+
+print("Raw data saved to 'raw_cost_efficiency_data.csv'.")

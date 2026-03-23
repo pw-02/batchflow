@@ -62,7 +62,7 @@ for wid in workload_ids:
         del workloads[wid]["dataloader_systems"]["Ideal"]
 
 
-fig, axes = plt.subplots(1, 3, figsize=(10.4, 2.5), sharey=True)
+fig, axes = plt.subplots(1, 3, figsize=(10.4, 3), sharey=True)
 
 # --- Plot each workload ---
 for i, wid in enumerate(workload_ids):
@@ -104,6 +104,8 @@ for i, wid in enumerate(workload_ids):
     if i == 0:
         ax.set_ylabel("Time Breakdown (%)", labelpad=4)
     ax.set_ylim(0, 130)
+    #remove all y ticks that are above 100
+    ax.set_yticks([0, 25, 50, 75, 100])
     # ax.set_axisbelow(True)
     ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7)
 

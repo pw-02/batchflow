@@ -1,0 +1,13 @@
+Workload,System,Cost Efficiency (batches/$)
+Image Classification (W1),PyTorch,2154.9117647058824
+Image Classification (W1),CoorDL,1952.3235294117646
+Image Classification (W1),TensorSocket,1910.1764705882354
+Image Classification (W1),BatchFlow,3864.7972852295047
+Vision Transformer (W2),PyTorch,1461.8206219572442
+Vision Transformer (W2),CoorDL,2328.817656258447
+Vision Transformer (W2),TensorSocket,3337.1762653298233
+Vision Transformer (W2),BatchFlow,3997.141200214324
+Multi-modal Retrieval (W3),PyTorch,1234.3588502941177
+Multi-modal Retrieval (W3),CoorDL,1340.2751072193557
+Multi-modal Retrieval (W3),TensorSocket,2440.9809979110705
+Multi-modal Retrieval (W3),BatchFlow,2735.7826497588853

@@ -89,7 +89,7 @@ def run_pytorch_training_simulation(
 
         if event_type == "worker_load_batch":
             if job.prepared_batches < job.max_queue:
-                dataload_time = get_s3_fetch_time() + get_preprocessing_time()
+                dataload_time = get_cache_miss_delay()# get_s3_fetch_time() + get_preprocessing_time()
                 heapq.heappush(event_queue, (time_elapsed + dataload_time, "batch_ready", job))
             else:
                 # Try again soon if queue was full
@@ -155,8 +155,8 @@ if __name__ == "__main__":
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
     batches_per_epoch = 391
     num_partitions = 1
-    num_torch_workers = 2
-    epochs_per_job = 1
+    num_torch_workers = 20
+    epochs_per_job = 2
     hourly_ec2_cost = 12.24
 
     run_pytorch_training_simulation(

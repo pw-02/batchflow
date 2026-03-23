@@ -50,7 +50,7 @@ plt.rcParams.update({
 
 # --- Prepare figure ---
 workload_ids = sorted(workloads.keys())
-fig, axes = plt.subplots(1, 3, figsize=(10.3, 2.5), sharey=True)
+fig, axes = plt.subplots(1, 3, figsize=(10.3, 3), sharey=True)
 
 # Collect the *exact* system order as they appear
 ordered_systems = []
@@ -60,6 +60,10 @@ for wid in workload_ids:
             ordered_systems.append(sys)
 
 bar_width = 0.60
+
+for wid in workload_ids:
+    if "Ideal" in workloads[wid]["dataloader_systems"]:
+        del workloads[wid]["dataloader_systems"]["Ideal"]
 # --- Plot each workload ---
 for i, wid in enumerate(workload_ids):
     ax = axes[i]
@@ -85,7 +89,7 @@ for i, wid in enumerate(workload_ids):
         ax.set_ylabel("Throughput (batches/s)", labelpad=4)
     ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7)
     ax.set_axisbelow(True)
-    ax.set_ylim(bottom=0)
+    # ax.set_ylim(bottom=0)
     # ax.set_title(f"{wdata['dataset']}", weight="semibold", pad=2)
     # for spine in ["top", "right"]:
     #     ax.spines[spine].set_visible(False)
@@ -94,6 +98,10 @@ for i, wid in enumerate(workload_ids):
 # --- Shared legend following actual plotted order ---
 handles, labels = [], []
 for sys in ordered_systems:
+    #remove ideal from legend
+    if sys == "Ideal":
+        continue
+
     if sys in visual_map_plot:
         style = visual_map_plot[sys]
         patch = plt.Rectangle((0, 0), 1, 1,

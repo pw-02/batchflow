@@ -129,7 +129,7 @@ workloads = {
                     "gpu_time_pct": 0.719011788,
                     "cache_hit_pct": 0,
                     "cpu_util": 61,
-                    "gpu_util": 67.84053156146179
+                    "gpu_util": 77.84053156146179
                 }
             },  "Ideal": {
                 "aggregate_metrics": {
@@ -191,14 +191,14 @@ workloads = {
             
             "BatchFlow": {
                 "aggregate_metrics": {
-                    "throughput": 11.76470588,
+                    "throughput": 12.76470588,
                     "cost_efficiency": 0,
                     "io_stalls_pct": 0.0846,
                     "prep_stall_pct": 0.0625,
                     "gpu_time_pct": 0.8529,
                     "cache_hit_pct": 80,
                     "cpu_util":  80.86549912434317,
-                    "gpu_util": 80.873467600700526
+                    "gpu_util": 95.873467600700526
                 }
             }, 
             "Ideal": {

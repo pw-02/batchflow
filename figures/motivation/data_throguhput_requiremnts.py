@@ -1,56 +1,77 @@
-import matplotlib.pyplot as plt
 import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib
 
-# --- Figure Aesthetics for Publication ---
-plt.rcParams.update({
-    "font.size": 14,
-    "axes.titlesize": 16,
-    "axes.labelsize": 14,
-    "xtick.labelsize": 12,
-    "ytick.labelsize": 12,
-    "legend.fontsize": 12,
-    # "figure.dpi": 300,
+# --- Typography / style ---
+matplotlib.rcParams.update({
     "font.family": "serif",
+    "font.serif": ["Linux Libertine", "Libertine", "Times"],
+    #bold fonts tend to look better in figures
+    "font.weight": "light",
+    "font.size": 11,
+    "axes.labelsize": 11,
+    "xtick.labelsize": 11,
+    "ytick.labelsize": 11,
+    "legend.fontsize": 9,
+    "axes.linewidth": 1.2,
+    "xtick.major.width": 1.0,
+    "ytick.major.width": 1.0,
+    "xtick.direction": "in",
+    "ytick.direction": "in",
 })
 
-# --- Example Models and GPUs ---
-models = ["ResNet-50", "MobileNetV2", "EfficientNet-B0", "ViT-B"]
-gpus = ["V100", "RTX-4090"]   # your three GPUs
 
-# --- Replace with your real measurements (samples/sec) ---
+
+# --- Models & GPUs ---
+models = ["ResNet-50", "MobileNetV2", "EfficientNet-B0", "ViT-B/16"]
+gpus = ["V100", "RTX4090"]
+
+# --- Replace with your REAL measurements ---
+# currently these appear to be *batches/sec*
 throughput = {
-    "V100": [450, 320, 380, 500],
-    "RTX-4090":[5.57, 12.37, 9.54, 2.27],
+    "V100":     [2.97, 22.72, 10.00, 4.02],
+    "RTX4090":  [5.57, 12.37, 9.54, 2.27],
 }
 
-#multiply throughput values by batch size to get samples/sec
 batch_size = 128
+
+# Convert batch throughput → samples/sec
 for gpu in gpus:
     throughput[gpu] = [x * batch_size for x in throughput[gpu]]
 
+# Convert to k samples/sec for readability
+# for gpu in gpus:
+#     throughput[gpu] = [x / 1000 for x in throughput[gpu]]
+
+
 # --- Plotting ---
 x = np.arange(len(models))
-width = 0.22   # narrower to fit 3 bars per group
+width = 0.30
 
-fig, ax = plt.subplots(figsize=(6, 3))
+fig, ax = plt.subplots(figsize=(4.6, 2.8))   # KEY: single-column width
 
-# Colors chosen to be grayscale-friendly + distinguishable
-colors = ["#4c72b0", "#55a868", "#c44e52"]
+colors = ["#008080", "#D3D3D3"]  # 2 GPUs, 2 colors
 
 for i, gpu in enumerate(gpus):
-    ax.bar(x + (i - 1)*width, throughput[gpu], width,
-           label=gpu, color=colors[i])
+    ax.bar(x + i*width - width/2, throughput[gpu], width,
+           label=gpu, color=colors[i],
+           edgecolor='black', linewidth=1.75)
 
-# --- Labels and Styling ---
-ax.set_ylabel("Samples/sec")
+# Labels
+ax.set_ylabel("Throughput (samples/sec)")
 ax.set_xlabel("Model Architecture")
 ax.set_xticks(x)
-ax.set_xticklabels(models, rotation=0)
-ax.legend(frameon=True)
+ax.set_xticklabels(models)
+ax.legend(frameon=True, ncol=1)
+ax.set_xticklabels(models, rotation=10, ha="right")
 
-# Cleaner axes
+# Cleaner axes for publication
 # ax.spines["top"].set_visible(False)
 # ax.spines["right"].set_visible(False)
 
 plt.tight_layout()
+plt.savefig(
+    f"het_tp.pdf",
+        dpi=400, bbox_inches="tight"
+    )
 plt.show()

@@ -7,7 +7,8 @@ import numpy as np
 from batchflow.client.batchflow_client import BatchFlowClient
 from batchflow.core.args import DatasetConfig, CacheConfig
 from batchflow.core.batch_manager3 import BatchManager
-from batchflow.simulation.simulated_cache import SimulatedCache
+from batchflow.simulation.simulated_cache import SimulatedCacheBF as SimulatedCache
+from batchflow.simulation.simulation_workloads import create_workload
 
 # ---------------------------------------------------------------------
 dataset_config: DatasetConfig = DatasetConfig(
@@ -19,7 +20,7 @@ dataset_config: DatasetConfig = DatasetConfig(
     shuffle=True, 
     drop_last=False, 
     transform_pipeline={'resize': [32, 32], 'normalize': {'mean': [0.4914, 0.4822, 0.4465], 'std': [0.247, 0.2435, 0.2616]}, 'augmentations': [{'RandomHorizontalFlip': {}}, {'RandomCrop': {'size': 32, 'padding': 4}}]}, 
-    max_sampling_lookahead=20, 
+    max_sampling_lookahead=50, 
     trim_to_batches=None, 
     use_compression=True, 
     consider_bottleneck_sensitivity=False, 
@@ -236,7 +237,7 @@ def run_nas_simulation(
             job.data_stall_time += stall
 
             if stall > 0:
-                    LOGGER.info(
+                    LOGGER.debug(
                         f"{time_elapsed:.2f}s | {job.id} GPU idle for {stall:.2f}s before processing batch {batch_id}"
                     )
 
@@ -334,6 +335,8 @@ def run_nas_simulation(
         f"Cache Used: {cache.max_size_used}"
     )
 
+    return aggreagted_throughput
+
     #check if shadow cache matches actual cache
     if isinstance(cache, SimulatedCache):
         shadow_items = set(bf_manager.cache_manager.policy.list_items())
@@ -346,51 +349,68 @@ def run_nas_simulation(
         else:
             LOGGER.info("Shadow cache and actual cache contents match.")
     
-
-
 if __name__ == "__main__":
     # Example usage
-    batch_load_time_with_cache = 0.01 # seconds
-    batch_load_time_without_cache = 1.3 #seconds
-    num_workers_per_job = 1
-    num_prefetch_data_workers = 30
-    max_batches_per_job = 500
-    cache_capacity = 250 #np.inf  # infinite capacity
-    
-    # num_workers = [30,13,4,3]  # seconds per batch for each job
-    nas_gpu_times = [0.044663904, 0.104419951,   0.33606359,   0.587271165]  # seconds per batch for each job
-    hpo_gpu_times = [0.104419951,   0.104419951,  0.104419951,  0.104419951]  # seconds per batch for each job
-    two_job_gpu_time = [0.104419951, 0.587271165]  # seconds per batch for two jobs
-    single_job_gpu_time = [0.104419951]  # seconds per batch for single job
-    jobs = []
 
-    for idx, gpu_time in enumerate(nas_gpu_times):
-        jobs.append(
-            SimulatedJob(
-                id=f"job_{idx+1}",
-                gpu_time_per_batch=gpu_time,
-                max_batches=max_batches_per_job,
-                num_data_workers=num_workers_per_job,
-            )
-        )
+    results = []
+
+    # for num_workers in [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52]:
+    for num_workers in [36]:
+        LOGGER.info(f"Running simulation with {num_workers} data workers.")
+
+
+        batch_load_time_with_cache = 0.02 # seconds
+        batch_load_time_without_cache = 1.3 #seconds
+        num_workers_per_job = 1
+        num_prefetch_data_workers = num_workers
+        max_batches_per_job = 500
+        cache_capacity = 400 #np.inf  # infinite capacity
         
-    data_workers = []
-    for worker_idx in range(num_prefetch_data_workers):
-        data_workers.append(PrefetchDataWorker(id=worker_idx))
+        # num_prefetch_data_workers = num_workers
 
-    cache = SimulatedCache(capacity=cache_capacity, policy="no-evict", num_jobs=len(jobs), evict_after_use=False)
-    sim_start = time.perf_counter()
-    cache_policy = 'benefit_aware'  # options: 'lru', 'mru', 'lfu', 'no-evict', 'fifo', 'benefit_aware'
-    evict_after_use = False
+        # num_workers = [30,13,4,3]  # seconds per batch for each job
+        nas_gpu_times = [0.044663904, 0.104419951,   0.33606359,   0.587271165]  # seconds per batch for each job
+        hpo_gpu_times = [0.107213013,   0.107213013,  0.107213013,  0.107213013]  # seconds per batch for each job
+        two_job_gpu_time = [0.104419951, 0.587271165]  # seconds per batch for two jobs
+        single_job_gpu_time = [0.104419951]  # seconds per batch for single job
 
-    run_nas_simulation(
-        jobs, 
-        data_workers,
-        cache, 
-        batch_load_time_with_cache, 
-        batch_load_time_without_cache,
-        cache_policy=cache_policy,
-        evict_after_use=evict_after_use,
-        use_cache=True)
-    sim_end = time.perf_counter()
-    LOGGER.info(f"Simulation time: {sim_end - sim_start:.4f} seconds.")
+        job_workload_100 = create_workload(num_jobs=10,min_gpu_time=0.044663904, max_gpu_time=0.587271165,seed=42)
+
+        jobs = []
+
+        for idx, gpu_time in enumerate(hpo_gpu_times):
+            jobs.append(
+                SimulatedJob(
+                    id=f"job_{idx+1}",
+                    gpu_time_per_batch=gpu_time,
+                    max_batches=max_batches_per_job,
+                    num_data_workers=num_workers_per_job,
+                )
+            )
+            
+        data_workers = []
+        for worker_idx in range(num_prefetch_data_workers):
+            data_workers.append(PrefetchDataWorker(id=worker_idx))
+
+        cache = SimulatedCache(capacity=cache_capacity, policy="no-evict", num_jobs=len(jobs), evict_after_use=True)
+        sim_start = time.perf_counter()
+        cache_policy = 'benefit_aware'  # options: 'lru', 'mru', 'lfu', 'no-evict', 'fifo', 'benefit_aware'
+        evict_after_use = True
+
+        aggreagted_throughput = run_nas_simulation(
+            jobs, 
+            data_workers,
+            cache, 
+            batch_load_time_with_cache, 
+            batch_load_time_without_cache,
+            cache_policy=cache_policy,
+            evict_after_use=evict_after_use,
+            use_cache=True)
+        sim_end = time.perf_counter()
+        LOGGER.info(f"Simulation time: {sim_end - sim_start:.4f} seconds.")
+
+        results.append((num_workers, aggreagted_throughput))
+        print(f"Data Workers: {num_workers} | Throughput: {aggreagted_throughput:.2f} batches/s")
+    LOGGER.info("=== Final Results ===")
+    for num_workers, throughput in results:
+        LOGGER.info(f"Data Workers: {num_workers} | Throughput: {throughput:.2f} batches/s")

@@ -1,4 +1,4 @@
-
+import numpy as np
 
 def shufflenet_v2_x2_0_hpo(num_jobs: int):
     return {
@@ -83,3 +83,39 @@ workloads = {
         'VGG16': {'gpu_time': 0.587271165, 'start_delay': 0},
     },
 }
+
+
+
+def create_workload(num_jobs=100,
+                    min_gpu_time=0.005,
+                    max_gpu_time=0.5,
+                    seed=42):
+    rng = np.random.default_rng(seed)
+
+    gpu_times = rng.uniform(
+        low=min_gpu_time,
+        high=max_gpu_time,
+        size=num_jobs
+    )
+
+    workload = {
+        f'J{i+1}': {
+            'gpu_time': float(gpu_times[i]),
+            'start_delay': 0
+        }
+        for i in range(num_jobs)
+    }
+
+    times_only =[]
+    for i in range(num_jobs):
+        times_only.append(float(gpu_times[i]))
+
+    #print out some statistics, min, max, mean, median
+    print(f"Workload GPU time statistics (seconds per batch):")
+    print(f"Min: {min(times_only):.6f}")
+    print(f"Max: {max(times_only):.6f}")
+    print(f"Mean: {np.mean(times_only):.6f}")
+    print(f"Median: {np.median(times_only):.6f}")
+
+    return times_only
+    # return workload

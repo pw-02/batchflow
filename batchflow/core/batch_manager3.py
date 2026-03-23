@@ -260,6 +260,8 @@ class BatchManager:
             default=(None, 0, 0),
         )
 
+        # print(f"Job deficits: {[ (j.id, abs_d, norm_d) for j, abs_d, norm_d in job_deficits ]}")
+
         if not job_to_fill or norm_def <= 0:
             return None, None
 

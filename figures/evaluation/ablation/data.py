@@ -46,17 +46,17 @@ ablation_results = {
             },
              "+ Disaggregation": {
                 "aggregate_metrics": {
-                    "throughput": 9,
+                    "throughput": 9.45,
                 }
             },
             "+ Coordination": {
                 "aggregate_metrics": {
-                    "throughput": 12,
+                    "throughput": 13.89,
                 }
             },
             "+ Caching (full)": {
                 "aggregate_metrics": {
-                    "throughput": 17,
+                    "throughput": 18.6,
                 }
             },
 
@@ -70,22 +70,22 @@ ablation_results = {
        "ablation_results": {
             "Baseline": {
                 "aggregate_metrics": {
-                    "throughput": 2,
+                    "throughput": 5.03,
                 }
             },
              "+ Disaggregation": {
                 "aggregate_metrics": {
-                    "throughput": 5,
+                    "throughput": 7.85,
                 }
             },
             "+ Coordination": {
                 "aggregate_metrics": {
-                    "throughput": 7,
+                    "throughput": 10.64,
                 }
             },
             "+ Caching (full)": {
                 "aggregate_metrics": {
-                    "throughput": 11,
+                    "throughput": 12.76,
                 }
             },
 

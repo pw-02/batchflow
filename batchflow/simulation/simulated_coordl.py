@@ -10,14 +10,20 @@ from batchflow.simulation.simulated_cache import SimulatedCache
 from batchflow.simulation.simulated_dlt_job import SimulatedDLTJob as Job
 from batchflow.simulation.simulation_reporter import SimulationReporter
 from batchflow.simulation.simulation_workloads import workloads
-from batchflow.simulation.simulation_utils import (
-    get_data_fetch_time,
-    get_dataload_time,
-    get_preprocessing_time,
-    setup_logging,
-)
 
-setup_logging()
+
+def get_dataload_time(cache_hit: bool) -> float:
+    """ Returns simulated data loading time in seconds. """
+    if cache_hit:
+        # Simulated time for cache hit
+        return 0.01 
+    else:
+        # Simulated time for cache miss (includes fetch + preprocessing)
+        return 1.3  # e.g., 50-100 ms
+
+
+
+
 logger = logging.getLogger(__name__)
 
 class CoorDLBatchScheduler:
@@ -150,6 +156,7 @@ def run_coordl_simulation(
         start_delays.append(start_delay)
 
     cache = SimulatedCache(cache_capacity, eviction_policy=cache_policy) if cache_capacity and cache_capacity > 0 else None
+    cache = None  # Disable cache for debugging
     scheduler = CoorDLBatchScheduler(
         num_batches=batches_per_job,
         job_ids=[job.id for job in jobs],
@@ -226,7 +233,7 @@ def run_coordl_simulation(
 
             if should_cache:
                 logger.debug(f"{job.id}: Worker {worker_idx} cached batch {batch_id} at {time_elapsed:.2f}s")
-                cache.put_batch(batch_id)
+                cache.put_batch(batch_id) if cache else None
                 
             # Worker loads next batch if total batches won't exceed
             if job.num_batches_processed + len(job.prepared_batches) < job.batches_per_job:
@@ -267,7 +274,7 @@ def run_coordl_simulation(
     print("\n=== Simulation Summary ===")
     aggregate_throughput = 0.0
     system_total_time = max((job.total_runtime for job in jobs), default=0)
-    max_cache_size = cache.max_size_used
+    max_cache_size = cache.max_size_used if cache else 0
     for job in jobs:
         throughput = job.num_batches_processed / job.total_runtime if job.total_runtime > 0 else 0
         aggregate_throughput += throughput
@@ -289,16 +296,16 @@ def run_coordl_simulation(
     reporter.finalize_job_reports()
 
 if __name__ == "__main__":
-    workload = 'shufflenet_v2_x2_0_hpo_4_jobs'
+    workload = 'imagenet_128_nas'
     simulation_time_sec = None  # Set to a number (seconds) to limit simulation wall time
-    batches_per_epoch = 250
+    batches_per_epoch = 500
     num_partitions = 1
-    num_torch_workers = 4
+    num_torch_workers = 35
     epochs_per_job = 1
     hourly_ec2_cost = 12.24
-    cache_capacity = np.inf  # Set to e.g. np.inf for unlimited
-    syncronized_speeds =  True
-    queue_size = num_torch_workers * 2  # Default PyTorch DataLoader queue size
+    cache_capacity = 250  # Set to e.g. np.inf for unlimited
+    syncronized_speeds =  False
+    queue_size = num_torch_workers * 1  # Default PyTorch DataLoader queue size
     cache_policy = 'noevict'  # Cache eviction policy, e.g., 'LRU', 'FIFO', etc. Default is LRU
 
     reporter = SimulationReporter(
