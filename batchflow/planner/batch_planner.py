@@ -147,9 +147,11 @@ class RollingBatchPlanner:
     ) -> BatchSpec:
         transform_seed = self._transform_seed(job=job, batch_index=batch_index, samples=samples)
         cache_key = self._cache_key(job=job, batch_index=batch_index, samples=samples, transform_seed=transform_seed)
+        # batch_id = f"{job.job_id}:epoch{job.epoch}:rank{job.rank}:batch{batch_index}"
+        batch_id = f"{job.job_id}_epoch{job.epoch}_rank{job.rank}_batch{batch_index}"
 
         return BatchSpec(
-            batch_id=make_id("batch"),
+            batch_id=batch_id,
             cache_key=cache_key,
             job_id=job.job_id,
             dataset_id=job.dataset_id,

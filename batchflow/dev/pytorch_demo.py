@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import logging
-import tempfile
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -18,6 +18,9 @@ from batchflow.planner.service import PlannerService
 from batchflow.planner.store import PlannerStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
 from batchflow.worker.grpc_runtime import make_default_worker
+
+
+LOGGER = logging.getLogger("batchflow.demo")
 
 
 class TinyModel(nn.Module):
@@ -89,8 +92,10 @@ def main() -> None:
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
 
-    logger = logging.getLogger("batchflow.demo")
     planner_addr = "127.0.0.1:50051"
+    run_id = time.strftime("%Y%m%d_%H%M%S")
+    warmup_steps = 2
+    max_steps = 10
 
     # -------------------------------------------------------------------------
     # Start planner
@@ -122,13 +127,15 @@ def main() -> None:
     planner_service.register_dataset(manifest)
 
     server = serve_grpc(planner_service, host="127.0.0.1", port=50051)
-    logger.info("planner gRPC server started at %s", planner_addr)
+    LOGGER.info("planner gRPC server started at %s", planner_addr)
 
     # -------------------------------------------------------------------------
     # Start workers
     # -------------------------------------------------------------------------
 
-    cache_root = Path(tempfile.gettempdir()) / "batchflow_torch_demo_cache"
+    cache_root = Path("tmp") / f"batchflow_torch_demo_cache_{run_id}"
+    if cache_root.exists():
+        shutil.rmtree(cache_root)
     cache_root.mkdir(parents=True, exist_ok=True)
 
     workers = [
@@ -173,7 +180,7 @@ def main() -> None:
             request_poll_interval_seconds=0.05,
             planner_timeout_seconds=5.0,
             fetch_timeout_seconds=5.0,
-            prefetch_batches=1,
+            prefetch_batches=4,
             queue_get_timeout_seconds=0.5,
         )
     )
@@ -184,21 +191,29 @@ def main() -> None:
         num_workers=0,
     )
 
+    # -------------------------------------------------------------------------
+    # Model / optimizer
+    # -------------------------------------------------------------------------
+
     model = TinyModel()
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     criterion = nn.CrossEntropyLoss()
+
+    # -------------------------------------------------------------------------
+    # Metrics
+    # -------------------------------------------------------------------------
 
     data_time_meter = SmoothedMeter(window_size=20)
     compute_time_meter = SmoothedMeter(window_size=20)
     step_time_meter = SmoothedMeter(window_size=20)
     throughput_meter = SmoothedMeter(window_size=20)
 
-    metrics_path = Path("artifacts") / "metrics.csv"
+    metrics_path = Path("artifacts") / f"metrics_{run_id}.csv"
     csv_logger = CsvLogger(metrics_path)
-    logger.info("writing metrics to %s", metrics_path.resolve())
+    LOGGER.info("writing trainer metrics to %s", metrics_path.resolve())
 
     # -------------------------------------------------------------------------
-    # Tiny training loop
+    # Training loop
     # -------------------------------------------------------------------------
 
     try:
@@ -207,6 +222,8 @@ def main() -> None:
         step = 0
 
         while True:
+            step_start = time.perf_counter()
+
             data_start = time.perf_counter()
             try:
                 batch = next(loader_iter)
@@ -230,19 +247,21 @@ def main() -> None:
             optimizer.step()
 
             compute_time_sec = time.perf_counter() - compute_start
-            step_time_sec = data_time_sec + compute_time_sec
+            step_time_sec = time.perf_counter() - step_start
+
             batch_size = int(x.shape[0])
             samples_per_sec = batch_size / max(step_time_sec, 1e-12)
             current_lr = float(optimizer.param_groups[0]["lr"])
+            is_warmup = step < warmup_steps
 
             data_time_meter.update(data_time_sec)
             compute_time_meter.update(compute_time_sec)
             step_time_meter.update(step_time_sec)
             throughput_meter.update(samples_per_sec)
 
-            logger.info(
+            LOGGER.info(
                 (
-                    "step=%s batch_index=%s batch_size=%s "
+                    "step=%s batch_index=%s batch_size=%s warmup=%s "
                     "loss=%.4f lr=%.6f "
                     "data_time=%.4fs compute_time=%.4fs step_time=%.4fs samples_per_sec=%.2f "
                     "avg_data_time=%.4fs avg_compute_time=%.4fs avg_step_time=%.4fs avg_samples_per_sec=%.2f"
@@ -250,6 +269,7 @@ def main() -> None:
                 step,
                 batch["batch_index"],
                 batch_size,
+                is_warmup,
                 float(loss.item()),
                 current_lr,
                 data_time_sec,
@@ -265,7 +285,9 @@ def main() -> None:
             csv_logger.log(
                 {
                     "timestamp_unix": time.time(),
+                    "run_id": run_id,
                     "step": step,
+                    "warmup": int(is_warmup),
                     "epoch": 0,
                     "batch_index": int(batch["batch_index"]),
                     "batch_id": str(batch.get("batch_id", "")),
@@ -284,12 +306,39 @@ def main() -> None:
                 }
             )
 
-            if step % 10 == 0:
+            if step > 0 and step % 10 == 0:
                 csv_logger.flush()
 
             step += 1
-            if step >= 10:
+            if step >= max_steps:
                 break
+
+        csv_logger.flush()
+
+        # ---------------------------------------------------------------------
+        # Planner-side summary metrics
+        # ---------------------------------------------------------------------
+
+        LOGGER.info("planner-side metrics summary:")
+        for job in store.list_jobs():
+            metrics = store.get_job_metrics(job.job_id)
+            LOGGER.info(
+                (
+                    "job_id=%s status=%s "
+                    "get_next_batch_calls=%s reusable_hits=%s transient_hits=%s "
+                    "pending_responses=%s materializations=%s last_commit_at_ms=%s"
+                ),
+                job.job_id,
+                getattr(job.status, "value", str(job.status)),
+                metrics.get_next_batch_calls,
+                metrics.reusable_hits,
+                metrics.transient_hits,
+                metrics.pending_responses,
+                metrics.materializations,
+                metrics.last_commit_at_ms,
+            )
+
+        LOGGER.info("cache_root=%s", cache_root.resolve())
 
     finally:
         csv_logger.close()

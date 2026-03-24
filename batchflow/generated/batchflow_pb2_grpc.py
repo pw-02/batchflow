@@ -3,7 +3,7 @@
 import grpc
 import warnings
 
-import batchflow.generated.batchflow_pb2 as batchflow__pb2
+import  batchflow.generated.batchflow_pb2 as batchflow__pb2
 
 GRPC_GENERATED_VERSION = '1.78.0'
 GRPC_VERSION = grpc.__version__
@@ -54,6 +54,11 @@ class PlannerServiceStub(object):
                 request_serializer=batchflow__pb2.CommitBatchRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.CommitBatchResponse.FromString,
                 _registered_method=True)
+        self.CloseJob = channel.unary_unary(
+                '/batchflow.v1.PlannerService/CloseJob',
+                request_serializer=batchflow__pb2.CloseJobRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.CloseJobResponse.FromString,
+                _registered_method=True)
         self.RegisterWorker = channel.unary_unary(
                 '/batchflow.v1.PlannerService/RegisterWorker',
                 request_serializer=batchflow__pb2.RegisterWorkerRequest.SerializeToString,
@@ -103,6 +108,12 @@ class PlannerServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def CommitBatch(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CloseJob(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -160,6 +171,11 @@ def add_PlannerServiceServicer_to_server(servicer, server):
                     servicer.CommitBatch,
                     request_deserializer=batchflow__pb2.CommitBatchRequest.FromString,
                     response_serializer=batchflow__pb2.CommitBatchResponse.SerializeToString,
+            ),
+            'CloseJob': grpc.unary_unary_rpc_method_handler(
+                    servicer.CloseJob,
+                    request_deserializer=batchflow__pb2.CloseJobRequest.FromString,
+                    response_serializer=batchflow__pb2.CloseJobResponse.SerializeToString,
             ),
             'RegisterWorker': grpc.unary_unary_rpc_method_handler(
                     servicer.RegisterWorker,
@@ -295,6 +311,33 @@ class PlannerService(object):
             '/batchflow.v1.PlannerService/CommitBatch',
             batchflow__pb2.CommitBatchRequest.SerializeToString,
             batchflow__pb2.CommitBatchResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CloseJob(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/batchflow.v1.PlannerService/CloseJob',
+            batchflow__pb2.CloseJobRequest.SerializeToString,
+            batchflow__pb2.CloseJobResponse.FromString,
             options,
             channel_credentials,
             insecure,
