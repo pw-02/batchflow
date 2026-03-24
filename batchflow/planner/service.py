@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
-from batchflow.common.types import (
+from batchflow.common.models import (
     BatchHandle,
     CacheEntry,
     CacheStatus,

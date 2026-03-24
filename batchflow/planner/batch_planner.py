@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 from typing import Iterable, List
 
-from batchflow.common.types import (
+from batchflow.common.models import (
     BatchSpec,
     DatasetManifest,
     JobState,

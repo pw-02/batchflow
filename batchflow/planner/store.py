@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
 
-from batchflow.common.types import (
+from batchflow.common.models import (
     BatchHandle,
     BatchSpec,
     CacheEntry,

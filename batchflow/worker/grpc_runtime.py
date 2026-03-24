@@ -11,9 +11,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import grpc
+from PIL import Image
 
 from batchflow.cache.local_store import LocalCacheStore
-from batchflow.common.types import StorageClass
+from batchflow.common.models import StorageClass
+from batchflow.common.transforms import apply_image_transform_to_hwc_uint8_list
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.worker.grpc")
@@ -34,6 +36,10 @@ class WorkerConfig:
     records_per_second: float = 200.0
 
     transient_ttl_seconds: int = 60
+
+    # shared transform / experiment knobs
+    transform_name: str = "resize_224"
+    simulated_processing_delay_ms: float = 0.0
 
 
 class PlannerGrpcClient:
@@ -198,6 +204,8 @@ class WorkerRuntime:
             metadata={
                 "fetch_host": self.config.fetch_host,
                 "fetch_port": str(self.config.fetch_port),
+                "transform_name": self.config.transform_name,
+                "simulated_processing_delay_ms": str(self.config.simulated_processing_delay_ms),
             },
         )
 
@@ -387,26 +395,19 @@ class WorkerRuntime:
     def _load_image_sample_from_s3_proto(self, sample, sample_meta: Dict[str, str]) -> Dict[str, Any]:
         from io import BytesIO
 
-        from PIL import Image
-
         from batchflow.common.s3io import read_s3_bytes
 
         raw = read_s3_bytes(sample.source_uri)
-        img = Image.open(BytesIO(raw)).convert("RGB")
-        img = img.resize((224, 224))
+        image = Image.open(BytesIO(raw)).convert("RGB")
 
-        pixel_data = list(img.getdata())
-        width, height = img.size
+        transform_name = sample_meta.get("transform_name", self.config.transform_name)
+        delay_ms = float(sample_meta.get("simulated_processing_delay_ms", str(self.config.simulated_processing_delay_ms)))
 
-        image_rows = []
-        idx = 0
-        for _ in range(height):
-            row = []
-            for _ in range(width):
-                r, g, b = pixel_data[idx]
-                row.append([int(r), int(g), int(b)])
-                idx += 1
-            image_rows.append(row)
+        image_rows = apply_image_transform_to_hwc_uint8_list(
+            image,
+            transform_name=transform_name,
+            delay_ms=delay_ms,
+        )
 
         return {
             "sample_id": sample.sample_id,
@@ -432,6 +433,8 @@ def make_default_worker(
     worker_id: Optional[str] = None,
     fetch_host: str = "127.0.0.1",
     fetch_port: int = 60061,
+    transform_name: str = "resize_224",
+    simulated_processing_delay_ms: float = 0.0,
 ) -> WorkerRuntime:
     worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
     cache_store = LocalCacheStore(root_dir=cache_root, worker_id=worker_id)
@@ -440,6 +443,8 @@ def make_default_worker(
         planner_addr=planner_addr,
         fetch_host=fetch_host,
         fetch_port=fetch_port,
+        transform_name=transform_name,
+        simulated_processing_delay_ms=simulated_processing_delay_ms,
     )
     planner_client = PlannerGrpcClient(planner_addr=planner_addr)
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import List
 
 from batchflow.common.s3io import iter_s3_prefix, read_s3_json, write_s3_json
-from batchflow.common.types import DatasetManifest, SampleRef
+from batchflow.common.models import DatasetManifest, SampleRef
 
 
 def build_demo_manifest(
@@ -129,6 +129,7 @@ def build_s3_imagefolder_manifest(
     use_cached_manifest: bool = True,
     write_manifest_if_missing: bool = True,
     force_rebuild: bool = False,
+    extra_sample_metadata: dict[str, str] | None = None,
 ) -> DatasetManifest:
     base = prefix_uri.rstrip("/")
     split_prefix = f"{base}/{split}/"
@@ -188,6 +189,7 @@ def build_s3_imagefolder_manifest(
                     "split": split,
                     "class_name": class_name,
                     "label": str(class_to_idx[class_name]),
+                    **(extra_sample_metadata or {}),
                 },
             )
         )

@@ -4,7 +4,7 @@ import grpc
 from concurrent import futures
 from typing import Dict, List
 
-from batchflow.common.types import (
+from batchflow.common.models import (
     BatchHandle,
     DatasetManifest,
     DeliveryMode,

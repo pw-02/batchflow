@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from batchflow.common.types import StorageClass, now_ms
+from batchflow.common.models import StorageClass, now_ms
 
 
 class LocalCacheStore:
