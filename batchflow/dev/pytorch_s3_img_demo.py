@@ -49,6 +49,7 @@ def main() -> None:
     run_id = time.strftime("%Y%m%d_%H%M%S")
     warmup_steps = 2
     max_steps = 10
+    total_steps = warmup_steps + max_steps
 
     store = PlannerStore()
     batch_planner = RollingBatchPlanner(lookahead_default=16)
@@ -147,22 +148,24 @@ def main() -> None:
     csv_logger = CsvLogger(metrics_path)
     LOGGER.info("writing trainer metrics to %s", metrics_path.resolve())
 
+    loader_iter = None
+
     try:
         model.train()
         loader_iter = iter(loader)
-        step = 0
 
-        while True:
+        for step in range(total_steps):
             step_start = time.perf_counter()
 
             data_start = time.perf_counter()
             try:
                 batch = next(loader_iter)
-                images = batch["image"]
-                labels = batch["label"]
             except StopIteration:
                 break
             data_time_sec = time.perf_counter() - data_start
+
+            images = batch["image"]
+            labels = batch["label"]
 
             compute_start = time.perf_counter()
 
@@ -232,10 +235,6 @@ def main() -> None:
             if step > 0 and step % 10 == 0:
                 csv_logger.flush()
 
-            step += 1
-            if step >= max_steps:
-                break
-
         csv_logger.flush()
 
         LOGGER.info("planner-side metrics summary:")
@@ -261,6 +260,8 @@ def main() -> None:
 
     finally:
         csv_logger.close()
+        if loader_iter is not None:
+            del loader_iter
         for worker in workers:
             worker.stop()
         server.stop(0)

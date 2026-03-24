@@ -278,7 +278,7 @@ class _PrefetchWorker:
     def get_item(self, timeout_seconds: float):
         return self._queue.get(timeout=timeout_seconds)
 
-    def _put_item(self, item) -> None:
+    def _put_item(self, item: _BatchItem | _ErrorItem | _EndItem) -> None:
         while not self._stop_event.is_set():
             try:
                 self._queue.put(item, timeout=0.2)
@@ -412,58 +412,6 @@ class _PrefetchWorker:
                 planner_client.close()
 
 
-class BatchFlowIterator:
-    def __init__(self, config: BatchFlowTorchConfig) -> None:
-        self.config = config
-        self.prefetcher = _PrefetchWorker(
-            config,
-            prefetch_batches=config.prefetch_batches,
-        )
-        self._closed = False
-        self.prefetcher.start()
-
-    def __iter__(self) -> "BatchFlowIterator":
-        return self
-
-    def __next__(self):
-        if self._closed:
-            raise StopIteration
-
-        while True:
-            try:
-                item = self.prefetcher.get_item(
-                    timeout_seconds=self.config.queue_get_timeout_seconds
-                )
-            except queue.Empty:
-                continue
-
-            if isinstance(item, _BatchItem):
-                return item.batch
-
-            if isinstance(item, _EndItem):
-                self.close()
-                raise StopIteration
-
-            if isinstance(item, _ErrorItem):
-                self.close()
-                raise item.error
-
-            self.close()
-            raise RuntimeError(f"unexpected queue item type: {type(item).__name__}")
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        self.prefetcher.stop()
-
-    def __del__(self) -> None:
-        try:
-            self.close()
-        except Exception:
-            pass
-
-
 class BatchFlowIterableDataset(IterableDataset):
     def __init__(self, config: BatchFlowTorchConfig) -> None:
         super().__init__()
@@ -476,4 +424,34 @@ class BatchFlowIterableDataset(IterableDataset):
                 "BatchFlowIterableDataset must be used with "
                 "DataLoader(..., batch_size=None, num_workers=0)"
             )
-        return BatchFlowIterator(self.config)
+
+        prefetcher = _PrefetchWorker(
+            self.config,
+            prefetch_batches=self.config.prefetch_batches,
+        )
+        prefetcher.start()
+
+        try:
+            while True:
+                try:
+                    item = prefetcher.get_item(
+                        timeout_seconds=self.config.queue_get_timeout_seconds
+                    )
+                except queue.Empty:
+                    continue
+
+                if isinstance(item, _BatchItem):
+                    yield item.batch
+                    continue
+
+                if isinstance(item, _EndItem):
+                    return
+
+                if isinstance(item, _ErrorItem):
+                    raise item.error
+
+                raise RuntimeError(
+                    f"unexpected queue item type: {type(item).__name__}"
+                )
+        finally:
+            prefetcher.stop()
