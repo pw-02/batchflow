@@ -284,6 +284,9 @@ def main() -> None:
         LOGGER.info("cache_root=%s", cache_root.resolve())
 
     finally:
+        close_fn = getattr(loader_iter, "close", None)
+        if callable(close_fn):
+            close_fn()
         csv_logger.close()
         for worker in workers:
             worker.stop()
