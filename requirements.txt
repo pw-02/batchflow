@@ -3,7 +3,7 @@ grpcio
 grpcio-tools
 pytest
 torch
-
+pillow
 
 awscli
 hydra-core

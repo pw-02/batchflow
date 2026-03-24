@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-import csv
 import logging
 import shutil
 import time
 from pathlib import Path
-from typing import Any
 
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
-
-from batchflow.planner.batch_planner import RollingBatchPlanner, build_demo_manifest
+from batchflow.common.utils import CsvLogger, SmoothedMeter
+from batchflow.planner.batch_planner import RollingBatchPlanner
+from batchflow.planner.manifest_builder import build_demo_manifest
 from batchflow.planner.grpc_service import serve_grpc
 from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.planner.service import PlannerService
@@ -21,7 +20,6 @@ from batchflow.worker.grpc_runtime import make_default_worker
 
 
 LOGGER = logging.getLogger("batchflow.demo")
-
 
 class TinyModel(nn.Module):
     def __init__(self) -> None:
@@ -35,68 +33,13 @@ class TinyModel(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
 
-
-class SmoothedMeter:
-    def __init__(self, window_size: int = 20) -> None:
-        self.window_size = window_size
-        self.values: list[float] = []
-
-    def update(self, value: float) -> None:
-        self.values.append(float(value))
-        if len(self.values) > self.window_size:
-            self.values.pop(0)
-
-    @property
-    def avg(self) -> float:
-        if not self.values:
-            return 0.0
-        return sum(self.values) / len(self.values)
-
-
-class CsvLogger:
-    def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self.path.open("w", newline="", encoding="utf-8")
-        self._writer: csv.DictWriter[str] | None = None
-        self._fieldnames: list[str] | None = None
-
-    def log(self, row: dict[str, Any]) -> None:
-        if self._writer is None:
-            self._fieldnames = list(row.keys())
-            self._writer = csv.DictWriter(self._file, fieldnames=self._fieldnames)
-            self._writer.writeheader()
-
-        assert self._fieldnames is not None
-        missing = [name for name in self._fieldnames if name not in row]
-        extra = [name for name in row if name not in self._fieldnames]
-        if missing or extra:
-            raise ValueError(
-                f"CSV row schema mismatch. missing={missing}, extra={extra}, "
-                f"expected={self._fieldnames}, got={list(row.keys())}"
-            )
-
-        self._writer.writerow(row)
-
-    def flush(self) -> None:
-        self._file.flush()
-
-    def close(self) -> None:
-        self._file.flush()
-        self._file.close()
-
-
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s",)
 
     planner_addr = "127.0.0.1:50051"
     run_id = time.strftime("%Y%m%d_%H%M%S")
     warmup_steps = 2
     max_steps = 10
-
     # -------------------------------------------------------------------------
     # Start planner
     # -------------------------------------------------------------------------

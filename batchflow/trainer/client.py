@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from batchflow.cache.local_store import LocalCacheStore
-from batchflow.common.models import DeliveryMode
+from batchflow.common.types import DeliveryMode
 from batchflow.planner.service import (
     CommitBatchRequest,
     GetNextBatchRequest,

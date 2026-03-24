@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
 
-from batchflow.common.models import (
+from batchflow.common.types import (
     BatchHandle,
     BatchSpec,
     CacheEntry,
@@ -272,7 +272,20 @@ class PlannerStore:
 
             existing = self._tasks_by_batch_id.get(task.batch_spec.batch_id)
             if existing is not None:
-                return self._tasks[existing]
+                existing_state = self._tasks[existing]
+
+                if existing_state.status in (
+                    TaskStatus.PENDING,
+                    TaskStatus.RUNNING,
+                    TaskStatus.COMPLETED,
+                ):
+                    return existing_state
+
+                if existing_state.status in (
+                    TaskStatus.FAILED,
+                    TaskStatus.CANCELLED,
+                ):
+                    del self._tasks_by_batch_id[task.batch_spec.batch_id]
 
             state = TaskState(task=task)
             self._tasks[task.task_id] = state
@@ -289,8 +302,13 @@ class PlannerStore:
                         "batch_index": task.batch_spec.batch_index,
                     },
                 )
-            return state
+            else:
+                entry = self._cache_entries[task.batch_spec.cache_key]
+                if entry.status == CacheStatus.FAILED:
+                    entry.status = CacheStatus.PENDING
+                    entry.metadata.pop("failure_reason", None)
 
+            return state
     def get_task(self, task_id: str) -> TaskState:
         with self._lock:
             if task_id not in self._tasks:

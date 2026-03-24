@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from batchflow.common.models import (
+from batchflow.common.types import (
     BatchHandle,
     BatchSpec,
     CacheEntry,
@@ -142,13 +142,38 @@ class BatchflowScheduler:
             return handle
 
         task = store.get_task_for_batch(spec.batch_id)
-        if task is not None and task.status in (TaskStatus.PENDING, TaskStatus.RUNNING):
+        if task is not None:
+            if task.status in (TaskStatus.PENDING, TaskStatus.RUNNING):
+                return BatchHandle(
+                    batch_id=spec.batch_id,
+                    cache_key=spec.cache_key,
+                    delivery_mode=DeliveryMode.PENDING,
+                    location="",
+                    metadata={"task_id": task.task.task_id},
+                )
+
+            if task.status in (TaskStatus.FAILED, TaskStatus.CANCELLED):
+                return BatchHandle(
+                    batch_id=spec.batch_id,
+                    cache_key=spec.cache_key,
+                    delivery_mode=DeliveryMode.FAILED,
+                    location="",
+                    metadata={
+                        "task_id": task.task.task_id,
+                        "reason": task.failure_reason or f"task status={task.status.value}",
+                    },
+                )
+
+        entry = store.get_cache_entry(spec.cache_key)
+        if entry is not None and entry.status == CacheStatus.FAILED:
             return BatchHandle(
                 batch_id=spec.batch_id,
                 cache_key=spec.cache_key,
-                delivery_mode=DeliveryMode.PENDING,
+                delivery_mode=DeliveryMode.FAILED,
                 location="",
-                metadata={"task_id": task.task.task_id},
+                metadata={
+                    "reason": str(entry.metadata.get("failure_reason", "cache entry failed")),
+                },
             )
 
         return BatchHandle(

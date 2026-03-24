@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, replace
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Optional
 
 import grpc
 import torch
@@ -39,8 +39,9 @@ class BatchFlowTorchConfig:
 
     request_poll_interval_seconds: float = 0.2
     fetch_timeout_seconds: Optional[float] = None
-    planner_timeout_seconds: Optional[float] = None
 
+    # Kept for compatibility with your older demo/config style.
+    planner_timeout_seconds: Optional[float] = None
     prefetch_batches: int = 4
     queue_get_timeout_seconds: float = 0.5
 
@@ -55,8 +56,8 @@ class PlannerGrpcClient:
         self.channel = grpc.insecure_channel(
             self.planner_addr,
             options=[
-                ("grpc.max_send_message_length", 64 * 1024 * 1024),
-                ("grpc.max_receive_message_length", 64 * 1024 * 1024),
+                ("grpc.max_send_message_length", 256 * 1024 * 1024),
+                ("grpc.max_receive_message_length", 256 * 1024 * 1024),
             ],
         )
         self.stub = batchflow_pb2_grpc.PlannerServiceStub(self.channel)
@@ -88,13 +89,13 @@ class PlannerGrpcClient:
                 shuffle=config.shuffle,
                 seed=config.seed,
                 lookahead_batches=config.lookahead_batches,
-            ),
-            timeout=config.planner_timeout_seconds,
+            )
         )
 
     def get_next_batch(
         self,
         job_id: str,
+        *,
         timeout_seconds: Optional[float] = None,
     ) -> batchflow_pb2.GetNextBatchResponse:
         return self._require_stub().GetNextBatch(
@@ -138,10 +139,6 @@ class PlannerGrpcClient:
 
 
 class WorkerFetchClient:
-    """
-    Reuses one channel/stub per worker address.
-    """
-
     def __init__(self) -> None:
         self._channels: dict[str, grpc.Channel] = {}
         self._stubs: dict[str, batchflow_pb2_grpc.WorkerDataServiceStub] = {}
@@ -178,8 +175,8 @@ class WorkerFetchClient:
             channel = grpc.insecure_channel(
                 addr,
                 options=[
-                    ("grpc.max_send_message_length", 64 * 1024 * 1024),
-                    ("grpc.max_receive_message_length", 64 * 1024 * 1024),
+                    ("grpc.max_send_message_length", 256 * 1024 * 1024),
+                    ("grpc.max_receive_message_length", 256 * 1024 * 1024),
                 ],
             )
             self._channels[addr] = channel
@@ -199,10 +196,7 @@ def _require_row_fields(rows: list[dict[str, Any]], required: tuple[str, ...]) -
 def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     if not rows:
         return {
-            "x": torch.empty(0, dtype=torch.long),
-            "x2": torch.empty(0, dtype=torch.long),
-            "label": torch.empty(0, dtype=torch.long),
-            "sample_id": [],
+            "batch_size": 0,
             "batch_id": "",
             "batch_index": -1,
             "job_id": "",
@@ -210,18 +204,47 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "rank": 0,
         }
 
+    first = rows[0]
+
+    # -------------------------------------------------------------------------
+    # Image path (S3 ImageFolder worker payload)
+    # -------------------------------------------------------------------------
+    if "image" in first:
+        _require_row_fields(rows, ("image", "label", "sample_id"))
+
+        images = torch.tensor([r["image"] for r in rows], dtype=torch.float32) / 255.0
+        images = images.permute(0, 3, 1, 2).contiguous()  # NHWC -> NCHW
+        labels = torch.tensor([int(r["label"]) for r in rows], dtype=torch.long)
+
+        return {
+            "image": images,
+            "label": labels,
+            "sample_id": [str(r["sample_id"]) for r in rows],
+            "class_name": [str(r.get("class_name", "")) for r in rows],
+            "source_uri": [str(r.get("source_uri", "")) for r in rows],
+            "batch_size": int(images.shape[0]),
+            "batch_id": str(first.get("batch_id", "")),
+            "batch_index": int(first.get("batch_index", -1)),
+            "job_id": str(first.get("job_id", "")),
+            "epoch": int(first.get("epoch", 0)),
+            "rank": int(first.get("rank", 0)),
+        }
+
+    # -------------------------------------------------------------------------
+    # Synthetic / tabular demo path
+    # -------------------------------------------------------------------------
     _require_row_fields(rows, ("x", "x2", "label", "sample_id"))
 
     x = torch.tensor([int(r["x"]) for r in rows], dtype=torch.long)
     x2 = torch.tensor([int(r["x2"]) for r in rows], dtype=torch.long)
     label = torch.tensor([int(r["label"]) for r in rows], dtype=torch.long)
 
-    first = rows[0]
     return {
         "x": x,
         "x2": x2,
         "label": label,
         "sample_id": [str(r["sample_id"]) for r in rows],
+        "batch_size": int(x.shape[0]),
         "batch_id": str(first.get("batch_id", "")),
         "batch_index": int(first.get("batch_index", -1)),
         "job_id": str(first.get("job_id", "")),
@@ -233,9 +256,6 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
 @dataclass
 class _BatchItem:
     batch: dict[str, Any]
-    job_id: str
-    batch_id: str
-    batch_index: int
 
 
 @dataclass
@@ -245,28 +265,19 @@ class _ErrorItem:
 
 @dataclass
 class _EndItem:
-    job_id: str
-    completed_normally: bool
+    pass
 
 
 class _PrefetchWorker:
-    """
-    Background producer:
-    - opens the BatchFlow job
-    - polls planner
-    - fetches payloads from workers
-    - tensorizes them
-    - enqueues ready-to-consume batches
-
-    It DOES NOT commit batches.
-    The consumer thread commits after the yielded batch has actually been handed
-    to the training loop.
-    """
-
-    def __init__(self, config: BatchFlowTorchConfig) -> None:
+    def __init__(
+        self,
+        config: BatchFlowTorchConfig,
+        *,
+        prefetch_batches: int = 4,
+    ) -> None:
         self.config = config
         self._queue: queue.Queue[_BatchItem | _ErrorItem | _EndItem] = queue.Queue(
-            maxsize=max(1, config.prefetch_batches)
+            maxsize=max(1, prefetch_batches)
         )
         self._stop_event = threading.Event()
         self._thread = threading.Thread(
@@ -274,11 +285,6 @@ class _PrefetchWorker:
             name="batchflow-prefetch",
             daemon=True,
         )
-        self._job_id: Optional[str] = None
-
-    @property
-    def job_id(self) -> Optional[str]:
-        return self._job_id
 
     def start(self) -> None:
         self._thread.start()
@@ -287,7 +293,10 @@ class _PrefetchWorker:
         self._stop_event.set()
         self._thread.join(timeout=5.0)
 
-    def get_item(self, timeout_seconds: float) -> _BatchItem | _ErrorItem | _EndItem:
+    def get_item(
+        self,
+        timeout_seconds: float,
+    ) -> _BatchItem | _ErrorItem | _EndItem:
         return self._queue.get(timeout=timeout_seconds)
 
     def _put_item(self, item: _BatchItem | _ErrorItem | _EndItem) -> None:
@@ -302,6 +311,9 @@ class _PrefetchWorker:
         planner_client = PlannerGrpcClient(self.config.planner_addr)
         worker_fetch_client = WorkerFetchClient()
 
+        job_id: Optional[str] = None
+        completed_normally = False
+
         try:
             planner_client.connect()
 
@@ -312,7 +324,6 @@ class _PrefetchWorker:
 
             open_resp = planner_client.open_job(cfg)
             job_id = open_resp.job_id
-            self._job_id = job_id
 
             LOGGER.info(
                 "opened BatchFlow torch job job_id=%s next_batch_index=%s",
@@ -321,6 +332,7 @@ class _PrefetchWorker:
             )
 
             pending_polls = 0
+            max_pending_polls = 300
 
             while not self._stop_event.is_set():
                 next_resp = planner_client.get_next_batch(
@@ -330,13 +342,22 @@ class _PrefetchWorker:
 
                 if next_resp.done:
                     LOGGER.info("BatchFlow dataset done job_id=%s", job_id)
-                    self._put_item(_EndItem(job_id=job_id, completed_normally=True))
+                    completed_normally = True
+                    self._put_item(_EndItem())
                     return
 
                 handle = next_resp.batch_handle
+                # print(f"Batch_id={handle.batch_id} delivery_mode={handle.delivery_mode}")
+
+                
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
                     pending_polls += 1
+                    if pending_polls >= max_pending_polls:
+                        raise TimeoutError(
+                            f"batch remained pending too long for job_id={job_id}; "
+                            f"last handle={handle}"
+                        )
                     if pending_polls == 1 or pending_polls % 50 == 0:
                         LOGGER.debug(
                             "batch pending job_id=%s poll_count=%s",
@@ -407,27 +428,51 @@ class _PrefetchWorker:
 
                 rows: list[dict[str, Any]] = decoded
                 batch = tensorize_rows(rows)
-                batch_index = getattr(next_resp, "batch_index", -1)
 
-                self._put_item(
-                    _BatchItem(
-                        batch=batch,
-                        job_id=job_id,
-                        batch_id=handle.batch_id,
-                        batch_index=batch_index,
-                    )
+                batch_index = next_resp.batch_index if next_resp.has_batch_index else -1
+
+                # Attach planner-side metadata even if worker payload omitted it.
+                batch["batch_id"] = handle.batch_id
+                batch["batch_index"] = batch_index
+                batch["job_id"] = job_id
+                batch.setdefault("epoch", cfg.epoch)
+                batch.setdefault("rank", cfg.rank)
+                batch["batch_size"] = int(batch.get("batch_size", len(rows)))
+
+                planner_client.commit_batch(
+                    job_id=job_id,
+                    batch_id=handle.batch_id,
+                    batch_index=batch_index,
+                    timeout_seconds=cfg.planner_timeout_seconds,
                 )
 
-            # If stop was requested before natural completion, signal end.
-            if job_id:
-                self._put_item(_EndItem(job_id=job_id, completed_normally=False))
+                self._put_item(_BatchItem(batch=batch))
 
         except BaseException as exc:
             LOGGER.exception("BatchFlow prefetch worker failed")
             self._put_item(_ErrorItem(error=exc))
         finally:
-            worker_fetch_client.close()
-            planner_client.close()
+            try:
+                if job_id:
+                    planner_client.close_job(
+                        job_id=job_id,
+                        reason=(
+                            "torch iterable dataset closed"
+                            if not completed_normally
+                            else "torch job completed"
+                        ),
+                        status=(
+                            batchflow_pb2.JOB_STATUS_CANCELLED
+                            if not completed_normally
+                            else batchflow_pb2.JOB_STATUS_COMPLETED
+                        ),
+                        timeout_seconds=self.config.planner_timeout_seconds,
+                    )
+            except Exception:
+                LOGGER.exception("failed to close BatchFlow job job_id=%s", job_id)
+            finally:
+                worker_fetch_client.close()
+                planner_client.close()
 
 
 class BatchFlowIterableDataset(IterableDataset):
@@ -437,16 +482,28 @@ class BatchFlowIterableDataset(IterableDataset):
     Important:
       - This dataset yields FULL BATCHES, not individual samples.
       - Use DataLoader(..., batch_size=None, num_workers=0).
-      - Batches are prefetched by a background thread in-process.
-      - Batch commit happens in the consumer thread, after the batch has been
-        yielded to the training loop.
+      - Background prefetch is handled internally.
     """
 
-    def __init__(self, config: BatchFlowTorchConfig) -> None:
+    def __init__(
+        self,
+        config: BatchFlowTorchConfig,
+        *,
+        prefetch_batches: Optional[int] = None,
+        queue_get_timeout_seconds: Optional[float] = None,
+    ) -> None:
         super().__init__()
         self.config = config
+        self.prefetch_batches = (
+            config.prefetch_batches if prefetch_batches is None else prefetch_batches
+        )
+        self.queue_get_timeout_seconds = (
+            config.queue_get_timeout_seconds
+            if queue_get_timeout_seconds is None
+            else queue_get_timeout_seconds
+        )
 
-    def __iter__(self) -> Iterator[dict[str, Any]]:
+    def __iter__(self):
         worker_info = get_worker_info()
         if worker_info is not None:
             raise RuntimeError(
@@ -454,79 +511,31 @@ class BatchFlowIterableDataset(IterableDataset):
                 "DataLoader(..., batch_size=None, num_workers=0)"
             )
 
-        prefetcher = _PrefetchWorker(self.config)
-        commit_client = PlannerGrpcClient(self.config.planner_addr)
-        commit_client.connect()
-
+        prefetcher = _PrefetchWorker(
+            self.config,
+            prefetch_batches=self.prefetch_batches,
+        )
         prefetcher.start()
-
-        last_delivered: Optional[tuple[str, str, int]] = None
-        finished_normally = False
-        close_job_id: Optional[str] = None
 
         try:
             while True:
-                # Commit the previously yielded batch before blocking for the next.
-                if last_delivered is not None:
-                    job_id, batch_id, batch_index = last_delivered
-                    commit_client.commit_batch(
-                        job_id=job_id,
-                        batch_id=batch_id,
-                        batch_index=batch_index,
-                        timeout_seconds=self.config.planner_timeout_seconds,
-                    )
-                    last_delivered = None
-
                 try:
                     item = prefetcher.get_item(
-                        timeout_seconds=self.config.queue_get_timeout_seconds
+                        timeout_seconds=self.queue_get_timeout_seconds
                     )
                 except queue.Empty:
                     continue
 
                 if isinstance(item, _BatchItem):
-                    close_job_id = item.job_id
-                    last_delivered = (item.job_id, item.batch_id, item.batch_index)
                     yield item.batch
                     continue
 
                 if isinstance(item, _EndItem):
-                    close_job_id = item.job_id
-                    finished_normally = item.completed_normally
                     break
 
                 if isinstance(item, _ErrorItem):
                     raise item.error
 
                 raise RuntimeError(f"unexpected queue item type: {type(item).__name__}")
-
-            # If iteration reached natural end, commit the final delivered batch.
-            if finished_normally and last_delivered is not None:
-                job_id, batch_id, batch_index = last_delivered
-                commit_client.commit_batch(
-                    job_id=job_id,
-                    batch_id=batch_id,
-                    batch_index=batch_index,
-                    timeout_seconds=self.config.planner_timeout_seconds,
-                )
-                last_delivered = None
-
         finally:
-            try:
-                if close_job_id is None:
-                    close_job_id = prefetcher.job_id
-
-                if close_job_id:
-                    commit_client.close_job(
-                        job_id=close_job_id,
-                        reason="torch iterable dataset completed"
-                        if finished_normally
-                        else "torch iterable dataset closed early",
-                        status=batchflow_pb2.JOB_STATUS_COMPLETED
-                        if finished_normally
-                        else batchflow_pb2.JOB_STATUS_CANCELLED,
-                        timeout_seconds=self.config.planner_timeout_seconds,
-                    )
-            finally:
-                prefetcher.stop()
-                commit_client.close()
+            prefetcher.stop()

@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 import grpc
 
 from batchflow.cache.local_store import LocalCacheStore
-from batchflow.common.models import StorageClass
+from batchflow.common.types import StorageClass
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.worker.grpc")
@@ -187,10 +187,6 @@ class WorkerRuntime:
 
         self._data_server: Optional[grpc.Server] = None
 
-    # -------------------------------------------------------------------------
-    # Lifecycle
-    # -------------------------------------------------------------------------
-
     def start(self) -> None:
         self._start_data_plane_server()
 
@@ -198,7 +194,7 @@ class WorkerRuntime:
         self.planner_client.register_worker(
             worker_id=self.config.worker_id,
             hostname=self.config.hostname,
-            capabilities=self.config.capabilities or ["jsonl", "local-cache", "grpc-fetch"],
+            capabilities=self.config.capabilities or ["image", "jsonl", "local-cache", "grpc-fetch"],
             metadata={
                 "fetch_host": self.config.fetch_host,
                 "fetch_port": str(self.config.fetch_port),
@@ -233,8 +229,8 @@ class WorkerRuntime:
         server = grpc.server(
             futures.ThreadPoolExecutor(max_workers=8),
             options=[
-                ("grpc.max_send_message_length", 64 * 1024 * 1024),
-                ("grpc.max_receive_message_length", 64 * 1024 * 1024),
+                ("grpc.max_send_message_length", 256 * 1024 * 1024),
+                ("grpc.max_receive_message_length", 256 * 1024 * 1024),
             ],
         )
         batchflow_pb2_grpc.add_WorkerDataServiceServicer_to_server(
@@ -245,10 +241,6 @@ class WorkerRuntime:
         server.add_insecure_port(bind_addr)
         server.start()
         self._data_server = server
-
-    # -------------------------------------------------------------------------
-    # Main loop
-    # -------------------------------------------------------------------------
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -350,9 +342,8 @@ class WorkerRuntime:
             self.planner_client.heartbeat_worker(self.config.worker_id)
             self._last_heartbeat = now
 
-    # -------------------------------------------------------------------------
-    # Materialization
-    # -------------------------------------------------------------------------
+    def _proto_kv_to_dict(self, items) -> Dict[str, str]:
+        return {kv.key: kv.value for kv in items}
 
     def _materialize_payload(self, spec: batchflow_pb2.BatchSpec) -> bytes:
         if self.config.records_per_second > 0:
@@ -360,7 +351,15 @@ class WorkerRuntime:
             time.sleep(simulated_delay)
 
         rows: list[Dict[str, Any]] = []
+
         for sample in spec.ordered_samples:
+            sample_meta = self._proto_kv_to_dict(sample.metadata)
+
+            if str(sample.source_uri).startswith("s3://") and sample_meta.get("format") == "image":
+                rows.append(self._load_image_sample_from_s3_proto(sample, sample_meta))
+                continue
+
+            # Existing synthetic/demo path
             try:
                 shard_num = int(sample.shard_id.split("-")[-1])
             except Exception:
@@ -384,6 +383,38 @@ class WorkerRuntime:
             )
 
         return json.dumps(rows, separators=(",", ":")).encode("utf-8")
+
+    def _load_image_sample_from_s3_proto(self, sample, sample_meta: Dict[str, str]) -> Dict[str, Any]:
+        from io import BytesIO
+
+        from PIL import Image
+
+        from batchflow.common.s3io import read_s3_bytes
+
+        raw = read_s3_bytes(sample.source_uri)
+        img = Image.open(BytesIO(raw)).convert("RGB")
+        img = img.resize((224, 224))
+
+        pixel_data = list(img.getdata())
+        width, height = img.size
+
+        image_rows = []
+        idx = 0
+        for _ in range(height):
+            row = []
+            for _ in range(width):
+                r, g, b = pixel_data[idx]
+                row.append([int(r), int(g), int(b)])
+                idx += 1
+            image_rows.append(row)
+
+        return {
+            "sample_id": sample.sample_id,
+            "image": image_rows,
+            "label": int(sample_meta["label"]),
+            "class_name": sample_meta.get("class_name", ""),
+            "source_uri": sample.source_uri,
+        }
 
 
 def _storage_class_proto_to_model(value: int):

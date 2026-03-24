@@ -5,7 +5,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from batchflow.planner.batch_planner import RollingBatchPlanner, build_demo_manifest
+from batchflow.planner.batch_planner import RollingBatchPlanner
+from batchflow.planner.manifest_builder import build_demo_manifest
 from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.planner.service import PlannerService
 from batchflow.planner.store import PlannerStore
