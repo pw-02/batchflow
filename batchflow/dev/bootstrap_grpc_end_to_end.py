@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import tempfile
 import time
 from pathlib import Path
 
@@ -27,7 +26,7 @@ def main() -> None:
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=8,
-            reusable_reuse_threshold=10.0,  # mostly transient in demo
+            reusable_reuse_threshold=10.0,
         )
     )
     planner_service = PlannerService(
@@ -49,13 +48,24 @@ def main() -> None:
     logging.getLogger("batchflow.dev").info("planner gRPC server started at %s", planner_addr)
 
     # cache_root = Path(tempfile.gettempdir()) / "batchflow_dev_cache_grpc"
-    cache_root = Path("C:/Users/pw/projects/BatchFlow/tmp") / "batchflow_dev_cache_grpc"
-
+    cache_root = Path("tmp/batchflow_dev_cache_grpc") 
     cache_root.mkdir(parents=True, exist_ok=True)
 
     workers = [
-        make_default_worker(planner_addr=planner_addr, cache_root=str(cache_root), worker_id="worker-a"),
-        make_default_worker(planner_addr=planner_addr, cache_root=str(cache_root), worker_id="worker-b"),
+        make_default_worker(
+            planner_addr=planner_addr,
+            cache_root=str(cache_root),
+            worker_id="worker-a",
+            fetch_host="127.0.0.1",
+            fetch_port=60061,
+        ),
+        make_default_worker(
+            planner_addr=planner_addr,
+            cache_root=str(cache_root),
+            worker_id="worker-b",
+            fetch_host="127.0.0.1",
+            fetch_port=60062,
+        ),
     ]
 
     for worker in workers:
@@ -65,7 +75,6 @@ def main() -> None:
 
     trainer = make_default_trainer(
         planner_addr=planner_addr,
-        cache_root=str(cache_root),
         job_id="demo-job-1",
     )
 

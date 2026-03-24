@@ -16,6 +16,10 @@ service PlannerService {
   rpc FailMaterializationTask(FailMaterializationTaskRequest) returns (FailMaterializationTaskResponse);
 }
 
+service WorkerDataService {
+  rpc FetchBatch(FetchBatchRequest) returns (FetchBatchResponse);
+}
+
 message KeyValue {
   string key = 1;
   string value = 2;
@@ -198,4 +202,15 @@ message FailMaterializationTaskRequest {
 message FailMaterializationTaskResponse {
   string task_id = 1;
   string reason = 2;
+}
+
+message FetchBatchRequest {
+  string key = 1;
+  StorageClass storage_class = 2;
+}
+
+message FetchBatchResponse {
+  string key = 1;
+  StorageClass storage_class = 2;
+  bytes payload = 3;
 }

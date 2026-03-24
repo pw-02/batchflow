@@ -9,7 +9,6 @@ from typing import Any, Optional
 
 import grpc
 
-from batchflow.cache.local_store import LocalCacheStore
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.trainer.grpc")
@@ -101,27 +100,61 @@ class PlannerGrpcClient:
         )
 
 
+class WorkerFetchClient:
+    def __init__(self) -> None:
+        self._channels: dict[str, grpc.Channel] = {}
+        self._stubs: dict[str, batchflow_pb2_grpc.WorkerDataServiceStub] = {}
+
+    def fetch_batch(
+        self,
+        *,
+        host: str,
+        port: int,
+        key: str,
+        storage_class: int,
+    ) -> bytes:
+        addr = f"{host}:{port}"
+        stub = self._get_stub(addr)
+
+        resp = stub.FetchBatch(
+            batchflow_pb2.FetchBatchRequest(
+                key=key,
+                storage_class=storage_class,
+            )
+        )
+        return resp.payload
+
+    def close(self) -> None:
+        for channel in self._channels.values():
+            channel.close()
+        self._channels.clear()
+        self._stubs.clear()
+
+    def _get_stub(self, addr: str) -> batchflow_pb2_grpc.WorkerDataServiceStub:
+        if addr not in self._stubs:
+            channel = grpc.insecure_channel(
+                addr,
+                options=[
+                    ("grpc.max_send_message_length", 64 * 1024 * 1024),
+                    ("grpc.max_receive_message_length", 64 * 1024 * 1024),
+                ],
+            )
+            self._channels[addr] = channel
+            self._stubs[addr] = batchflow_pb2_grpc.WorkerDataServiceStub(channel)
+        return self._stubs[addr]
+
+
 class TrainerClient:
-    """
-    gRPC trainer client for planner-centric BatchFlow.
-
-    Flow:
-      - OpenJob over gRPC
-      - repeatedly GetNextBatch over gRPC
-      - fetch payload from storage path
-      - CommitBatch over gRPC
-    """
-
     def __init__(
         self,
         *,
         config: TrainerConfig,
         planner_client: PlannerGrpcClient,
-        cache_store: LocalCacheStore,
+        worker_fetch_client: WorkerFetchClient,
     ) -> None:
         self.config = config
         self.planner_client = planner_client
-        self.cache_store = cache_store
+        self.worker_fetch_client = worker_fetch_client
 
     def start(self) -> None:
         self.planner_client.connect()
@@ -157,7 +190,7 @@ class TrainerClient:
                     batchflow_pb2.DELIVERY_MODE_CACHE,
                     batchflow_pb2.DELIVERY_MODE_TRANSIENT,
                 ):
-                    rows = self._fetch_rows(handle.location)
+                    rows = self._fetch_rows_via_worker(handle)
 
                     batch_index = resp.batch_index if resp.has_batch_index else -1
                     LOGGER.info(
@@ -188,8 +221,29 @@ class TrainerClient:
         finally:
             self.stop()
 
-    def _fetch_rows(self, location: str) -> list[dict[str, Any]]:
-        payload = self.cache_store.get_bytes(location)
+    def _fetch_rows_via_worker(self, handle: batchflow_pb2.BatchHandle) -> list[dict[str, Any]]:
+        metadata = {kv.key: kv.value for kv in handle.metadata}
+
+        host = metadata.get("fetch_host")
+        port = metadata.get("fetch_port")
+        key = metadata.get("fetch_key")
+
+        if not host or not port or not key:
+            raise RuntimeError(f"missing worker fetch metadata in handle: {metadata}")
+
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
+            storage_class = batchflow_pb2.STORAGE_CLASS_REUSABLE
+        elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
+            storage_class = batchflow_pb2.STORAGE_CLASS_TRANSIENT
+        else:
+            raise RuntimeError(f"invalid delivery mode for fetch: {handle.delivery_mode}")
+
+        payload = self.worker_fetch_client.fetch_batch(
+            host=host,
+            port=int(port),
+            key=key,
+            storage_class=storage_class,
+        )
         return json.loads(payload.decode("utf-8"))
 
 
@@ -206,21 +260,17 @@ def _delivery_mode_name(value: int) -> str:
 def make_default_trainer(
     *,
     planner_addr: str,
-    cache_root: str,
     job_id: Optional[str] = None,
 ) -> TrainerClient:
-    cache_store = LocalCacheStore(
-        root_dir=cache_root,
-        worker_id="shared-local-store",
-    )
     config = TrainerConfig(
         planner_addr=planner_addr,
         job_id=job_id or f"job-{uuid.uuid4().hex[:8]}",
     )
     planner_client = PlannerGrpcClient(planner_addr=planner_addr)
+    worker_fetch_client = WorkerFetchClient()
 
     return TrainerClient(
         config=config,
         planner_client=planner_client,
-        cache_store=cache_store,
+        worker_fetch_client=worker_fetch_client,
     )

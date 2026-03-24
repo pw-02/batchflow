@@ -6,12 +6,14 @@ import socket
 import threading
 import time
 import uuid
+from concurrent import futures
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import grpc
 
 from batchflow.cache.local_store import LocalCacheStore
+from batchflow.common.models import StorageClass
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.worker.grpc")
@@ -23,6 +25,9 @@ class WorkerConfig:
     planner_addr: str = "127.0.0.1:50051"
     hostname: str = socket.gethostname()
     capabilities: list[str] | None = None
+
+    fetch_host: str = "127.0.0.1"
+    fetch_port: int = 0
 
     poll_interval_seconds: float = 0.5
     heartbeat_interval_seconds: float = 2.0
@@ -131,17 +136,40 @@ class PlannerGrpcClient:
         )
 
 
+class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
+    def __init__(self, cache_store: LocalCacheStore) -> None:
+        self.cache_store = cache_store
+
+    def FetchBatch(self, request, context):
+        try:
+            storage_class = _storage_class_proto_to_model(request.storage_class)
+            key = request.key
+
+            if storage_class == StorageClass.REUSABLE:
+                meta = self.cache_store.get_metadata(key, StorageClass.REUSABLE)
+                if meta is None:
+                    context.abort(grpc.StatusCode.NOT_FOUND, f"reusable batch not found: {key}")
+                payload = self.cache_store.get_bytes(meta["location"])
+            elif storage_class == StorageClass.TRANSIENT:
+                meta = self.cache_store.get_metadata(key, StorageClass.TRANSIENT)
+                if meta is None:
+                    context.abort(grpc.StatusCode.NOT_FOUND, f"transient batch not found: {key}")
+                payload = self.cache_store.get_bytes(meta["location"])
+            else:
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"invalid storage class: {request.storage_class}")
+
+            return batchflow_pb2.FetchBatchResponse(
+                key=key,
+                storage_class=request.storage_class,
+                payload=payload,
+            )
+        except grpc.RpcError:
+            raise
+        except Exception as exc:
+            context.abort(grpc.StatusCode.INTERNAL, str(exc))
+
+
 class WorkerRuntime:
-    """
-    gRPC worker runtime for planner-centric BatchFlow.
-
-    Flow:
-      - poll planner over gRPC
-      - materialize task payload
-      - store payload in local cache
-      - report completion over gRPC
-    """
-
     def __init__(
         self,
         *,
@@ -157,17 +185,24 @@ class WorkerRuntime:
         self._thread: Optional[threading.Thread] = None
         self._last_heartbeat = 0.0
 
+        self._data_server: Optional[grpc.Server] = None
+
     # -------------------------------------------------------------------------
     # Lifecycle
     # -------------------------------------------------------------------------
 
     def start(self) -> None:
+        self._start_data_plane_server()
+
         self.planner_client.connect()
         self.planner_client.register_worker(
             worker_id=self.config.worker_id,
             hostname=self.config.hostname,
-            capabilities=self.config.capabilities or ["jsonl", "local-cache"],
-            metadata={},
+            capabilities=self.config.capabilities or ["jsonl", "local-cache", "grpc-fetch"],
+            metadata={
+                "fetch_host": self.config.fetch_host,
+                "fetch_port": str(self.config.fetch_port),
+            },
         )
 
         self._thread = threading.Thread(
@@ -176,14 +211,40 @@ class WorkerRuntime:
             daemon=True,
         )
         self._thread.start()
-        LOGGER.info("grpc worker started worker_id=%s", self.config.worker_id)
+        LOGGER.info(
+            "grpc worker started worker_id=%s fetch_addr=%s:%s",
+            self.config.worker_id,
+            self.config.fetch_host,
+            self.config.fetch_port,
+        )
 
     def stop(self) -> None:
         self._stop_event.set()
         if self._thread is not None:
             self._thread.join(timeout=5.0)
+
+        if self._data_server is not None:
+            self._data_server.stop(0)
+
         self.planner_client.close()
         LOGGER.info("grpc worker stopped worker_id=%s", self.config.worker_id)
+
+    def _start_data_plane_server(self) -> None:
+        server = grpc.server(
+            futures.ThreadPoolExecutor(max_workers=8),
+            options=[
+                ("grpc.max_send_message_length", 64 * 1024 * 1024),
+                ("grpc.max_receive_message_length", 64 * 1024 * 1024),
+            ],
+        )
+        batchflow_pb2_grpc.add_WorkerDataServiceServicer_to_server(
+            WorkerDataService(self.cache_store),
+            server,
+        )
+        bind_addr = f"{self.config.fetch_host}:{self.config.fetch_port}"
+        server.add_insecure_port(bind_addr)
+        server.start()
+        self._data_server = server
 
     # -------------------------------------------------------------------------
     # Main loop
@@ -218,7 +279,7 @@ class WorkerRuntime:
                 payload = self._materialize_payload(spec)
 
                 if task.storage_class == batchflow_pb2.STORAGE_CLASS_REUSABLE:
-                    location = self.cache_store.put_reusable(
+                    self.cache_store.put_reusable(
                         spec.cache_key,
                         payload,
                         metadata={
@@ -227,9 +288,10 @@ class WorkerRuntime:
                             "batch_index": spec.batch_index,
                         },
                     )
+                    fetch_key = spec.cache_key
                     expires_at_ms = 0
                 elif task.storage_class == batchflow_pb2.STORAGE_CLASS_TRANSIENT:
-                    location = self.cache_store.put_transient(
+                    self.cache_store.put_transient(
                         spec.batch_id,
                         payload,
                         ttl_seconds=self.config.transient_ttl_seconds,
@@ -239,10 +301,8 @@ class WorkerRuntime:
                             "batch_index": spec.batch_index,
                         },
                     )
-                    meta = self.cache_store.get_metadata(
-                        spec.batch_id,
-                        storage_class=_storage_class_proto_to_model(task.storage_class),
-                    )
+                    fetch_key = spec.batch_id
+                    meta = self.cache_store.get_metadata(spec.batch_id, StorageClass.TRANSIENT)
                     expires_at_ms = int(meta["expires_at_ms"]) if meta and meta.get("expires_at_ms") else 0
                 else:
                     raise ValueError(f"unknown storage_class={task.storage_class}")
@@ -250,19 +310,23 @@ class WorkerRuntime:
                 self.planner_client.complete_materialization_task(
                     task_id=task.task_id,
                     worker_id=self.config.worker_id,
-                    location=location,
+                    location=f"grpc://{self.config.fetch_host}:{self.config.fetch_port}",
                     size_bytes=len(payload),
                     storage_class=task.storage_class,
                     expires_at_ms=expires_at_ms,
-                    metadata={},
+                    metadata={
+                        "fetch_host": self.config.fetch_host,
+                        "fetch_port": str(self.config.fetch_port),
+                        "fetch_key": fetch_key,
+                    },
                 )
 
                 LOGGER.info(
-                    "worker_id=%s completed task_id=%s batch_id=%s location=%s",
+                    "worker_id=%s completed task_id=%s batch_id=%s fetch_key=%s",
                     self.config.worker_id,
                     task.task_id,
                     spec.batch_id,
-                    location,
+                    fetch_key,
                 )
 
                 self.cache_store.cleanup_expired_transient()
@@ -291,9 +355,6 @@ class WorkerRuntime:
     # -------------------------------------------------------------------------
 
     def _materialize_payload(self, spec: batchflow_pb2.BatchSpec) -> bytes:
-        """
-        Deterministic synthetic materialization for now.
-        """
         if self.config.records_per_second > 0:
             simulated_delay = len(spec.ordered_samples) / self.config.records_per_second
             time.sleep(simulated_delay)
@@ -326,8 +387,6 @@ class WorkerRuntime:
 
 
 def _storage_class_proto_to_model(value: int):
-    from batchflow.common.models import StorageClass
-
     if value == batchflow_pb2.STORAGE_CLASS_REUSABLE:
         return StorageClass.REUSABLE
     if value == batchflow_pb2.STORAGE_CLASS_TRANSIENT:
@@ -340,12 +399,16 @@ def make_default_worker(
     planner_addr: str,
     cache_root: str,
     worker_id: Optional[str] = None,
+    fetch_host: str = "127.0.0.1",
+    fetch_port: int = 60061,
 ) -> WorkerRuntime:
     worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
     cache_store = LocalCacheStore(root_dir=cache_root, worker_id=worker_id)
     config = WorkerConfig(
         worker_id=worker_id,
         planner_addr=planner_addr,
+        fetch_host=fetch_host,
+        fetch_port=fetch_port,
     )
     planner_client = PlannerGrpcClient(planner_addr=planner_addr)
 

@@ -11,6 +11,7 @@ from batchflow.common.models import (
     CacheEntry,
     CacheStatus,
     DatasetManifest,
+    DeliveryMode,
     JobState,
     MaterializationTask,
     now_ms,
@@ -64,21 +65,18 @@ class TaskState:
         self.failure_reason = reason
 
 
+@dataclass
+class JobMetrics:
+    get_next_batch_calls: int = 0
+    pending_batch_requests: int = 0
+    reusable_hits: int = 0
+    transient_hits: int = 0
+    pending_responses: int = 0
+    materializations: int = 0
+    last_commit_at_ms: Optional[int] = None
+
+
 class PlannerStore:
-    """
-    In-memory metadata store for the planner-centric architecture.
-
-    Owns:
-    - dataset registration
-    - active jobs and cursors
-    - planned batch windows
-    - task queue / task state
-    - cache index metadata
-    - worker liveness and assignments
-
-    Does not own heavy payload bytes.
-    """
-
     def __init__(self) -> None:
         self._lock = threading.RLock()
 
@@ -90,6 +88,7 @@ class PlannerStore:
         self._cache_entries: Dict[str, CacheEntry] = {}
         self._batch_handles: Dict[str, BatchHandle] = {}
         self._workers: Dict[str, WorkerState] = {}
+        self._job_metrics: Dict[str, JobMetrics] = {}
 
     # -------------------------------------------------------------------------
     # Dataset management
@@ -117,6 +116,7 @@ class PlannerStore:
                 raise ValueError(f"job already exists: {job.job_id}")
             self._jobs[job.job_id] = job
             self._planned_batches[job.job_id] = []
+            self._job_metrics[job.job_id] = JobMetrics()
 
     def get_job(self, job_id: str) -> JobState:
         with self._lock:
@@ -127,6 +127,35 @@ class PlannerStore:
     def list_jobs(self) -> List[JobState]:
         with self._lock:
             return list(self._jobs.values())
+
+    def get_job_metrics(self, job_id: str) -> JobMetrics:
+        with self._lock:
+            if job_id not in self._job_metrics:
+                raise KeyError(f"unknown job metrics: {job_id}")
+            return self._job_metrics[job_id]
+
+    def note_get_next_batch_call(self, job_id: str) -> None:
+        with self._lock:
+            metrics = self.get_job_metrics(job_id)
+            metrics.get_next_batch_calls += 1
+            metrics.pending_batch_requests += 1
+
+    def note_batch_handle_served(self, job_id: str, mode: DeliveryMode) -> None:
+        with self._lock:
+            metrics = self.get_job_metrics(job_id)
+            metrics.pending_batch_requests = max(0, metrics.pending_batch_requests - 1)
+
+            if mode == DeliveryMode.CACHE:
+                metrics.reusable_hits += 1
+            elif mode == DeliveryMode.TRANSIENT:
+                metrics.transient_hits += 1
+            elif mode == DeliveryMode.PENDING:
+                metrics.pending_responses += 1
+
+    def note_materialization_completed(self, job_id: str) -> None:
+        with self._lock:
+            metrics = self.get_job_metrics(job_id)
+            metrics.materializations += 1
 
     def set_planned_window(self, job_id: str, specs: List[BatchSpec]) -> None:
         with self._lock:
@@ -151,6 +180,10 @@ class PlannerStore:
         with self._lock:
             job = self.get_job(job_id)
             job.cursor = job.cursor.advance(batch_id=batch_id, batch_index=batch_index)
+
+            metrics = self.get_job_metrics(job_id)
+            metrics.last_commit_at_ms = now_ms()
+
             return job
 
     # -------------------------------------------------------------------------
@@ -206,7 +239,6 @@ class PlannerStore:
             self._tasks[task.task_id] = state
             self._tasks_by_batch_id[task.batch_spec.batch_id] = task.task_id
 
-            # Install a pending cache entry placeholder if absent.
             if task.batch_spec.cache_key not in self._cache_entries:
                 self._cache_entries[task.batch_spec.cache_key] = CacheEntry(
                     cache_key=task.batch_spec.cache_key,
@@ -267,6 +299,8 @@ class PlannerStore:
 
             self._cache_entries[cache_entry.cache_key] = cache_entry
             self._batch_handles[task_state.task.batch_spec.batch_id] = batch_handle
+
+            self.note_materialization_completed(task_state.task.batch_spec.job_id)
             return task_state
 
     def fail_task(self, task_id: str, reason: str) -> TaskState:
