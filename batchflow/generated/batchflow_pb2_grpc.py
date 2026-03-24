@@ -25,7 +25,7 @@ if _version_not_supported:
     )
 
 
-class DataServiceStub(object):
+class PlannerServiceStub(object):
     """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
@@ -34,138 +34,82 @@ class DataServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
-        self.OpenSession = channel.unary_unary(
-                '/batchflow.DataService/OpenSession',
-                request_serializer=batchflow__pb2.OpenSessionRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.OpenSessionResponse.FromString,
+        self.RegisterDataset = channel.unary_unary(
+                '/batchflow.v1.PlannerService/RegisterDataset',
+                request_serializer=batchflow__pb2.RegisterDatasetRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.RegisterDatasetResponse.FromString,
                 _registered_method=True)
-        self.GetSession = channel.unary_unary(
-                '/batchflow.DataService/GetSession',
-                request_serializer=batchflow__pb2.GetSessionRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.GetSessionResponse.FromString,
+        self.OpenJob = channel.unary_unary(
+                '/batchflow.v1.PlannerService/OpenJob',
+                request_serializer=batchflow__pb2.OpenJobRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.OpenJobResponse.FromString,
                 _registered_method=True)
-        self.CheckpointSession = channel.unary_unary(
-                '/batchflow.DataService/CheckpointSession',
-                request_serializer=batchflow__pb2.CheckpointSessionRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.CheckpointSessionResponse.FromString,
+        self.GetNextBatch = channel.unary_unary(
+                '/batchflow.v1.PlannerService/GetNextBatch',
+                request_serializer=batchflow__pb2.GetNextBatchRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.GetNextBatchResponse.FromString,
                 _registered_method=True)
-        self.CloseSession = channel.unary_unary(
-                '/batchflow.DataService/CloseSession',
-                request_serializer=batchflow__pb2.CloseSessionRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.CloseSessionResponse.FromString,
-                _registered_method=True)
-        self.StreamBatches = channel.unary_stream(
-                '/batchflow.DataService/StreamBatches',
-                request_serializer=batchflow__pb2.StreamBatchesRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.BatchEnvelope.FromString,
-                _registered_method=True)
-        self.AckBatch = channel.unary_unary(
-                '/batchflow.DataService/AckBatch',
-                request_serializer=batchflow__pb2.AckBatchRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.AckBatchResponse.FromString,
+        self.CommitBatch = channel.unary_unary(
+                '/batchflow.v1.PlannerService/CommitBatch',
+                request_serializer=batchflow__pb2.CommitBatchRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.CommitBatchResponse.FromString,
                 _registered_method=True)
         self.RegisterWorker = channel.unary_unary(
-                '/batchflow.DataService/RegisterWorker',
+                '/batchflow.v1.PlannerService/RegisterWorker',
                 request_serializer=batchflow__pb2.RegisterWorkerRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.RegisterWorkerResponse.FromString,
                 _registered_method=True)
         self.HeartbeatWorker = channel.unary_unary(
-                '/batchflow.DataService/HeartbeatWorker',
+                '/batchflow.v1.PlannerService/HeartbeatWorker',
                 request_serializer=batchflow__pb2.HeartbeatWorkerRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.HeartbeatWorkerResponse.FromString,
                 _registered_method=True)
-        self.AcquireShardLease = channel.unary_unary(
-                '/batchflow.DataService/AcquireShardLease',
-                request_serializer=batchflow__pb2.AcquireShardLeaseRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.AcquireShardLeaseResponse.FromString,
+        self.PollMaterializationTask = channel.unary_unary(
+                '/batchflow.v1.PlannerService/PollMaterializationTask',
+                request_serializer=batchflow__pb2.PollMaterializationTaskRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.PollMaterializationTaskResponse.FromString,
                 _registered_method=True)
-        self.RenewShardLease = channel.unary_unary(
-                '/batchflow.DataService/RenewShardLease',
-                request_serializer=batchflow__pb2.RenewShardLeaseRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.RenewShardLeaseResponse.FromString,
+        self.CompleteMaterializationTask = channel.unary_unary(
+                '/batchflow.v1.PlannerService/CompleteMaterializationTask',
+                request_serializer=batchflow__pb2.CompleteMaterializationTaskRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.CompleteMaterializationTaskResponse.FromString,
                 _registered_method=True)
-        self.CompleteShardLease = channel.unary_unary(
-                '/batchflow.DataService/CompleteShardLease',
-                request_serializer=batchflow__pb2.CompleteShardLeaseRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.CompleteShardLeaseResponse.FromString,
-                _registered_method=True)
-        self.FailShardLease = channel.unary_unary(
-                '/batchflow.DataService/FailShardLease',
-                request_serializer=batchflow__pb2.FailShardLeaseRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.FailShardLeaseResponse.FromString,
-                _registered_method=True)
-        self.RegisterDataset = channel.unary_unary(
-                '/batchflow.DataService/RegisterDataset',
-                request_serializer=batchflow__pb2.RegisterDatasetRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.RegisterDatasetResponse.FromString,
-                _registered_method=True)
-        self.GetDataset = channel.unary_unary(
-                '/batchflow.DataService/GetDataset',
-                request_serializer=batchflow__pb2.GetDatasetRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.GetDatasetResponse.FromString,
-                _registered_method=True)
-        self.RegisterPipeline = channel.unary_unary(
-                '/batchflow.DataService/RegisterPipeline',
-                request_serializer=batchflow__pb2.RegisterPipelineRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.RegisterPipelineResponse.FromString,
-                _registered_method=True)
-        self.GetPipeline = channel.unary_unary(
-                '/batchflow.DataService/GetPipeline',
-                request_serializer=batchflow__pb2.GetPipelineRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.GetPipelineResponse.FromString,
+        self.FailMaterializationTask = channel.unary_unary(
+                '/batchflow.v1.PlannerService/FailMaterializationTask',
+                request_serializer=batchflow__pb2.FailMaterializationTaskRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.FailMaterializationTaskResponse.FromString,
                 _registered_method=True)
 
 
-class DataServiceServicer(object):
+class PlannerServiceServicer(object):
     """Missing associated documentation comment in .proto file."""
 
-    def OpenSession(self, request, context):
-        """-----------------------------
-        Trainer / client RPCs
-        -----------------------------
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetSession(self, request, context):
+    def RegisterDataset(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def CheckpointSession(self, request, context):
+    def OpenJob(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def CloseSession(self, request, context):
+    def GetNextBatch(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def StreamBatches(self, request, context):
-        """Stream batched payloads for a session/rank.
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def AckBatch(self, request, context):
-        """Optional ack path if you want explicit delivery acknowledgment in addition
-        to checkpointing.
-        """
+    def CommitBatch(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def RegisterWorker(self, request, context):
-        """-----------------------------
-        Worker RPCs
-        -----------------------------
-        """
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -176,89 +120,46 @@ class DataServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def AcquireShardLease(self, request, context):
+    def PollMaterializationTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def RenewShardLease(self, request, context):
+    def CompleteMaterializationTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def CompleteShardLease(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def FailShardLease(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def RegisterDataset(self, request, context):
-        """-----------------------------
-        Dataset / pipeline registration
-        -----------------------------
-        """
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetDataset(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def RegisterPipeline(self, request, context):
-        """Missing associated documentation comment in .proto file."""
-        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
-        context.set_details('Method not implemented!')
-        raise NotImplementedError('Method not implemented!')
-
-    def GetPipeline(self, request, context):
+    def FailMaterializationTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
 
-def add_DataServiceServicer_to_server(servicer, server):
+def add_PlannerServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
-            'OpenSession': grpc.unary_unary_rpc_method_handler(
-                    servicer.OpenSession,
-                    request_deserializer=batchflow__pb2.OpenSessionRequest.FromString,
-                    response_serializer=batchflow__pb2.OpenSessionResponse.SerializeToString,
+            'RegisterDataset': grpc.unary_unary_rpc_method_handler(
+                    servicer.RegisterDataset,
+                    request_deserializer=batchflow__pb2.RegisterDatasetRequest.FromString,
+                    response_serializer=batchflow__pb2.RegisterDatasetResponse.SerializeToString,
             ),
-            'GetSession': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetSession,
-                    request_deserializer=batchflow__pb2.GetSessionRequest.FromString,
-                    response_serializer=batchflow__pb2.GetSessionResponse.SerializeToString,
+            'OpenJob': grpc.unary_unary_rpc_method_handler(
+                    servicer.OpenJob,
+                    request_deserializer=batchflow__pb2.OpenJobRequest.FromString,
+                    response_serializer=batchflow__pb2.OpenJobResponse.SerializeToString,
             ),
-            'CheckpointSession': grpc.unary_unary_rpc_method_handler(
-                    servicer.CheckpointSession,
-                    request_deserializer=batchflow__pb2.CheckpointSessionRequest.FromString,
-                    response_serializer=batchflow__pb2.CheckpointSessionResponse.SerializeToString,
+            'GetNextBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetNextBatch,
+                    request_deserializer=batchflow__pb2.GetNextBatchRequest.FromString,
+                    response_serializer=batchflow__pb2.GetNextBatchResponse.SerializeToString,
             ),
-            'CloseSession': grpc.unary_unary_rpc_method_handler(
-                    servicer.CloseSession,
-                    request_deserializer=batchflow__pb2.CloseSessionRequest.FromString,
-                    response_serializer=batchflow__pb2.CloseSessionResponse.SerializeToString,
-            ),
-            'StreamBatches': grpc.unary_stream_rpc_method_handler(
-                    servicer.StreamBatches,
-                    request_deserializer=batchflow__pb2.StreamBatchesRequest.FromString,
-                    response_serializer=batchflow__pb2.BatchEnvelope.SerializeToString,
-            ),
-            'AckBatch': grpc.unary_unary_rpc_method_handler(
-                    servicer.AckBatch,
-                    request_deserializer=batchflow__pb2.AckBatchRequest.FromString,
-                    response_serializer=batchflow__pb2.AckBatchResponse.SerializeToString,
+            'CommitBatch': grpc.unary_unary_rpc_method_handler(
+                    servicer.CommitBatch,
+                    request_deserializer=batchflow__pb2.CommitBatchRequest.FromString,
+                    response_serializer=batchflow__pb2.CommitBatchResponse.SerializeToString,
             ),
             'RegisterWorker': grpc.unary_unary_rpc_method_handler(
                     servicer.RegisterWorker,
@@ -270,59 +171,34 @@ def add_DataServiceServicer_to_server(servicer, server):
                     request_deserializer=batchflow__pb2.HeartbeatWorkerRequest.FromString,
                     response_serializer=batchflow__pb2.HeartbeatWorkerResponse.SerializeToString,
             ),
-            'AcquireShardLease': grpc.unary_unary_rpc_method_handler(
-                    servicer.AcquireShardLease,
-                    request_deserializer=batchflow__pb2.AcquireShardLeaseRequest.FromString,
-                    response_serializer=batchflow__pb2.AcquireShardLeaseResponse.SerializeToString,
+            'PollMaterializationTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.PollMaterializationTask,
+                    request_deserializer=batchflow__pb2.PollMaterializationTaskRequest.FromString,
+                    response_serializer=batchflow__pb2.PollMaterializationTaskResponse.SerializeToString,
             ),
-            'RenewShardLease': grpc.unary_unary_rpc_method_handler(
-                    servicer.RenewShardLease,
-                    request_deserializer=batchflow__pb2.RenewShardLeaseRequest.FromString,
-                    response_serializer=batchflow__pb2.RenewShardLeaseResponse.SerializeToString,
+            'CompleteMaterializationTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.CompleteMaterializationTask,
+                    request_deserializer=batchflow__pb2.CompleteMaterializationTaskRequest.FromString,
+                    response_serializer=batchflow__pb2.CompleteMaterializationTaskResponse.SerializeToString,
             ),
-            'CompleteShardLease': grpc.unary_unary_rpc_method_handler(
-                    servicer.CompleteShardLease,
-                    request_deserializer=batchflow__pb2.CompleteShardLeaseRequest.FromString,
-                    response_serializer=batchflow__pb2.CompleteShardLeaseResponse.SerializeToString,
-            ),
-            'FailShardLease': grpc.unary_unary_rpc_method_handler(
-                    servicer.FailShardLease,
-                    request_deserializer=batchflow__pb2.FailShardLeaseRequest.FromString,
-                    response_serializer=batchflow__pb2.FailShardLeaseResponse.SerializeToString,
-            ),
-            'RegisterDataset': grpc.unary_unary_rpc_method_handler(
-                    servicer.RegisterDataset,
-                    request_deserializer=batchflow__pb2.RegisterDatasetRequest.FromString,
-                    response_serializer=batchflow__pb2.RegisterDatasetResponse.SerializeToString,
-            ),
-            'GetDataset': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetDataset,
-                    request_deserializer=batchflow__pb2.GetDatasetRequest.FromString,
-                    response_serializer=batchflow__pb2.GetDatasetResponse.SerializeToString,
-            ),
-            'RegisterPipeline': grpc.unary_unary_rpc_method_handler(
-                    servicer.RegisterPipeline,
-                    request_deserializer=batchflow__pb2.RegisterPipelineRequest.FromString,
-                    response_serializer=batchflow__pb2.RegisterPipelineResponse.SerializeToString,
-            ),
-            'GetPipeline': grpc.unary_unary_rpc_method_handler(
-                    servicer.GetPipeline,
-                    request_deserializer=batchflow__pb2.GetPipelineRequest.FromString,
-                    response_serializer=batchflow__pb2.GetPipelineResponse.SerializeToString,
+            'FailMaterializationTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.FailMaterializationTask,
+                    request_deserializer=batchflow__pb2.FailMaterializationTaskRequest.FromString,
+                    response_serializer=batchflow__pb2.FailMaterializationTaskResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'batchflow.DataService', rpc_method_handlers)
+            'batchflow.v1.PlannerService', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('batchflow.DataService', rpc_method_handlers)
+    server.add_registered_method_handlers('batchflow.v1.PlannerService', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
-class DataService(object):
+class PlannerService(object):
     """Missing associated documentation comment in .proto file."""
 
     @staticmethod
-    def OpenSession(request,
+    def RegisterDataset(request,
             target,
             options=(),
             channel_credentials=None,
@@ -335,9 +211,9 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/OpenSession',
-            batchflow__pb2.OpenSessionRequest.SerializeToString,
-            batchflow__pb2.OpenSessionResponse.FromString,
+            '/batchflow.v1.PlannerService/RegisterDataset',
+            batchflow__pb2.RegisterDatasetRequest.SerializeToString,
+            batchflow__pb2.RegisterDatasetResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -349,7 +225,7 @@ class DataService(object):
             _registered_method=True)
 
     @staticmethod
-    def GetSession(request,
+    def OpenJob(request,
             target,
             options=(),
             channel_credentials=None,
@@ -362,9 +238,9 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/GetSession',
-            batchflow__pb2.GetSessionRequest.SerializeToString,
-            batchflow__pb2.GetSessionResponse.FromString,
+            '/batchflow.v1.PlannerService/OpenJob',
+            batchflow__pb2.OpenJobRequest.SerializeToString,
+            batchflow__pb2.OpenJobResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -376,7 +252,7 @@ class DataService(object):
             _registered_method=True)
 
     @staticmethod
-    def CheckpointSession(request,
+    def GetNextBatch(request,
             target,
             options=(),
             channel_credentials=None,
@@ -389,9 +265,9 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/CheckpointSession',
-            batchflow__pb2.CheckpointSessionRequest.SerializeToString,
-            batchflow__pb2.CheckpointSessionResponse.FromString,
+            '/batchflow.v1.PlannerService/GetNextBatch',
+            batchflow__pb2.GetNextBatchRequest.SerializeToString,
+            batchflow__pb2.GetNextBatchResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -403,7 +279,7 @@ class DataService(object):
             _registered_method=True)
 
     @staticmethod
-    def CloseSession(request,
+    def CommitBatch(request,
             target,
             options=(),
             channel_credentials=None,
@@ -416,63 +292,9 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/CloseSession',
-            batchflow__pb2.CloseSessionRequest.SerializeToString,
-            batchflow__pb2.CloseSessionResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def StreamBatches(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_stream(
-            request,
-            target,
-            '/batchflow.DataService/StreamBatches',
-            batchflow__pb2.StreamBatchesRequest.SerializeToString,
-            batchflow__pb2.BatchEnvelope.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def AckBatch(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.DataService/AckBatch',
-            batchflow__pb2.AckBatchRequest.SerializeToString,
-            batchflow__pb2.AckBatchResponse.FromString,
+            '/batchflow.v1.PlannerService/CommitBatch',
+            batchflow__pb2.CommitBatchRequest.SerializeToString,
+            batchflow__pb2.CommitBatchResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -497,7 +319,7 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/RegisterWorker',
+            '/batchflow.v1.PlannerService/RegisterWorker',
             batchflow__pb2.RegisterWorkerRequest.SerializeToString,
             batchflow__pb2.RegisterWorkerResponse.FromString,
             options,
@@ -524,7 +346,7 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/HeartbeatWorker',
+            '/batchflow.v1.PlannerService/HeartbeatWorker',
             batchflow__pb2.HeartbeatWorkerRequest.SerializeToString,
             batchflow__pb2.HeartbeatWorkerResponse.FromString,
             options,
@@ -538,7 +360,7 @@ class DataService(object):
             _registered_method=True)
 
     @staticmethod
-    def AcquireShardLease(request,
+    def PollMaterializationTask(request,
             target,
             options=(),
             channel_credentials=None,
@@ -551,9 +373,9 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/AcquireShardLease',
-            batchflow__pb2.AcquireShardLeaseRequest.SerializeToString,
-            batchflow__pb2.AcquireShardLeaseResponse.FromString,
+            '/batchflow.v1.PlannerService/PollMaterializationTask',
+            batchflow__pb2.PollMaterializationTaskRequest.SerializeToString,
+            batchflow__pb2.PollMaterializationTaskResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -565,7 +387,7 @@ class DataService(object):
             _registered_method=True)
 
     @staticmethod
-    def RenewShardLease(request,
+    def CompleteMaterializationTask(request,
             target,
             options=(),
             channel_credentials=None,
@@ -578,9 +400,9 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/RenewShardLease',
-            batchflow__pb2.RenewShardLeaseRequest.SerializeToString,
-            batchflow__pb2.RenewShardLeaseResponse.FromString,
+            '/batchflow.v1.PlannerService/CompleteMaterializationTask',
+            batchflow__pb2.CompleteMaterializationTaskRequest.SerializeToString,
+            batchflow__pb2.CompleteMaterializationTaskResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -592,7 +414,7 @@ class DataService(object):
             _registered_method=True)
 
     @staticmethod
-    def CompleteShardLease(request,
+    def FailMaterializationTask(request,
             target,
             options=(),
             channel_credentials=None,
@@ -605,144 +427,9 @@ class DataService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.DataService/CompleteShardLease',
-            batchflow__pb2.CompleteShardLeaseRequest.SerializeToString,
-            batchflow__pb2.CompleteShardLeaseResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def FailShardLease(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.DataService/FailShardLease',
-            batchflow__pb2.FailShardLeaseRequest.SerializeToString,
-            batchflow__pb2.FailShardLeaseResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def RegisterDataset(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.DataService/RegisterDataset',
-            batchflow__pb2.RegisterDatasetRequest.SerializeToString,
-            batchflow__pb2.RegisterDatasetResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetDataset(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.DataService/GetDataset',
-            batchflow__pb2.GetDatasetRequest.SerializeToString,
-            batchflow__pb2.GetDatasetResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def RegisterPipeline(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.DataService/RegisterPipeline',
-            batchflow__pb2.RegisterPipelineRequest.SerializeToString,
-            batchflow__pb2.RegisterPipelineResponse.FromString,
-            options,
-            channel_credentials,
-            insecure,
-            call_credentials,
-            compression,
-            wait_for_ready,
-            timeout,
-            metadata,
-            _registered_method=True)
-
-    @staticmethod
-    def GetPipeline(request,
-            target,
-            options=(),
-            channel_credentials=None,
-            call_credentials=None,
-            insecure=False,
-            compression=None,
-            wait_for_ready=None,
-            timeout=None,
-            metadata=None):
-        return grpc.experimental.unary_unary(
-            request,
-            target,
-            '/batchflow.DataService/GetPipeline',
-            batchflow__pb2.GetPipelineRequest.SerializeToString,
-            batchflow__pb2.GetPipelineResponse.FromString,
+            '/batchflow.v1.PlannerService/FailMaterializationTask',
+            batchflow__pb2.FailMaterializationTaskRequest.SerializeToString,
+            batchflow__pb2.FailMaterializationTaskResponse.FromString,
             options,
             channel_credentials,
             insecure,

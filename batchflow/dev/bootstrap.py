@@ -1,93 +1,96 @@
 from __future__ import annotations
 
-import asyncio
 import logging
-import uuid
+import tempfile
+import time
+from pathlib import Path
 
-from batchflow.dispatcher.service import DataService
-from batchflow.dispatcher.store import DispatcherStore
-from batchflow.generated import batchflow_pb2_grpc
-from batchflow.trainer.client import TrainerConfig, run_trainer
-from batchflow.worker.runtime import run_worker_with_local_store
-
-import grpc
-
-
-async def start_dispatcher_server(
-    store: DispatcherStore,
-    host: str = "127.0.0.1",
-    port: int = 50051,
-) -> grpc.aio.Server:
-    server = grpc.aio.server(
-        options=[
-            ("grpc.max_send_message_length", 64 * 1024 * 1024),
-            ("grpc.max_receive_message_length", 64 * 1024 * 1024),
-        ]
-    )
-    batchflow_pb2_grpc.add_DataServiceServicer_to_server(DataService(store), server)
-    server.add_insecure_port(f"{host}:{port}")
-    await server.start()
-    logging.getLogger("batchflow.dev").info(
-        "dispatcher started on %s:%s", host, port
-    )
-    return server
+from batchflow.planner.batch_planner import RollingBatchPlanner, build_demo_manifest
+from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.planner.service import PlannerService
+from batchflow.planner.store import PlannerStore
+from batchflow.trainer.client import make_default_trainer
+from batchflow.worker.runtime import make_default_worker
 
 
-async def main() -> None:
+def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
 
-    host = "127.0.0.1"
-    port = 50051
-    dispatcher_addr = f"{host}:{port}"
+    # -------------------------------------------------------------------------
+    # Shared planner state
+    # -------------------------------------------------------------------------
 
-    store = DispatcherStore(lease_ttl_seconds=30)
-    server = await start_dispatcher_server(store=store, host=host, port=port)
-
-    worker_task = asyncio.create_task(
-        run_worker_with_local_store(
-            store=store,
-            dispatcher_addr=dispatcher_addr,
+    store = PlannerStore()
+    batch_planner = RollingBatchPlanner(lookahead_default=16)
+    scheduler = BatchflowScheduler(
+        SchedulerConfig(
+            lookahead_candidate_window=8,
+            reusable_reuse_threshold=10.0,  # high for demo so most batches become transient
         )
     )
+    planner_service = PlannerService(
+        store=store,
+        batch_planner=batch_planner,
+        scheduler=scheduler,
+    )
 
-    trainer_task = asyncio.create_task(
-        run_trainer(
-            TrainerConfig(
-                dispatcher_addr=dispatcher_addr,
-                dataset_id="demo-dataset",
-                dataset_version="v1",
-                pipeline_id="demo-pipeline",
-                pipeline_version="v1",
-                job_id=f"demo-job-{uuid.uuid4().hex[:8]}",
-                epoch=0,
-                rank=0,
-                world_size=1,
-                seed=123,
-                dataset_uri="memory://demo",
-                dataset_format="jsonl",
-                dataset_shard_count=6,
-                batch_size=4,
-                checkpoint_every_n_batches=2,
-                target_prefetch_batches=8,
-                max_inflight_batches=8,
-            )
-        )
+    # -------------------------------------------------------------------------
+    # Register demo dataset
+    # -------------------------------------------------------------------------
+
+    manifest = build_demo_manifest(
+        dataset_id="demo-dataset",
+        dataset_version="v1",
+        num_shards=6,
+        records_per_shard=12,
+        source_prefix="memory://demo",
+    )
+    planner_service.register_dataset(manifest)
+
+    # -------------------------------------------------------------------------
+    # Shared local cache root
+    # -------------------------------------------------------------------------
+
+    cache_root = Path(tempfile.gettempdir()) / "batchflow_dev_cache"
+    cache_root = Path("C:/Users/pw/projects/BatchFlow/tmp") / "batchflow_dev_cache"
+    cache_root.mkdir(parents=True, exist_ok=True)
+
+    logging.getLogger("batchflow.dev").info("using cache root %s", cache_root)
+
+    # -------------------------------------------------------------------------
+    # Start workers
+    # -------------------------------------------------------------------------
+
+    workers = [
+        make_default_worker(planner_service=planner_service, cache_root=str(cache_root), worker_id="worker-a"),
+        make_default_worker(planner_service=planner_service, cache_root=str(cache_root), worker_id="worker-b"),
+    ]
+
+    for worker in workers:
+        worker.start()
+
+    # Give workers a moment to register.
+    time.sleep(0.5)
+
+    # -------------------------------------------------------------------------
+    # Start trainer
+    # -------------------------------------------------------------------------
+
+    trainer = make_default_trainer(
+        planner_service=planner_service,
+        cache_root=str(cache_root),
+        job_id="demo-job-1",
     )
 
     try:
-        await trainer_task
+        trainer.run_until_done()
     finally:
-        worker_task.cancel()
-        try:
-            await worker_task
-        except asyncio.CancelledError:
-            pass
-
-        await server.stop(grace=1)
+        for worker in workers:
+            worker.stop()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

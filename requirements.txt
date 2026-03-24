@@ -1,7 +1,7 @@
 boto3
 grpcio
 grpcio-tools
-
+pytest
 
 awscli
 hydra-core

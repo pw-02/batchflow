@@ -8,3 +8,4 @@ datasets
 *.log
 simulation_trace.csv
 batch_reuse_distances.csv
+tmp

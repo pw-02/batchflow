@@ -1,89 +1,19 @@
-/*
-python -m grpc_tools.protoc -Ibatchflow/protos --python_out=batchflow/protos --grpc_python_out=batchflow/protos batchflow/protos/batchflow.proto
-*/
-
 syntax = "proto3";
-package batchflow;
 
-import "google/protobuf/timestamp.proto";
+package batchflow.v1;
 
-service DataService {
-  // -----------------------------
-  // Trainer / client RPCs
-  // -----------------------------
-  rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse);
-  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
-  rpc CheckpointSession(CheckpointSessionRequest) returns (CheckpointSessionResponse);
-  rpc CloseSession(CloseSessionRequest) returns (CloseSessionResponse);
+service PlannerService {
+  rpc RegisterDataset(RegisterDatasetRequest) returns (RegisterDatasetResponse);
 
-  // Stream batched payloads for a session/rank.
-  rpc StreamBatches(StreamBatchesRequest) returns (stream BatchEnvelope);
+  rpc OpenJob(OpenJobRequest) returns (OpenJobResponse);
+  rpc GetNextBatch(GetNextBatchRequest) returns (GetNextBatchResponse);
+  rpc CommitBatch(CommitBatchRequest) returns (CommitBatchResponse);
 
-  // Optional ack path if you want explicit delivery acknowledgment in addition
-  // to checkpointing.
-  rpc AckBatch(AckBatchRequest) returns (AckBatchResponse);
-
-  // -----------------------------
-  // Worker RPCs
-  // -----------------------------
   rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse);
   rpc HeartbeatWorker(HeartbeatWorkerRequest) returns (HeartbeatWorkerResponse);
-
-  rpc AcquireShardLease(AcquireShardLeaseRequest) returns (AcquireShardLeaseResponse);
-  rpc RenewShardLease(RenewShardLeaseRequest) returns (RenewShardLeaseResponse);
-  rpc CompleteShardLease(CompleteShardLeaseRequest) returns (CompleteShardLeaseResponse);
-  rpc FailShardLease(FailShardLeaseRequest) returns (FailShardLeaseResponse);
-
-  // -----------------------------
-  // Dataset / pipeline registration
-  // -----------------------------
-  rpc RegisterDataset(RegisterDatasetRequest) returns (RegisterDatasetResponse);
-  rpc GetDataset(GetDatasetRequest) returns (GetDatasetResponse);
-
-  rpc RegisterPipeline(RegisterPipelineRequest) returns (RegisterPipelineResponse);
-  rpc GetPipeline(GetPipelineRequest) returns (GetPipelineResponse);
-}
-
-enum SessionStatus {
-  SESSION_STATUS_UNSPECIFIED = 0;
-  SESSION_STATUS_OPEN = 1;
-  SESSION_STATUS_STREAMING = 2;
-  SESSION_STATUS_DRAINING = 3;
-  SESSION_STATUS_COMPLETED = 4;
-  SESSION_STATUS_FAILED = 5;
-  SESSION_STATUS_CLOSED = 6;
-}
-
-enum WorkerStatus {
-  WORKER_STATUS_UNSPECIFIED = 0;
-  WORKER_STATUS_REGISTERED = 1;
-  WORKER_STATUS_ACTIVE = 2;
-  WORKER_STATUS_DRAINING = 3;
-  WORKER_STATUS_LOST = 4;
-}
-
-enum LeaseStatus {
-  LEASE_STATUS_UNSPECIFIED = 0;
-  LEASE_STATUS_ACQUIRED = 1;
-  LEASE_STATUS_RENEWED = 2;
-  LEASE_STATUS_COMPLETED = 3;
-  LEASE_STATUS_FAILED = 4;
-  LEASE_STATUS_EXPIRED = 5;
-}
-
-enum PayloadFormat {
-  PAYLOAD_FORMAT_UNSPECIFIED = 0;
-  PAYLOAD_FORMAT_RAW_BYTES = 1;
-  PAYLOAD_FORMAT_JSONL = 2;
-  PAYLOAD_FORMAT_MSGPACK = 3;
-  PAYLOAD_FORMAT_ARROW_IPC = 4;
-  PAYLOAD_FORMAT_NUMPY_NPY = 5;
-}
-
-enum DeliverySemantics {
-  DELIVERY_SEMANTICS_UNSPECIFIED = 0;
-  DELIVERY_SEMANTICS_AT_LEAST_ONCE = 1;
-  DELIVERY_SEMANTICS_BEST_EFFORT = 2;
+  rpc PollMaterializationTask(PollMaterializationTaskRequest) returns (PollMaterializationTaskResponse);
+  rpc CompleteMaterializationTask(CompleteMaterializationTaskRequest) returns (CompleteMaterializationTaskResponse);
+  rpc FailMaterializationTask(FailMaterializationTaskRequest) returns (FailMaterializationTaskResponse);
 }
 
 message KeyValue {
@@ -91,365 +21,181 @@ message KeyValue {
   string value = 2;
 }
 
-message DatasetRef {
+enum StorageClass {
+  STORAGE_CLASS_UNSPECIFIED = 0;
+  STORAGE_CLASS_REUSABLE = 1;
+  STORAGE_CLASS_TRANSIENT = 2;
+}
+
+enum DeliveryMode {
+  DELIVERY_MODE_UNSPECIFIED = 0;
+  DELIVERY_MODE_CACHE = 1;
+  DELIVERY_MODE_TRANSIENT = 2;
+  DELIVERY_MODE_PENDING = 3;
+  DELIVERY_MODE_FAILED = 4;
+}
+
+message SampleRef {
+  string sample_id = 1;
+  string shard_id = 2;
+  int64 offset = 3;
+  string source_uri = 4;
+  repeated KeyValue metadata = 5;
+}
+
+message DatasetManifest {
   string dataset_id = 1;
   string dataset_version = 2;
-}
-
-message PipelineRef {
-  string pipeline_id = 1;
-  string pipeline_version = 2;
-}
-
-message SessionSpec {
-  string job_id = 1;
-
-  DatasetRef dataset = 2;
-  PipelineRef pipeline = 3;
-
-  uint32 epoch = 4;
-  uint32 rank = 5;
-  uint32 world_size = 6;
-  uint64 seed = 7;
-
-  DeliverySemantics delivery_semantics = 8;
-
-  // Trainer hints.
-  uint32 max_inflight_batches = 9;
-  uint32 target_prefetch_batches = 10;
-
-  repeated KeyValue tags = 11;
-}
-
-message RecordRange {
-  uint64 start_index = 1;
-  uint64 end_index_exclusive = 2;
-}
-
-message Cursor {
-  string session_id = 1;
-  uint32 epoch = 2;
-  uint32 rank = 3;
-
-  uint64 last_committed_batch_index = 4;
-  string last_committed_batch_id = 5;
-
-  string current_lease_id = 6;
-  string current_shard_id = 7;
-  uint64 shard_record_offset = 8;
-  uint32 attempt = 9;
-
-  google.protobuf.Timestamp updated_at = 10;
-}
-
-message BatchingPolicy {
-  uint32 batch_size = 1;
-  bool drop_last = 2;
-
-  // Optional: token- or byte-budget batching for NLP / variable-size records.
-  uint32 max_tokens_per_batch = 3;
-  uint64 max_bytes_per_batch = 4;
-}
-
-message ShufflePolicy {
-  bool enabled = 1;
-  uint64 seed = 2;
-  uint32 shuffle_buffer_size = 3;
-  bool reshuffle_each_epoch = 4;
-}
-
-message DatasetDescriptor {
-  DatasetRef ref = 1;
-  string uri = 2;
-  string format = 3; // parquet, webdataset, jsonl, tfrecord, etc.
-  uint64 shard_count = 4;
-  repeated KeyValue metadata = 5;
-  google.protobuf.Timestamp created_at = 6;
-}
-
-message PipelineDescriptor {
-  PipelineRef ref = 1;
-  string name = 2;
-  BatchingPolicy batching = 3;
-  ShufflePolicy shuffle = 4;
-  repeated KeyValue metadata = 5;
-  google.protobuf.Timestamp created_at = 6;
-}
-
-message SessionDescriptor {
-  string session_id = 1;
-  SessionSpec spec = 2;
-  SessionStatus status = 3;
-  Cursor cursor = 4;
-  google.protobuf.Timestamp created_at = 5;
-  google.protobuf.Timestamp updated_at = 6;
-}
-
-message WorkerInfo {
-  string worker_id = 1;
-  string hostname = 2;
-  string zone = 3;
-  string version = 4;
-  repeated string capabilities = 5;
-  repeated KeyValue metadata = 6;
-}
-
-message WorkerDescriptor {
-  WorkerInfo info = 1;
-  WorkerStatus status = 2;
-  google.protobuf.Timestamp registered_at = 3;
-  google.protobuf.Timestamp last_heartbeat_at = 4;
-}
-
-message ShardAssignment {
-  string shard_id = 1;
-  string dataset_id = 2;
-  string dataset_version = 3;
-  uint32 rank = 4;
-  RecordRange range = 5;
-  uint64 estimated_records = 6;
-  uint64 estimated_bytes = 7;
-  repeated KeyValue metadata = 8;
-}
-
-message ShardLease {
-  string lease_id = 1;
-  string session_id = 2;
-  string worker_id = 3;
-
-  ShardAssignment assignment = 4;
-
-  uint32 attempt = 5;
-  LeaseStatus status = 6;
-
-  google.protobuf.Timestamp leased_at = 7;
-  google.protobuf.Timestamp expires_at = 8;
-  google.protobuf.Timestamp completed_at = 9;
-
-  // If resuming within a shard, start here.
-  uint64 start_record_offset = 10;
-}
-
-message BatchEnvelope {
-  string batch_id = 1;
-  string session_id = 2;
-
-  uint32 epoch = 3;
-  uint32 rank = 4;
-  uint64 batch_index = 5;
-
-  string lease_id = 6;
-  string shard_id = 7;
-  uint32 attempt = 8;
-
-  uint64 record_count = 9;
-  RecordRange source_range = 10;
-
-  bool is_last_batch_for_lease = 11;
-  bool end_of_session = 12;
-
-  PayloadFormat payload_format = 13;
-  bytes payload = 14;
-
-  Cursor next_cursor = 15;
-
-  google.protobuf.Timestamp emitted_at = 16;
-  repeated KeyValue metadata = 17;
-}
-
-message ErrorDetail {
-  string code = 1;
-  string message = 2;
-  bool retryable = 3;
+  repeated SampleRef samples = 3;
   repeated KeyValue metadata = 4;
 }
 
-// -----------------------------------------------------------------------------
-// Dataset / pipeline registration
-// -----------------------------------------------------------------------------
-
 message RegisterDatasetRequest {
-  DatasetDescriptor dataset = 1;
+  DatasetManifest manifest = 1;
 }
 
 message RegisterDatasetResponse {
-  DatasetDescriptor dataset = 1;
+  string dataset_id = 1;
+  string dataset_version = 2;
+  int64 sample_count = 3;
 }
 
-message GetDatasetRequest {
-  DatasetRef ref = 1;
+message OpenJobRequest {
+  string job_id = 1;
+  string dataset_id = 2;
+  string dataset_version = 3;
+  string pipeline_id = 4;
+  string pipeline_version = 5;
+  int32 epoch = 6;
+  int32 rank = 7;
+  int32 world_size = 8;
+  int32 batch_size = 9;
+  bool drop_last = 10;
+  bool shuffle = 11;
+  int64 seed = 12;
+  int32 lookahead_batches = 13;
+  repeated KeyValue metadata = 14;
 }
 
-message GetDatasetResponse {
-  DatasetDescriptor dataset = 1;
+message OpenJobResponse {
+  string job_id = 1;
+  int32 next_batch_index = 2;
 }
 
-message RegisterPipelineRequest {
-  PipelineDescriptor pipeline = 1;
+message BatchHandle {
+  string batch_id = 1;
+  string cache_key = 2;
+  DeliveryMode delivery_mode = 3;
+  string location = 4;
+  int64 expires_at_ms = 5;
+  repeated KeyValue metadata = 6;
 }
 
-message RegisterPipelineResponse {
-  PipelineDescriptor pipeline = 1;
+message GetNextBatchRequest {
+  string job_id = 1;
 }
 
-message GetPipelineRequest {
-  PipelineRef ref = 1;
+message GetNextBatchResponse {
+  BatchHandle batch_handle = 1;
+  int32 batch_index = 2;
+  bool has_batch_index = 3;
+  bool done = 4;
+  repeated KeyValue metadata = 5;
 }
 
-message GetPipelineResponse {
-  PipelineDescriptor pipeline = 1;
-}
-
-// -----------------------------------------------------------------------------
-// Trainer / client RPCs
-// -----------------------------------------------------------------------------
-
-message OpenSessionRequest {
-  SessionSpec spec = 1;
-
-  // Optional resume cursor for explicit recovery.
-  Cursor resume_from = 2;
-
-  // Optional client metadata.
-  repeated KeyValue metadata = 3;
-}
-
-message OpenSessionResponse {
-  string session_id = 1;
-  SessionSpec accepted_spec = 2;
-  Cursor initial_cursor = 3;
-  SessionStatus status = 4;
-  google.protobuf.Timestamp opened_at = 5;
-}
-
-message GetSessionRequest {
-  string session_id = 1;
-}
-
-message GetSessionResponse {
-  SessionDescriptor session = 1;
-}
-
-message CheckpointSessionRequest {
-  string session_id = 1;
-  Cursor cursor = 2;
-}
-
-message CheckpointSessionResponse {
-  Cursor committed_cursor = 1;
-}
-
-message CloseSessionRequest {
-  string session_id = 1;
-  string reason = 2;
-}
-
-message CloseSessionResponse {
-  string session_id = 1;
-  SessionStatus status = 2;
-  google.protobuf.Timestamp closed_at = 3;
-}
-
-message StreamBatchesRequest {
-  string session_id = 1;
-
-  // Resume stream from a batch index. Usually the client passes the last
-  // committed batch index + 1 when reconnecting.
-  uint64 from_batch_index = 2;
-
-  // Optional limit for debug/test callers.
-  uint64 max_batches = 3;
-}
-
-message AckBatchRequest {
-  string session_id = 1;
+message CommitBatchRequest {
+  string job_id = 1;
   string batch_id = 2;
-  uint64 batch_index = 3;
+  int32 batch_index = 3;
 }
 
-message AckBatchResponse {
-  bool ok = 1;
+message CommitBatchResponse {
+  string job_id = 1;
+  int32 next_batch_index = 2;
+  int32 last_committed_batch_index = 3;
+  string last_committed_batch_id = 4;
 }
-
-// -----------------------------------------------------------------------------
-// Worker RPCs
-// -----------------------------------------------------------------------------
 
 message RegisterWorkerRequest {
-  WorkerInfo info = 1;
+  string worker_id = 1;
+  string hostname = 2;
+  repeated string capabilities = 3;
+  repeated KeyValue metadata = 4;
 }
 
 message RegisterWorkerResponse {
-  WorkerDescriptor worker = 1;
+  string worker_id = 1;
 }
 
 message HeartbeatWorkerRequest {
   string worker_id = 1;
-  repeated string active_lease_ids = 2;
-  uint32 inflight_batches = 3;
-  repeated KeyValue metrics = 4;
 }
 
 message HeartbeatWorkerResponse {
-  WorkerStatus status = 1;
-  google.protobuf.Timestamp next_heartbeat_deadline = 2;
-}
-
-message AcquireShardLeaseRequest {
   string worker_id = 1;
-
-  // Worker can ask for more than one lease, though many systems will start with 1.
-  uint32 max_leases = 2;
-
-  // Optional affinity / filtering.
-  repeated string session_ids = 3;
-  repeated string dataset_ids = 4;
-  repeated string capabilities = 5;
+  int64 last_heartbeat_at_ms = 2;
 }
 
-message AcquireShardLeaseResponse {
-  repeated ShardLease leases = 1;
+message BatchSpec {
+  string batch_id = 1;
+  string cache_key = 2;
+  string job_id = 3;
+  string dataset_id = 4;
+  string dataset_version = 5;
+  string pipeline_id = 6;
+  string pipeline_version = 7;
+  int32 epoch = 8;
+  int32 batch_index = 9;
+  int32 rank = 10;
+  int32 world_size = 11;
+  int32 batch_size = 12;
+  repeated SampleRef ordered_samples = 13;
+  int64 transform_seed = 14;
+  int64 planned_at_ms = 15;
+  repeated KeyValue metadata = 16;
 }
 
-message RenewShardLeaseRequest {
+message MaterializationTask {
+  string task_id = 1;
+  BatchSpec batch_spec = 2;
+  double priority = 3;
+  StorageClass storage_class = 4;
+  int64 created_at_ms = 5;
+  int64 not_before_ms = 6;
+  repeated KeyValue metadata = 7;
+}
+
+message PollMaterializationTaskRequest {
   string worker_id = 1;
-  string lease_id = 2;
-
-  // Progress signal for observability / reclaim.
-  Cursor cursor = 3;
 }
 
-message RenewShardLeaseResponse {
-  ShardLease lease = 1;
+message PollMaterializationTaskResponse {
+  bool has_task = 1;
+  MaterializationTask task = 2;
 }
 
-message CompleteShardLeaseRequest {
-  string worker_id = 1;
-  string lease_id = 2;
-
-  Cursor final_cursor = 3;
-
-  uint64 produced_batches = 4;
-  uint64 produced_records = 5;
+message CompleteMaterializationTaskRequest {
+  string task_id = 1;
+  string worker_id = 2;
+  string location = 3;
+  int64 size_bytes = 4;
+  StorageClass storage_class = 5;
+  int64 expires_at_ms = 6;
+  repeated KeyValue metadata = 7;
 }
 
-message CompleteShardLeaseResponse {
-  bool ok = 1;
-  LeaseStatus status = 2;
+message CompleteMaterializationTaskResponse {
+  string task_id = 1;
+  string batch_id = 2;
 }
 
-message FailShardLeaseRequest {
-  string worker_id = 1;
-  string lease_id = 2;
-
+message FailMaterializationTaskRequest {
+  string task_id = 1;
+  string worker_id = 2;
   string reason = 3;
-  bool retryable = 4;
-
-  Cursor last_cursor = 5;
-  ErrorDetail error = 6;
 }
 
-message FailShardLeaseResponse {
-  bool ok = 1;
-  LeaseStatus status = 2;
+message FailMaterializationTaskResponse {
+  string task_id = 1;
+  string reason = 2;
 }
