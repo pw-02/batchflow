@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
+import threading
 import time
 import uuid
 from dataclasses import dataclass, replace
@@ -38,6 +40,12 @@ class BatchFlowTorchConfig:
     request_poll_interval_seconds: float = 0.2
     fetch_timeout_seconds: Optional[float] = None
     planner_timeout_seconds: Optional[float] = None
+
+    # Local in-process prefetch depth for the dataset iterator.
+    prefetch_batches: int = 4
+
+    # How long the consumer waits when checking the prefetch queue.
+    queue_get_timeout_seconds: float = 0.5
 
 
 class PlannerGrpcClient:
@@ -180,13 +188,6 @@ def _require_row_fields(rows: list[dict[str, Any]], required: tuple[str, ...]) -
 def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """
     Convert worker-produced JSON rows into a PyTorch-friendly batch dict.
-
-    Current synthetic rows contain:
-      - x
-      - x2
-      - label
-      - sample_id
-      - batch metadata
     """
     if not rows:
         return {
@@ -221,27 +222,56 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-class BatchFlowIterableDataset(IterableDataset):
-    """
-    PyTorch IterableDataset wrapper around BatchFlow.
+@dataclass
+class _BatchItem:
+    batch: dict[str, Any]
 
-    Important:
-      - This dataset yields FULL BATCHES, not individual samples.
-      - Use DataLoader(..., batch_size=None, num_workers=0).
-    """
 
+@dataclass
+class _ErrorItem:
+    error: BaseException
+
+
+@dataclass
+class _EndItem:
+    pass
+
+
+class _PrefetchWorker:
     def __init__(self, config: BatchFlowTorchConfig) -> None:
-        super().__init__()
         self.config = config
+        self._queue: queue.Queue[_BatchItem | _ErrorItem | _EndItem] = queue.Queue(
+            maxsize=max(1, config.prefetch_batches)
+        )
+        self._stop_event = threading.Event()
+        self._thread = threading.Thread(
+            target=self._run,
+            name="batchflow-prefetch",
+            daemon=True,
+        )
 
-    def __iter__(self):
-        worker_info = get_worker_info()
-        if worker_info is not None:
-            raise RuntimeError(
-                "BatchFlowIterableDataset must be used with "
-                "DataLoader(..., batch_size=None, num_workers=0)"
-            )
+    def start(self) -> None:
+        self._thread.start()
 
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._thread.join(timeout=5.0)
+
+    def get_item(
+        self,
+        timeout_seconds: float,
+    ) -> _BatchItem | _ErrorItem | _EndItem:
+        return self._queue.get(timeout=timeout_seconds)
+
+    def _put_item(self, item: _BatchItem | _ErrorItem | _EndItem) -> None:
+        while not self._stop_event.is_set():
+            try:
+                self._queue.put(item, timeout=0.2)
+                return
+            except queue.Full:
+                continue
+
+    def _run(self) -> None:
         planner_client = PlannerGrpcClient(self.config.planner_addr)
         worker_fetch_client = WorkerFetchClient()
 
@@ -264,7 +294,7 @@ class BatchFlowIterableDataset(IterableDataset):
 
             pending_polls = 0
 
-            while True:
+            while not self._stop_event.is_set():
                 next_resp = planner_client.get_next_batch(
                     job_id,
                     timeout_seconds=cfg.planner_timeout_seconds,
@@ -272,7 +302,8 @@ class BatchFlowIterableDataset(IterableDataset):
 
                 if next_resp.done:
                     LOGGER.info("BatchFlow dataset done job_id=%s", job_id)
-                    break
+                    self._put_item(_EndItem())
+                    return
 
                 handle = next_resp.batch_handle
 
@@ -349,7 +380,8 @@ class BatchFlowIterableDataset(IterableDataset):
                 rows: list[dict[str, Any]] = decoded
                 batch = tensorize_rows(rows)
 
-                # If your proto field does not support presence, use next_resp.batch_index directly.
+                # Commit before enqueueing, matching the prior semantics:
+                # commit == delivered to trainer-side input pipeline.
                 batch_index = getattr(next_resp, "batch_index", -1)
 
                 planner_client.commit_batch(
@@ -359,8 +391,60 @@ class BatchFlowIterableDataset(IterableDataset):
                     timeout_seconds=cfg.planner_timeout_seconds,
                 )
 
-                yield batch
+                self._put_item(_BatchItem(batch=batch))
 
+        except BaseException as exc:
+            LOGGER.exception("BatchFlow prefetch worker failed")
+            self._put_item(_ErrorItem(error=exc))
         finally:
             worker_fetch_client.close()
             planner_client.close()
+
+
+class BatchFlowIterableDataset(IterableDataset):
+    """
+    PyTorch IterableDataset wrapper around BatchFlow.
+
+    Important:
+      - This dataset yields FULL BATCHES, not individual samples.
+      - Use DataLoader(..., batch_size=None, num_workers=0).
+      - Batches are prefetched by a background thread in-process.
+    """
+
+    def __init__(self, config: BatchFlowTorchConfig) -> None:
+        super().__init__()
+        self.config = config
+
+    def __iter__(self):
+        worker_info = get_worker_info()
+        if worker_info is not None:
+            raise RuntimeError(
+                "BatchFlowIterableDataset must be used with "
+                "DataLoader(..., batch_size=None, num_workers=0)"
+            )
+
+        prefetcher = _PrefetchWorker(self.config)
+        prefetcher.start()
+
+        try:
+            while True:
+                try:
+                    item = prefetcher.get_item(
+                        timeout_seconds=self.config.queue_get_timeout_seconds
+                    )
+                except queue.Empty:
+                    continue
+
+                if isinstance(item, _BatchItem):
+                    yield item.batch
+                    continue
+
+                if isinstance(item, _EndItem):
+                    break
+
+                if isinstance(item, _ErrorItem):
+                    raise item.error
+
+                raise RuntimeError(f"unexpected queue item type: {type(item).__name__}")
+        finally:
+            prefetcher.stop()

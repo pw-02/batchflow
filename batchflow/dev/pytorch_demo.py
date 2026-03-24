@@ -37,6 +37,7 @@ def main() -> None:
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
 
+    logger = logging.getLogger("batchflow.demo")
     planner_addr = "127.0.0.1:50051"
 
     # -------------------------------------------------------------------------
@@ -69,7 +70,7 @@ def main() -> None:
     planner_service.register_dataset(manifest)
 
     server = serve_grpc(planner_service, host="127.0.0.1", port=50051)
-    logging.getLogger("batchflow.demo").info("planner gRPC server started at %s", planner_addr)
+    logger.info("planner gRPC server started at %s", planner_addr)
 
     # -------------------------------------------------------------------------
     # Start workers
@@ -118,13 +119,17 @@ def main() -> None:
             batch_size=4,
             lookahead_batches=16,
             request_poll_interval_seconds=0.05,
+            planner_timeout_seconds=5.0,
+            fetch_timeout_seconds=5.0,
+            prefetch_batches=4,
+            queue_get_timeout_seconds=0.5,
         )
     )
 
     loader = DataLoader(
         dataset,
-        batch_size=None,   # IMPORTANT: BatchFlow already yields batches
-        num_workers=0,     # IMPORTANT: start simple; let BatchFlow own concurrency
+        batch_size=None,  # BatchFlow already yields complete batches
+        num_workers=0,    # Keep this at 0; dataset now does background prefetch internally
     )
 
     model = TinyModel()
@@ -136,8 +141,13 @@ def main() -> None:
     # -------------------------------------------------------------------------
 
     try:
+        model.train()
+
         for step, batch in enumerate(loader):
-            x = torch.stack([batch["x"].float(), batch["x2"].float()], dim=1)
+            x = torch.stack(
+                [batch["x"].float(), batch["x2"].float()],
+                dim=1,
+            )
             y = batch["label"].long()
 
             logits = model(x)
@@ -147,7 +157,7 @@ def main() -> None:
             loss.backward()
             optimizer.step()
 
-            logging.getLogger("batchflow.demo").info(
+            logger.info(
                 "step=%s batch_index=%s batch_size=%s loss=%.4f",
                 step,
                 batch["batch_index"],
