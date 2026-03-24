@@ -99,6 +99,22 @@ class PlannerGrpcClient:
             )
         )
 
+    def close_job(
+        self,
+        *,
+        job_id: str,
+        reason: str = "trainer closed job",
+        status: int = batchflow_pb2.JOB_STATUS_CANCELLED,
+    ) -> batchflow_pb2.CloseJobResponse:
+        assert self.stub is not None
+        return self.stub.CloseJob(
+            batchflow_pb2.CloseJobRequest(
+                job_id=job_id,
+                reason=reason,
+                status=status,
+            )
+        )
+
 
 class WorkerFetchClient:
     def __init__(self) -> None:
@@ -155,6 +171,7 @@ class TrainerClient:
         self.config = config
         self.planner_client = planner_client
         self.worker_fetch_client = worker_fetch_client
+        self._opened_job_id: Optional[str] = None
 
     def start(self) -> None:
         self.planner_client.connect()
@@ -162,17 +179,28 @@ class TrainerClient:
             self.config.job_id = f"job-{uuid.uuid4().hex[:8]}"
 
         resp = self.planner_client.open_job(self.config)
+        self._opened_job_id = resp.job_id
         LOGGER.info(
             "trainer opened job job_id=%s next_batch_index=%s",
             resp.job_id,
             resp.next_batch_index,
         )
 
-    def stop(self) -> None:
-        self.planner_client.close()
+    def stop(self, *, close_job: bool = True, reason: str = "trainer stopped") -> None:
+        try:
+            if close_job and self._opened_job_id:
+                self.planner_client.close_job(
+                    job_id=self._opened_job_id,
+                    reason=reason,
+                    status=batchflow_pb2.JOB_STATUS_CANCELLED,
+                )
+        finally:
+            self.planner_client.close()
+            self.worker_fetch_client.close()
 
     def run_until_done(self) -> None:
         self.start()
+        completed_normally = False
         try:
             while True:
                 resp = self.planner_client.get_next_batch(self.config.job_id)
@@ -180,6 +208,7 @@ class TrainerClient:
 
                 if resp.done:
                     LOGGER.info("trainer finished job_id=%s", self.config.job_id)
+                    completed_normally = True
                     break
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
@@ -219,7 +248,10 @@ class TrainerClient:
 
                 raise RuntimeError(f"unexpected delivery mode={handle.delivery_mode}")
         finally:
-            self.stop()
+            if completed_normally and self._opened_job_id:
+                self.stop(close_job=True, reason="trainer completed job")
+            else:
+                self.stop(close_job=True, reason="trainer interrupted")
 
     def _fetch_rows_via_worker(self, handle: batchflow_pb2.BatchHandle) -> list[dict[str, Any]]:
         metadata = {kv.key: kv.value for kv in handle.metadata}

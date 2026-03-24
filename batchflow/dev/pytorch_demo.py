@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import csv
 import logging
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 import torch
 from torch import nn
@@ -29,6 +31,56 @@ class TinyModel(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
+
+
+class SmoothedMeter:
+    def __init__(self, window_size: int = 20) -> None:
+        self.window_size = window_size
+        self.values: list[float] = []
+
+    def update(self, value: float) -> None:
+        self.values.append(float(value))
+        if len(self.values) > self.window_size:
+            self.values.pop(0)
+
+    @property
+    def avg(self) -> float:
+        if not self.values:
+            return 0.0
+        return sum(self.values) / len(self.values)
+
+
+class CsvLogger:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = self.path.open("w", newline="", encoding="utf-8")
+        self._writer: csv.DictWriter[str] | None = None
+        self._fieldnames: list[str] | None = None
+
+    def log(self, row: dict[str, Any]) -> None:
+        if self._writer is None:
+            self._fieldnames = list(row.keys())
+            self._writer = csv.DictWriter(self._file, fieldnames=self._fieldnames)
+            self._writer.writeheader()
+
+        assert self._fieldnames is not None
+        missing = [name for name in self._fieldnames if name not in row]
+        extra = [name for name in row if name not in self._fieldnames]
+        if missing or extra:
+            raise ValueError(
+                f"CSV row schema mismatch. missing={missing}, extra={extra}, "
+                f"expected={self._fieldnames}, got={list(row.keys())}"
+            )
+
+        self._writer.writerow(row)
+
+    def flush(self) -> None:
+        self._file.flush()
+
+    def close(self) -> None:
+        self._file.flush()
+        self._file.close()
 
 
 def main() -> None:
@@ -108,7 +160,7 @@ def main() -> None:
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
             planner_addr=planner_addr,
-            job_id="torch-demo-job",
+            job_id="",
             dataset_id="demo-dataset",
             dataset_version="v1",
             pipeline_id="demo-pipeline",
@@ -121,20 +173,29 @@ def main() -> None:
             request_poll_interval_seconds=0.05,
             planner_timeout_seconds=5.0,
             fetch_timeout_seconds=5.0,
-            prefetch_batches=4,
+            prefetch_batches=1,
             queue_get_timeout_seconds=0.5,
         )
     )
 
     loader = DataLoader(
         dataset,
-        batch_size=None,  # BatchFlow already yields complete batches
-        num_workers=0,    # Keep this at 0; dataset now does background prefetch internally
+        batch_size=None,
+        num_workers=0,
     )
 
     model = TinyModel()
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     criterion = nn.CrossEntropyLoss()
+
+    data_time_meter = SmoothedMeter(window_size=20)
+    compute_time_meter = SmoothedMeter(window_size=20)
+    step_time_meter = SmoothedMeter(window_size=20)
+    throughput_meter = SmoothedMeter(window_size=20)
+
+    metrics_path = Path("artifacts") / "metrics.csv"
+    csv_logger = CsvLogger(metrics_path)
+    logger.info("writing metrics to %s", metrics_path.resolve())
 
     # -------------------------------------------------------------------------
     # Tiny training loop
@@ -142,8 +203,19 @@ def main() -> None:
 
     try:
         model.train()
+        loader_iter = iter(loader)
+        step = 0
 
-        for step, batch in enumerate(loader):
+        while True:
+            data_start = time.perf_counter()
+            try:
+                batch = next(loader_iter)
+            except StopIteration:
+                break
+            data_time_sec = time.perf_counter() - data_start
+
+            compute_start = time.perf_counter()
+
             x = torch.stack(
                 [batch["x"].float(), batch["x2"].float()],
                 dim=1,
@@ -157,18 +229,70 @@ def main() -> None:
             loss.backward()
             optimizer.step()
 
+            compute_time_sec = time.perf_counter() - compute_start
+            step_time_sec = data_time_sec + compute_time_sec
+            batch_size = int(x.shape[0])
+            samples_per_sec = batch_size / max(step_time_sec, 1e-12)
+            current_lr = float(optimizer.param_groups[0]["lr"])
+
+            data_time_meter.update(data_time_sec)
+            compute_time_meter.update(compute_time_sec)
+            step_time_meter.update(step_time_sec)
+            throughput_meter.update(samples_per_sec)
+
             logger.info(
-                "step=%s batch_index=%s batch_size=%s loss=%.4f",
+                (
+                    "step=%s batch_index=%s batch_size=%s "
+                    "loss=%.4f lr=%.6f "
+                    "data_time=%.4fs compute_time=%.4fs step_time=%.4fs samples_per_sec=%.2f "
+                    "avg_data_time=%.4fs avg_compute_time=%.4fs avg_step_time=%.4fs avg_samples_per_sec=%.2f"
+                ),
                 step,
                 batch["batch_index"],
-                x.shape[0],
+                batch_size,
                 float(loss.item()),
+                current_lr,
+                data_time_sec,
+                compute_time_sec,
+                step_time_sec,
+                samples_per_sec,
+                data_time_meter.avg,
+                compute_time_meter.avg,
+                step_time_meter.avg,
+                throughput_meter.avg,
             )
 
-            if step >= 9:
+            csv_logger.log(
+                {
+                    "timestamp_unix": time.time(),
+                    "step": step,
+                    "epoch": 0,
+                    "batch_index": int(batch["batch_index"]),
+                    "batch_id": str(batch.get("batch_id", "")),
+                    "job_id": str(batch.get("job_id", "")),
+                    "batch_size": batch_size,
+                    "loss": float(loss.item()),
+                    "lr": current_lr,
+                    "data_time_sec": data_time_sec,
+                    "compute_time_sec": compute_time_sec,
+                    "step_time_sec": step_time_sec,
+                    "samples_per_sec": samples_per_sec,
+                    "avg_data_time_sec": data_time_meter.avg,
+                    "avg_compute_time_sec": compute_time_meter.avg,
+                    "avg_step_time_sec": step_time_meter.avg,
+                    "avg_samples_per_sec": throughput_meter.avg,
+                }
+            )
+
+            if step % 10 == 0:
+                csv_logger.flush()
+
+            step += 1
+            if step >= 10:
                 break
 
     finally:
+        csv_logger.close()
         for worker in workers:
             worker.stop()
         server.stop(0)

@@ -33,6 +33,13 @@ class DeliveryMode(str, Enum):
     FAILED = "failed"
 
 
+class JobStatus(str, Enum):
+    OPEN = "open"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    FAILED = "failed"
+
+
 # -----------------------------------------------------------------------------
 # Helpers
 # -----------------------------------------------------------------------------
@@ -58,13 +65,6 @@ def stable_hash(parts: Iterable[Any]) -> str:
 
 @dataclass(frozen=True)
 class SampleRef:
-    """
-    Logical reference to a training sample.
-
-    `sample_id` should be stable across runs for the same dataset version.
-    `source_uri`, `shard_id`, and `offset` allow workers to retrieve the sample.
-    """
-
     sample_id: str
     shard_id: str
     offset: int
@@ -74,13 +74,6 @@ class SampleRef:
 
 @dataclass(frozen=True)
 class DatasetManifest:
-    """
-    Immutable description of the dataset view used by planning.
-
-    For a first implementation we keep the manifest flat as a list of samples.
-    A later version can replace this with shard/range-based manifests.
-    """
-
     dataset_id: str
     dataset_version: str
     samples: List[SampleRef]
@@ -97,14 +90,6 @@ class DatasetManifest:
 
 @dataclass(frozen=True)
 class BatchSpec:
-    """
-    Deterministic description of a batch.
-
-    This is the key abstraction in the planner-centric design:
-    it defines *what* batch should exist without requiring it to be materialized
-    yet. Workers turn BatchSpec -> payload.
-    """
-
     batch_id: str
     cache_key: str
     job_id: str
@@ -141,13 +126,6 @@ class BatchSpec:
 
 @dataclass(frozen=True)
 class MaterializationTask:
-    """
-    Work unit handed to a worker.
-
-    Workers pull these tasks from the dispatcher/planner and materialize the
-    corresponding BatchSpec into reusable cache or transient staging.
-    """
-
     task_id: str
     batch_spec: BatchSpec
     priority: float
@@ -159,13 +137,6 @@ class MaterializationTask:
 
 @dataclass
 class CacheEntry:
-    """
-    Global metadata for a materialized object.
-
-    The dispatcher tracks CacheEntry metadata, while the actual bytes live in
-    worker-local storage, shared storage, or transient staging.
-    """
-
     cache_key: str
     status: CacheStatus
     storage_class: StorageClass
@@ -196,10 +167,6 @@ class CacheEntry:
 
 @dataclass(frozen=True)
 class JobCursor:
-    """
-    Tracks a trainer's committed progress through planned batches.
-    """
-
     job_id: str
     epoch: int
     rank: int
@@ -220,10 +187,6 @@ class JobCursor:
 
 @dataclass
 class JobState:
-    """
-    Planner-side view of an active training job.
-    """
-
     job_id: str
     dataset_id: str
     dataset_version: str
@@ -238,6 +201,8 @@ class JobState:
     seed: int = 0
     lookahead_batches: int = 32
     cursor: JobCursor = field(default_factory=lambda: JobCursor(job_id="", epoch=0, rank=0))
+    status: JobStatus = JobStatus.OPEN
+    closed_reason: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -274,18 +239,14 @@ class JobState:
             seed=seed,
             lookahead_batches=lookahead_batches,
             cursor=JobCursor(job_id=job_id, epoch=epoch, rank=rank),
+            status=JobStatus.OPEN,
+            closed_reason="",
             metadata=metadata or {},
         )
 
 
 @dataclass(frozen=True)
 class BatchHandle:
-    """
-    Dispatcher response metadata for the next batch.
-
-    `location` points at the payload. For pending batches, it may be empty.
-    """
-
     batch_id: str
     cache_key: str
     delivery_mode: DeliveryMode

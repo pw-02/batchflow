@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import grpc
-from typing import Dict, List, Optional
+from concurrent import futures
+from typing import Dict, List
 
 from batchflow.common.models import (
     BatchHandle,
     DatasetManifest,
     DeliveryMode,
+    JobStatus,
     SampleRef,
     StorageClass,
 )
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 from batchflow.planner.service import (
+    CloseJobRequest,
     CommitBatchRequest,
     CompleteTaskRequest,
     FailTaskRequest,
@@ -20,11 +23,6 @@ from batchflow.planner.service import (
     PlannerService,
     PollTaskRequest,
 )
-
-
-# -----------------------------------------------------------------------------
-# Conversion helpers
-# -----------------------------------------------------------------------------
 
 
 def _kv_list_to_dict(items) -> Dict[str, str]:
@@ -63,6 +61,30 @@ def _model_delivery_mode_to_proto(value: DeliveryMode) -> int:
     if value == DeliveryMode.FAILED:
         return batchflow_pb2.DELIVERY_MODE_FAILED
     return batchflow_pb2.DELIVERY_MODE_UNSPECIFIED
+
+
+def _proto_job_status_to_model(value: int) -> JobStatus:
+    if value == batchflow_pb2.JOB_STATUS_OPEN:
+        return JobStatus.OPEN
+    if value == batchflow_pb2.JOB_STATUS_COMPLETED:
+        return JobStatus.COMPLETED
+    if value == batchflow_pb2.JOB_STATUS_CANCELLED:
+        return JobStatus.CANCELLED
+    if value == batchflow_pb2.JOB_STATUS_FAILED:
+        return JobStatus.FAILED
+    return JobStatus.CANCELLED
+
+
+def _model_job_status_to_proto(value: JobStatus) -> int:
+    if value == JobStatus.OPEN:
+        return batchflow_pb2.JOB_STATUS_OPEN
+    if value == JobStatus.COMPLETED:
+        return batchflow_pb2.JOB_STATUS_COMPLETED
+    if value == JobStatus.CANCELLED:
+        return batchflow_pb2.JOB_STATUS_CANCELLED
+    if value == JobStatus.FAILED:
+        return batchflow_pb2.JOB_STATUS_FAILED
+    return batchflow_pb2.JOB_STATUS_UNSPECIFIED
 
 
 def _sample_ref_proto_to_model(pb: batchflow_pb2.SampleRef) -> SampleRef:
@@ -139,11 +161,6 @@ def _task_state_model_to_proto(task_state) -> batchflow_pb2.MaterializationTask:
     )
 
 
-# -----------------------------------------------------------------------------
-# gRPC servicer
-# -----------------------------------------------------------------------------
-
-
 class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
     def __init__(self, planner_service: PlannerService) -> None:
         self.planner_service = planner_service
@@ -214,6 +231,23 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
                 next_batch_index=job.cursor.next_batch_index,
                 last_committed_batch_index=job.cursor.last_committed_batch_index,
                 last_committed_batch_id=job.cursor.last_committed_batch_id,
+            )
+        except Exception as exc:
+            context.abort(grpc.StatusCode.INTERNAL, str(exc))
+
+    def CloseJob(self, request, context):
+        try:
+            resp = self.planner_service.close_job(
+                CloseJobRequest(
+                    job_id=request.job_id,
+                    reason=request.reason,
+                    status=_proto_job_status_to_model(request.status),
+                )
+            )
+            return batchflow_pb2.CloseJobResponse(
+                job_id=resp.job_id,
+                status=_model_job_status_to_proto(resp.status),
+                reason=resp.reason,
             )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
@@ -290,12 +324,6 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
 
-
-# -----------------------------------------------------------------------------
-# Server bootstrap
-# -----------------------------------------------------------------------------
-
-from concurrent import futures
 
 def serve_grpc(planner_service: PlannerService, host: str = "127.0.0.1", port: int = 50051):
     server = grpc.server(

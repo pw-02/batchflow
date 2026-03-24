@@ -13,6 +13,7 @@ from batchflow.common.models import (
     DatasetManifest,
     DeliveryMode,
     JobState,
+    JobStatus,
     MaterializationTask,
     now_ms,
 )
@@ -23,6 +24,7 @@ class TaskStatus(str, Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 @dataclass
@@ -61,6 +63,11 @@ class TaskState:
 
     def mark_failed(self, reason: str) -> None:
         self.status = TaskStatus.FAILED
+        self.failed_at_ms = now_ms()
+        self.failure_reason = reason
+
+    def mark_cancelled(self, reason: str) -> None:
+        self.status = TaskStatus.CANCELLED
         self.failed_at_ms = now_ms()
         self.failure_reason = reason
 
@@ -127,6 +134,33 @@ class PlannerStore:
     def list_jobs(self) -> List[JobState]:
         with self._lock:
             return list(self._jobs.values())
+
+    def list_active_jobs(self) -> List[JobState]:
+        with self._lock:
+            return [job for job in self._jobs.values() if job.status == JobStatus.OPEN]
+
+    def is_job_active(self, job_id: str) -> bool:
+        with self._lock:
+            job = self.get_job(job_id)
+            return job.status == JobStatus.OPEN
+
+    def close_job(self, job_id: str, reason: str, status: JobStatus = JobStatus.CANCELLED) -> JobState:
+        with self._lock:
+            job = self.get_job(job_id)
+            if job.status != JobStatus.OPEN:
+                return job
+
+            job.status = status
+            job.closed_reason = reason
+
+            # Cancel all pending tasks for this job. Running tasks may finish.
+            for task_state in self._tasks.values():
+                if task_state.task.batch_spec.job_id != job_id:
+                    continue
+                if task_state.status == TaskStatus.PENDING:
+                    task_state.mark_cancelled(f"job closed: {reason}")
+
+            return job
 
     def get_job_metrics(self, job_id: str) -> JobMetrics:
         with self._lock:
@@ -231,6 +265,11 @@ class PlannerStore:
 
     def create_task(self, task: MaterializationTask) -> TaskState:
         with self._lock:
+            if not self.is_job_active(task.batch_spec.job_id):
+                state = TaskState(task=task)
+                state.mark_cancelled("job is not active")
+                return state
+
             existing = self._tasks_by_batch_id.get(task.batch_spec.batch_id)
             if existing is not None:
                 return self._tasks[existing]
@@ -275,6 +314,10 @@ class PlannerStore:
             worker = self.get_worker(worker_id)
 
             if task_state.status != TaskStatus.PENDING:
+                return task_state
+
+            if not self.is_job_active(task_state.task.batch_spec.job_id):
+                task_state.mark_cancelled("job closed before assignment")
                 return task_state
 
             task_state.mark_running(worker_id)

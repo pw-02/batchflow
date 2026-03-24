@@ -38,36 +38,10 @@ class SchedulerConfig:
 
 
 class BatchflowScheduler:
-    """
-    Policy layer for planner-centric BatchFlow.
-
-    This version adds:
-    - better job urgency estimation
-    - simple cache admission policy
-    - store-backed metrics
-    """
-
     def __init__(self, config: SchedulerConfig | None = None) -> None:
         self.config = config or SchedulerConfig()
 
-    # -------------------------------------------------------------------------
-    # Job urgency / scoring
-    # -------------------------------------------------------------------------
-
     def compute_job_urgency(self, job: JobState, store: PlannerStore) -> float:
-        """
-        Estimate urgency from three signals:
-
-        1. Ready-ahead deficit:
-           how many ready batches are available ahead of the cursor
-        2. Time since last commit:
-           jobs that have not advanced recently are more urgent
-        3. Wait pressure:
-           jobs with many pending get_next_batch requests become more urgent
-
-        This is intentionally simple but much more realistic than just counting
-        ready batches.
-        """
         next_batch_index = job.cursor.next_batch_index
         planned = store.get_planned_window(job.job_id)
 
@@ -83,18 +57,14 @@ class BatchflowScheduler:
         metrics = store.get_job_metrics(job.job_id)
         now = now_ms()
 
-        # If nothing has ever been committed, treat as highly urgent.
         if metrics.last_commit_at_ms is None:
             stall_seconds = 1.0
         else:
             stall_seconds = max(0.0, (now - metrics.last_commit_at_ms) / 1000.0)
 
-        # Bound stall influence so it doesn't explode.
         stall_component = min(stall_seconds, 10.0)
-
         pending_component = float(metrics.pending_batch_requests)
 
-        # Weighted combination.
         urgency = (
             2.0 * float(deficit)
             + 1.0 * stall_component
@@ -103,17 +73,6 @@ class BatchflowScheduler:
         return urgency
 
     def score_batch(self, spec: BatchSpec, job: JobState, store: PlannerStore) -> float:
-        """
-        Higher score => more beneficial to materialize / retain.
-
-        Combines:
-        - urgency of the owning job
-        - proximity to immediate consumption
-        - exact cache availability
-        - estimated reuse
-        - materialization cost
-        - size penalty
-        """
         urgency = self.compute_job_urgency(job, store)
 
         distance = max(0, spec.batch_index - job.cursor.next_batch_index)
@@ -138,15 +97,8 @@ class BatchflowScheduler:
         return score
 
     def estimate_reuse_potential(self, spec: BatchSpec, store: PlannerStore) -> float:
-        """
-        Approximate reuse potential across active jobs.
-
-        Current heuristic:
-        - count compatible jobs using same dataset/pipeline/epoch/batch size
-        - exclude the current job
-        """
         compatible_jobs = 0
-        for job in store.list_jobs():
+        for job in store.list_active_jobs():
             if job.job_id == spec.job_id:
                 continue
             if (
@@ -161,19 +113,15 @@ class BatchflowScheduler:
         return float(compatible_jobs)
 
     def estimate_materialization_cost(self, spec: BatchSpec, store: PlannerStore) -> float:
-        """
-        Simple cost model proportional to batch size for now.
-        """
         return self.config.default_materialization_cost * float(spec.batch_size)
 
     def estimate_size_penalty(self, spec: BatchSpec) -> float:
         return self.config.default_batch_size_penalty * float(spec.batch_size)
 
-    # -------------------------------------------------------------------------
-    # Job-facing selection
-    # -------------------------------------------------------------------------
-
     def choose_next_batch_for_job(self, job_id: str, store: PlannerStore) -> BatchSpec | None:
+        if not store.is_job_active(job_id):
+            return None
+
         job = store.get_job(job_id)
         candidates = store.next_uncommitted_specs(job_id)
         if not candidates:
@@ -187,7 +135,6 @@ class BatchflowScheduler:
     def resolve_batch_handle(self, spec: BatchSpec, store: PlannerStore) -> BatchHandle:
         handle = store.get_batch_handle(spec.batch_id)
         if handle is not None:
-            # Record a cache/two-path delivery hit for visibility.
             store.note_batch_handle_served(
                 spec.job_id,
                 mode=handle.delivery_mode,
@@ -212,11 +159,9 @@ class BatchflowScheduler:
             metadata={},
         )
 
-    # -------------------------------------------------------------------------
-    # Task creation / worker-facing scheduling
-    # -------------------------------------------------------------------------
-
     def should_materialize(self, spec: BatchSpec, store: PlannerStore) -> bool:
+        if not store.is_job_active(spec.job_id):
+            return False
         if store.is_batch_ready(spec.batch_id):
             return False
         if store.is_batch_in_progress(spec.batch_id):
@@ -224,15 +169,6 @@ class BatchflowScheduler:
         return True
 
     def choose_storage_class(self, spec: BatchSpec, store: PlannerStore) -> StorageClass:
-        """
-        Admission control for reusable cache.
-
-        Reusable if:
-        - reuse potential is high enough, OR
-        - materialization cost is high enough and likely worth retaining
-
-        Otherwise transient.
-        """
         reuse = self.estimate_reuse_potential(spec, store)
         cost = self.estimate_materialization_cost(spec, store)
 
@@ -259,20 +195,20 @@ class BatchflowScheduler:
         )
 
     def choose_next_task_for_worker(self, worker_id: str, store: PlannerStore) -> TaskState | None:
-        """
-        Prefer:
-        1. already-created pending tasks, highest priority first
-        2. otherwise synthesize the best next task from active jobs
-        """
         pending = store.list_pending_tasks()
         if pending:
-            pending = sorted(pending, key=lambda t: t.task.priority, reverse=True)
-            return pending[0]
+            pending = [
+                t for t in pending
+                if store.is_job_active(t.task.batch_spec.job_id)
+            ]
+            if pending:
+                pending = sorted(pending, key=lambda t: t.task.priority, reverse=True)
+                return pending[0]
 
         best_spec = None
         best_score = float("-inf")
 
-        for job in store.list_jobs():
+        for job in store.list_active_jobs():
             spec = self.choose_next_batch_for_job(job.job_id, store)
             if spec is None:
                 continue
@@ -289,10 +225,6 @@ class BatchflowScheduler:
 
         task = self.build_task(best_spec, store)
         return store.create_task(task)
-
-    # -------------------------------------------------------------------------
-    # Completion helpers
-    # -------------------------------------------------------------------------
 
     def build_ready_handle(
         self,

@@ -10,6 +10,7 @@ from batchflow.common.models import (
     DatasetManifest,
     DeliveryMode,
     JobState,
+    JobStatus,
     StorageClass,
     now_ms,
 )
@@ -62,6 +63,20 @@ class CommitBatchRequest:
 
 
 @dataclass(frozen=True)
+class CloseJobRequest:
+    job_id: str
+    reason: str = "trainer closed job"
+    status: JobStatus = JobStatus.CANCELLED
+
+
+@dataclass(frozen=True)
+class CloseJobResponse:
+    job_id: str
+    status: JobStatus
+    reason: str
+
+
+@dataclass(frozen=True)
 class PollTaskRequest:
     worker_id: str
 
@@ -85,22 +100,6 @@ class FailTaskRequest:
 
 
 class PlannerService:
-    """
-    Plain Python orchestration layer for the planner-centric BatchFlow design.
-
-    Trainers call:
-    - open_job
-    - get_next_batch
-    - commit_batch
-
-    Workers call:
-    - register_worker
-    - heartbeat_worker
-    - poll_materialization_task
-    - complete_materialization_task
-    - fail_materialization_task
-    """
-
     def __init__(
         self,
         *,
@@ -112,16 +111,8 @@ class PlannerService:
         self.batch_planner = batch_planner or RollingBatchPlanner()
         self.scheduler = scheduler or BatchflowScheduler()
 
-    # -------------------------------------------------------------------------
-    # Dataset registration
-    # -------------------------------------------------------------------------
-
     def register_dataset(self, manifest: DatasetManifest) -> None:
         self.store.register_dataset(manifest)
-
-    # -------------------------------------------------------------------------
-    # Job lifecycle
-    # -------------------------------------------------------------------------
 
     def open_job(self, req: OpenJobRequest) -> OpenJobResponse:
         job = JobState.create(
@@ -147,8 +138,21 @@ class PlannerService:
 
     def get_next_batch(self, req: GetNextBatchRequest) -> GetNextBatchResponse:
         job = self.store.get_job(req.job_id)
+        self.store.note_get_next_batch_call(req.job_id)
 
-        # Keep planning window fresh.
+        if job.status != JobStatus.OPEN:
+            return GetNextBatchResponse(
+                batch_handle=BatchHandle(
+                    batch_id="",
+                    cache_key="",
+                    delivery_mode=DeliveryMode.FAILED,
+                    location="",
+                    metadata={"reason": f"job is not open: {job.status.value}"},
+                ),
+                batch_index=None,
+                metadata={"done": True},
+            )
+
         self._refresh_planned_window(job.job_id)
 
         spec = self.scheduler.choose_next_batch_for_job(req.job_id, self.store)
@@ -167,7 +171,6 @@ class PlannerService:
 
         handle = self.scheduler.resolve_batch_handle(spec, self.store)
 
-        # If pending and unscheduled, try creating a task immediately.
         if handle.delivery_mode == DeliveryMode.PENDING and not self.store.is_batch_in_progress(spec.batch_id):
             if self.scheduler.should_materialize(spec, self.store):
                 task = self.scheduler.build_task(spec, self.store)
@@ -185,9 +188,17 @@ class PlannerService:
         self._refresh_planned_window(req.job_id)
         return job
 
-    # -------------------------------------------------------------------------
-    # Worker lifecycle
-    # -------------------------------------------------------------------------
+    def close_job(self, req: CloseJobRequest) -> CloseJobResponse:
+        job = self.store.close_job(
+            req.job_id,
+            reason=req.reason,
+            status=req.status,
+        )
+        return CloseJobResponse(
+            job_id=job.job_id,
+            status=job.status,
+            reason=job.closed_reason,
+        )
 
     def register_worker(
         self,
@@ -246,12 +257,12 @@ class PlannerService:
     def fail_materialization_task(self, req: FailTaskRequest) -> TaskState:
         return self.store.fail_task(req.task_id, req.reason)
 
-    # -------------------------------------------------------------------------
-    # Internal planner maintenance
-    # -------------------------------------------------------------------------
-
     def _refresh_planned_window(self, job_id: str) -> None:
         job = self.store.get_job(job_id)
+        if job.status != JobStatus.OPEN:
+            self.store.set_planned_window(job_id, [])
+            return
+
         manifest = self.store.get_dataset(job.dataset_id, job.dataset_version)
         specs = self.batch_planner.plan_window(manifest=manifest, job=job)
         self.store.set_planned_window(job_id, specs)
