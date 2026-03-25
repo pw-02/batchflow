@@ -41,6 +41,10 @@ class BatchflowScheduler:
     def __init__(self, config: SchedulerConfig | None = None) -> None:
         self.config = config or SchedulerConfig()
 
+    # -------------------------------------------------------------------------
+    # scoring / planning helpers
+    # -------------------------------------------------------------------------
+
     def compute_job_urgency(self, job: JobState, store: PlannerStore) -> float:
         next_batch_index = job.cursor.next_batch_index
         planned = store.get_planned_window(job.job_id)
@@ -50,6 +54,8 @@ class BatchflowScheduler:
             if spec.batch_index < next_batch_index:
                 continue
             if store.is_batch_ready(spec.batch_id):
+                ready_ahead += 1
+            elif store.is_batch_in_progress(spec.batch_id):
                 ready_ahead += 1
 
         deficit = max(0, self.config.ready_ahead_target - ready_ahead)
@@ -119,6 +125,10 @@ class BatchflowScheduler:
         return self.config.default_batch_size_penalty * float(spec.batch_size)
 
     def choose_next_batch_for_job(self, job_id: str, store: PlannerStore) -> BatchSpec | None:
+        """
+        Keep this method for background planning/maintenance only.
+        It should no longer be called from GetNextBatch.
+        """
         if not store.is_job_active(job_id):
             return None
 
@@ -132,13 +142,16 @@ class BatchflowScheduler:
         scored.sort(key=lambda x: x[0], reverse=True)
         return scored[0][1]
 
+    # -------------------------------------------------------------------------
+    # hot-path lookup only
+    # -------------------------------------------------------------------------
+
     def resolve_batch_handle(self, spec: BatchSpec, store: PlannerStore) -> BatchHandle:
+        """
+        Pure lookup only. No side effects, no metrics mutation, no task creation.
+        """
         handle = store.get_batch_handle(spec.batch_id)
         if handle is not None:
-            store.note_batch_handle_served(
-                spec.job_id,
-                mode=handle.delivery_mode,
-            )
             return handle
 
         task = store.get_task_for_batch(spec.batch_id)
@@ -184,6 +197,10 @@ class BatchflowScheduler:
             metadata={},
         )
 
+    # -------------------------------------------------------------------------
+    # materialization policy
+    # -------------------------------------------------------------------------
+
     def should_materialize(self, spec: BatchSpec, store: PlannerStore) -> bool:
         if not store.is_job_active(spec.job_id):
             return False
@@ -219,37 +236,32 @@ class BatchflowScheduler:
             metadata={},
         )
 
+    # -------------------------------------------------------------------------
+    # worker task assignment
+    # -------------------------------------------------------------------------
+
     def choose_next_task_for_worker(self, worker_id: str, store: PlannerStore) -> TaskState | None:
+        """
+        Only return already-created pending tasks.
+        Task creation is handled by the planner service maintainer loop.
+        """
         pending = store.list_pending_tasks()
-        if pending:
-            pending = [
-                t for t in pending
-                if store.is_job_active(t.task.batch_spec.job_id)
-            ]
-            if pending:
-                pending = sorted(pending, key=lambda t: t.task.priority, reverse=True)
-                return pending[0]
-
-        best_spec = None
-        best_score = float("-inf")
-
-        for job in store.list_active_jobs():
-            spec = self.choose_next_batch_for_job(job.job_id, store)
-            if spec is None:
-                continue
-            if not self.should_materialize(spec, store):
-                continue
-
-            score = self.score_batch(spec, job, store)
-            if score > best_score:
-                best_score = score
-                best_spec = spec
-
-        if best_spec is None:
+        if not pending:
             return None
 
-        task = self.build_task(best_spec, store)
-        return store.create_task(task)
+        pending = [
+            t for t in pending
+            if store.is_job_active(t.task.batch_spec.job_id)
+        ]
+        if not pending:
+            return None
+
+        pending = sorted(pending, key=lambda t: t.task.priority, reverse=True)
+        return pending[0]
+
+    # -------------------------------------------------------------------------
+    # cache -> ready handle
+    # -------------------------------------------------------------------------
 
     def build_ready_handle(
         self,
@@ -257,7 +269,11 @@ class BatchflowScheduler:
         spec: BatchSpec,
         entry: CacheEntry,
     ) -> BatchHandle:
-        mode = DeliveryMode.CACHE if entry.storage_class == StorageClass.REUSABLE else DeliveryMode.TRANSIENT
+        mode = (
+            DeliveryMode.CACHE
+            if entry.storage_class == StorageClass.REUSABLE
+            else DeliveryMode.TRANSIENT
+        )
 
         metadata = {
             "worker_id": entry.worker_id or "",

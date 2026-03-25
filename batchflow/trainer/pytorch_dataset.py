@@ -309,7 +309,7 @@ class _PrefetchWorker:
             return tensorize_rows(decoded)
 
         raise ValueError(f"unknown payload_format={payload_format}")
-
+    
     def _run(self) -> None:
         planner_client = PlannerGrpcClient(self.config.planner_addr)
         worker_fetch_client = WorkerFetchClient()
@@ -328,35 +328,52 @@ class _PrefetchWorker:
             open_resp = planner_client.open_job(cfg)
             job_id = open_resp.job_id
 
-            pending_polls = 0
             max_pending_polls = 300
 
             while not self._stop_event.is_set():
-                planner_wait_start = time.perf_counter()
-                next_resp = planner_client.get_next_batch(
-                    job_id,
-                    timeout_seconds=cfg.planner_timeout_seconds,
-                )
-                planner_wait_time_sec = time.perf_counter() - planner_wait_start
+                planner_wait_total_start = time.perf_counter()
+                planner_rpc_time_sec_total = 0.0
+                planner_sleep_time_sec_total = 0.0
+                pending_polls = 0
 
-                if next_resp.done:
-                    completed_normally = True
-                    self._put_item(_EndItem())
-                    return
+                next_resp = None
+                handle = None
 
-                handle = next_resp.batch_handle
+                while not self._stop_event.is_set():
+                    planner_rpc_start = time.perf_counter()
+                    next_resp = planner_client.get_next_batch(
+                        job_id,
+                        timeout_seconds=cfg.planner_timeout_seconds,
+                    )
+                    planner_rpc_time_sec_total += time.perf_counter() - planner_rpc_start
 
-                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
+                    if next_resp.done:
+                        completed_normally = True
+                        self._put_item(_EndItem())
+                        return
+
+                    handle = next_resp.batch_handle
+
+                    if handle.delivery_mode != batchflow_pb2.DELIVERY_MODE_PENDING:
+                        break
+
                     pending_polls += 1
                     if pending_polls >= max_pending_polls:
                         raise TimeoutError(
                             f"batch remained pending too long for job_id={job_id}; "
                             f"last handle={handle}"
                         )
-                    time.sleep(cfg.request_poll_interval_seconds)
-                    continue
 
-                pending_polls = 0
+                    sleep_start = time.perf_counter()
+                    time.sleep(cfg.request_poll_interval_seconds)
+                    planner_sleep_time_sec_total += time.perf_counter() - sleep_start
+
+                if next_resp is None or handle is None:
+                    raise RuntimeError("planner loop exited without a batch response")
+
+                planner_wait_total_time_sec = (
+                    time.perf_counter() - planner_wait_total_start
+                )
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
                     raise RuntimeError(
@@ -401,7 +418,12 @@ class _PrefetchWorker:
                 batch.setdefault("rank", cfg.rank)
                 batch["batch_size"] = int(batch.get("batch_size", 0))
                 batch["fetch_time_sec"] = float(fetch_time_sec)
-                batch["planner_wait_time_sec"] = float(planner_wait_time_sec)
+
+                # New planner metrics
+                batch["planner_rpc_time_sec"] = float(planner_rpc_time_sec_total)
+                batch["planner_sleep_time_sec"] = float(planner_sleep_time_sec_total)
+                batch["planner_wait_total_time_sec"] = float(planner_wait_total_time_sec)
+                batch["planner_pending_polls"] = int(pending_polls)
 
                 planner_client.commit_batch(
                     job_id=job_id,

@@ -219,6 +219,16 @@ class PlannerStore:
             metrics.last_commit_at_ms = now_ms()
 
             return job
+    
+    def count_ready_or_inflight_from_index(self, job_id: str, start_batch_index: int) -> int:
+        with self._lock:
+            count = 0
+            for spec in self._planned_batches.get(job_id, []):
+                if spec.batch_index < start_batch_index:
+                    continue
+                if self.is_batch_ready(spec.batch_id) or self.is_batch_in_progress(spec.batch_id):
+                    count += 1
+            return count
 
     # -------------------------------------------------------------------------
     # Worker management

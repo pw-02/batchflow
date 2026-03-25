@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from typing import Optional
 
@@ -16,7 +17,7 @@ from batchflow.common.models import (
 )
 from batchflow.planner.batch_planner import RollingBatchPlanner
 from batchflow.planner.scheduler import BatchflowScheduler
-from batchflow.planner.store import PlannerStore, TaskState
+from batchflow.planner.store import PlannerStore, TaskState, TaskStatus
 
 
 @dataclass(frozen=True)
@@ -106,10 +107,26 @@ class PlannerService:
         store: PlannerStore,
         batch_planner: RollingBatchPlanner | None = None,
         scheduler: BatchflowScheduler | None = None,
+        maintainer_interval_seconds: float = 0.01,
     ) -> None:
         self.store = store
         self.batch_planner = batch_planner or RollingBatchPlanner()
         self.scheduler = scheduler or BatchflowScheduler()
+
+        self._maintainer_interval_seconds = maintainer_interval_seconds
+        self._wake_event = threading.Event()
+        self._stop_event = threading.Event()
+        self._maintainer_thread = threading.Thread(
+            target=self._maintainer_loop,
+            name="batchflow-planner-maintainer",
+            daemon=True,
+        )
+        self._maintainer_thread.start()
+
+    def shutdown(self) -> None:
+        self._stop_event.set()
+        self._wake_event.set()
+        self._maintainer_thread.join(timeout=5.0)
 
     def register_dataset(self, manifest: DatasetManifest) -> None:
         self.store.register_dataset(manifest)
@@ -133,8 +150,15 @@ class PlannerService:
         )
 
         self.store.open_job(job)
-        self._refresh_planned_window(job.job_id)
-        return OpenJobResponse(job_id=req.job_id, next_batch_index=job.cursor.next_batch_index)
+
+        # Prime immediately so first GetNextBatch is cheap.
+        self._maintain_job(job.job_id)
+        self._wake_event.set()
+
+        return OpenJobResponse(
+            job_id=job.job_id,
+            next_batch_index=job.cursor.next_batch_index,
+        )
 
     def get_next_batch(self, req: GetNextBatchRequest) -> GetNextBatchResponse:
         job = self.store.get_job(req.job_id)
@@ -153,9 +177,14 @@ class PlannerService:
                 metadata={"done": True},
             )
 
-        self._refresh_planned_window(job.job_id)
+        # Fast path: direct lookup by cursor batch index.
+        spec = self.store.get_batch_spec(job.job_id, job.cursor.next_batch_index)
 
-        spec = self.scheduler.choose_next_batch_for_job(req.job_id, self.store)
+        # Rare fallback if window has not been filled yet.
+        if spec is None:
+            self._maintain_job(job.job_id)
+            spec = self.store.get_batch_spec(job.job_id, job.cursor.next_batch_index)
+
         if spec is None:
             return GetNextBatchResponse(
                 batch_handle=BatchHandle(
@@ -171,11 +200,8 @@ class PlannerService:
 
         handle = self.scheduler.resolve_batch_handle(spec, self.store)
 
-        if handle.delivery_mode == DeliveryMode.PENDING and not self.store.is_batch_in_progress(spec.batch_id):
-            if self.scheduler.should_materialize(spec, self.store):
-                task = self.scheduler.build_task(spec, self.store)
-                self.store.create_task(task)
-                handle = self.scheduler.resolve_batch_handle(spec, self.store)
+        # Wake the maintainer so it can keep the pipeline full.
+        self._wake_event.set()
 
         return GetNextBatchResponse(
             batch_handle=handle,
@@ -185,7 +211,7 @@ class PlannerService:
 
     def commit_batch(self, req: CommitBatchRequest) -> JobState:
         job = self.store.commit_batch(req.job_id, req.batch_id, req.batch_index)
-        self._refresh_planned_window(req.job_id)
+        self._wake_event.set()
         return job
 
     def close_job(self, req: CloseJobRequest) -> CloseJobResponse:
@@ -194,6 +220,7 @@ class PlannerService:
             reason=req.reason,
             status=req.status,
         )
+        self._wake_event.set()
         return CloseJobResponse(
             job_id=job.job_id,
             status=job.status,
@@ -221,11 +248,12 @@ class PlannerService:
     def poll_materialization_task(self, req: PollTaskRequest) -> Optional[TaskState]:
         self.store.heartbeat_worker(req.worker_id)
 
+        # Only assign already-created tasks.
         task_state = self.scheduler.choose_next_task_for_worker(req.worker_id, self.store)
         if task_state is None:
             return None
 
-        if task_state.status.value == "pending":
+        if task_state.status == TaskStatus.PENDING:
             task_state = self.store.assign_task_to_worker(task_state.task.task_id, req.worker_id)
         return task_state
 
@@ -252,10 +280,71 @@ class PlannerService:
         )
 
         handle = self.scheduler.build_ready_handle(spec=spec, entry=entry)
-        return self.store.complete_task(req.task_id, cache_entry=entry, batch_handle=handle)
+        out = self.store.complete_task(req.task_id, cache_entry=entry, batch_handle=handle)
+
+        self._wake_event.set()
+        return out
 
     def fail_materialization_task(self, req: FailTaskRequest) -> TaskState:
-        return self.store.fail_task(req.task_id, req.reason)
+        out = self.store.fail_task(req.task_id, req.reason)
+        self._wake_event.set()
+        return out
+
+    def _maintainer_loop(self) -> None:
+        while not self._stop_event.is_set():
+            did_work = False
+
+            for job in self.store.list_active_jobs():
+                try:
+                    if self._maintain_job(job.job_id):
+                        did_work = True
+                except Exception:
+                    # Keep maintainer resilient.
+                    pass
+
+            if did_work:
+                continue
+
+            self._wake_event.wait(timeout=self._maintainer_interval_seconds)
+            self._wake_event.clear()
+
+    def _maintain_job(self, job_id: str) -> bool:
+        job = self.store.get_job(job_id)
+        if job.status != JobStatus.OPEN:
+            self.store.set_planned_window(job_id, [])
+            return False
+
+        self._refresh_planned_window(job_id)
+
+        planned = self.store.get_planned_window(job_id)
+        if not planned:
+            return False
+
+        ready_or_inflight = 0
+        did_work = False
+
+        for spec in planned:
+            if spec.batch_index < job.cursor.next_batch_index:
+                continue
+
+            if self.store.is_batch_ready(spec.batch_id):
+                ready_or_inflight += 1
+                continue
+
+            if self.store.is_batch_in_progress(spec.batch_id):
+                ready_or_inflight += 1
+                continue
+
+            if ready_or_inflight >= self.scheduler.config.ready_ahead_target:
+                break
+
+            if self.scheduler.should_materialize(spec, self.store):
+                task = self.scheduler.build_task(spec, self.store)
+                self.store.create_task(task)
+                ready_or_inflight += 1
+                did_work = True
+
+        return did_work
 
     def _refresh_planned_window(self, job_id: str) -> None:
         job = self.store.get_job(job_id)

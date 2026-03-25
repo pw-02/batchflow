@@ -43,7 +43,27 @@ class ExperimentConfig:
     results_dir: Path = Path("results")
     tmp_dir: Path = Path("tmp")
 
-   
+
+def batchflow_only_experiment() -> ExperimentConfig:
+    return ExperimentConfig(
+        dataset_name="cifar10-s3",
+        dataset_uri="s3://sdl-cifar10",
+        dataset_version="v1",
+        split="train",
+        region_name="us-west-2",
+        batch_size=16,
+        num_steps=25,
+        warmup_steps=5,
+        learning_rate=1e-3,
+        seed=123,
+        transform_name="imagenet_train", #resize_224_uint8, resize_224
+        simulated_processing_delay_ms=0.0,
+        pytorch_num_workers_options=[],
+        batchflow_worker_count_options=[1],
+        batchflow_lookahead_batches=16,
+        batchflow_prefetch_batches=4,
+        selected_systems=["batchflow"],
+     )
 
 def default_experiment() -> ExperimentConfig:
     return ExperimentConfig(
@@ -110,32 +130,12 @@ def expensive_preprocessing_experiment() -> ExperimentConfig:
         selected_systems=["pytorch", "batchflow"],
     )
 
-def batchflow_only_experiment() -> ExperimentConfig:
-    return ExperimentConfig(
-        dataset_name="cifar10-s3",
-        dataset_uri="s3://sdl-cifar10",
-        dataset_version="v1",
-        split="train",
-        region_name="us-west-2",
-        batch_size=4,
-        num_steps=25,
-        warmup_steps=5,
-        learning_rate=1e-3,
-        seed=123,
-        transform_name="imagenet_train", #resize_224_uint8, resize_224
-        simulated_processing_delay_ms=0.0,
-        pytorch_num_workers_options=[],
-        batchflow_worker_count_options=[1],
-        batchflow_lookahead_batches=16,
-        batchflow_prefetch_batches=4,
-        selected_systems=["batchflow"],
-     )
 
 def experiment_registry() -> dict[str, ExperimentConfig]:
     return {
-        "default": default_experiment(),
+        # "default": default_experiment(),
+        "batchflow_only": batchflow_only_experiment(),
         # "high_parallel": high_parallelism_experiment(),
         # "expensive": expensive_preprocessing_experiment(),
-        #"batchflow_only": batchflow_only_experiment(),
         
     }
