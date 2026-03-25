@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader
 
 from batchflow.baselines.pytorch_s3_dataset import S3ImageFolderDataset
 from batchflow.common.utils import SmoothedMeter, ResourceMonitor
-from batchflow.experiments.configs import ExperimentConfig
+from batchflow.experiments.single_job.single_job_configs import ExperimentConfig
 from batchflow.experiments.io import ExperimentCsvWriters
 from batchflow.planner.batch_planner import RollingBatchPlanner
 from batchflow.planner.grpc_service import serve_grpc
@@ -561,7 +561,7 @@ def main() -> None:
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
 
-    from batchflow.experiments.configs import experiment_registry
+    from batchflow.experiments.single_job.single_job_configs import experiment_registry
 
     registry = experiment_registry()
     configs_to_run: list[tuple[str, ExperimentConfig]] = list(registry.items())

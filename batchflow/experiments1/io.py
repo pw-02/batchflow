@@ -21,12 +21,13 @@ class ExperimentCsvWriters:
     Minimal experiment CSV writer.
 
     Writes:
-    - step_rows.csv          (overwritten for the current run)
-    - all_summary_rows.csv   (appended across runs by loading old rows first)
+    - step_rows.csv                  (overwritten for the current run)
+    - all_summary_rows.csv           (per-job summaries, appended across runs)
+    - all_aggregate_summary_rows.csv (aggregate summaries, appended across runs)
 
     Notes:
     - step_rows.csv contains only rows from the current invocation
-    - all_summary_rows.csv preserves prior rows if requested
+    - summary CSVs preserve prior rows if requested
     """
 
     def __init__(
@@ -34,16 +35,26 @@ class ExperimentCsvWriters:
         out_dir: str | Path,
         *,
         append_existing_all_summary_rows: bool = True,
+        append_existing_all_aggregate_summary_rows: bool = True,
     ) -> None:
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
 
         self._step_rows_logger = CsvLogger(self.out_dir / "step_rows.csv")
         self._all_summary_logger = CsvLogger(self.out_dir / "all_summary_rows.csv")
+        self._all_aggregate_summary_logger = CsvLogger(
+            self.out_dir / "all_aggregate_summary_rows.csv"
+        )
 
         if append_existing_all_summary_rows:
             for row in _load_existing_csv_rows(self.out_dir / "all_summary_rows.csv"):
                 self._all_summary_logger.log(row)
+
+        if append_existing_all_aggregate_summary_rows:
+            for row in _load_existing_csv_rows(
+                self.out_dir / "all_aggregate_summary_rows.csv"
+            ):
+                self._all_aggregate_summary_logger.log(row)
 
     def log_step_rows(self, step_rows: list[dict[str, Any]]) -> None:
         for row in step_rows:
@@ -54,6 +65,11 @@ class ExperimentCsvWriters:
         self._all_summary_logger.log(summary_row)
         self._all_summary_logger.flush()
 
+    def log_aggregate_summary_row(self, summary_row: dict[str, Any]) -> None:
+        self._all_aggregate_summary_logger.log(summary_row)
+        self._all_aggregate_summary_logger.flush()
+
     def close(self) -> None:
         self._step_rows_logger.close()
         self._all_summary_logger.close()
+        self._all_aggregate_summary_logger.close()
