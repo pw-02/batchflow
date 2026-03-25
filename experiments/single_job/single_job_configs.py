@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from batchflow.experiments.common.job_types import JobSpec
+from experiments.common.job_types import JobSpec
 
 
 @dataclass(frozen=True)

@@ -14,8 +14,6 @@ def _load_existing_csv_rows(path: Path) -> list[dict[str, Any]]:
     with path.open("r", newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         return [dict(row) for row in reader]
-
-
 class ExperimentCsvWriters:
     """
     Minimal experiment CSV writer.
@@ -67,6 +65,11 @@ class ExperimentCsvWriters:
 
     def log_aggregate_summary_row(self, summary_row: dict[str, Any]) -> None:
         self._all_aggregate_summary_logger.log(summary_row)
+        self._all_aggregate_summary_logger.flush()
+
+    def flush(self) -> None:
+        self._step_rows_logger.flush()
+        self._all_summary_logger.flush()
         self._all_aggregate_summary_logger.flush()
 
     def close(self) -> None:

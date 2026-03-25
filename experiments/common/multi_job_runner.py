@@ -7,10 +7,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
-
-from batchflow.baselines.pytorch_s3_dataset import S3ImageFolderDataset
-from batchflow.experiments.common.job_types import JobSpec
-from batchflow.experiments.common.metrics import build_aggregate_summary
+from experiments.common.job_types import JobSpec
+from experiments.common.metrics import build_aggregate_summary
 from batchflow.planner.batch_planner import RollingBatchPlanner
 from batchflow.planner.grpc_service import serve_grpc
 from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest

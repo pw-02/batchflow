@@ -9,17 +9,17 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from batchflow.experiments.common.io import ExperimentCsvWriters
-from batchflow.experiments.common.job_types import JobSpec
-from batchflow.experiments.common.metrics import build_aggregate_summary
-from batchflow.experiments.common.model_zoo import build_model
-from batchflow.experiments.common.multi_job_runner import (
+from experiments.common.io import ExperimentCsvWriters
+from experiments.common.job_types import JobSpec
+from experiments.common.metrics import build_aggregate_summary
+from experiments.common.model_zoo import build_model
+from experiments.common.multi_job_runner import (
     MultiJobRunResult,
     build_multi_job_batchflow_runtime,
     run_jobs_concurrently,
 )
-from batchflow.experiments.common.runner_core import run_training_loop, set_seed
-from batchflow.experiments.multi_job.multi_job_configs import (
+from experiments.common.runner_core import run_training_loop, set_seed
+from experiments.multi_job.multi_job_configs import (
     MultiJobExperimentBundle,
     MultiJobExperimentConfig,
     experiment_registry,
@@ -282,7 +282,15 @@ def _run_bundle(
         aggregate["selected_systems"] = ",".join(this_config.selected_systems)
 
         writers.log_aggregate_summary_row(aggregate)
+        writers.flush()
 
+        LOGGER.info(
+            "flushed results for experiment=%s system=%s",
+            bundle.name,
+            system_name,
+        )
+    writers.flush()
+    LOGGER.info("finished experiment=%s", bundle.name)
 
 def main() -> None:
     logging.basicConfig(
@@ -294,7 +302,7 @@ def main() -> None:
 
     selected_experiments = [
         "two_job_fast_slow_simulated",
-        "two_job_real_models",
+        # "two_job_real_models",
     ]
 
     out_dir = Path("results") / "compare_multi_job"

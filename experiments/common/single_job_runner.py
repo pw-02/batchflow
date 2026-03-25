@@ -11,9 +11,9 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from batchflow.baselines.pytorch_s3_dataset import S3ImageFolderDataset
-from batchflow.experiments.common.job_types import JobSpec
-from batchflow.experiments.common.model_zoo import build_model
-from batchflow.experiments.common.runner_core import run_training_loop, set_seed
+from experiments.common.job_types import JobSpec
+from experiments.common.model_zoo import build_model
+from experiments.common.runner_core import run_training_loop, set_seed
 from batchflow.planner.batch_planner import RollingBatchPlanner
 from batchflow.planner.grpc_service import serve_grpc
 from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest

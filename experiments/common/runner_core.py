@@ -8,12 +8,12 @@ import torch
 from torch import nn
 
 from batchflow.common.utils import ResourceMonitor, SmoothedMeter
-from batchflow.experiments.common.metrics import (
+from experiments.common.metrics import (
     avg,
     build_data_bottleneck_metrics,
     throughput_from_rows,
 )
-from batchflow.experiments.common.model_zoo import prepare_model_images
+from experiments.common.model_zoo import prepare_model_images
 
 LOGGER = logging.getLogger("batchflow.experiments.runner_core")
 
@@ -203,6 +203,10 @@ def run_training_loop(
         "total_time_sec": total_time_sec,
         "batches_per_sec": batches_per_sec,
         "samples_per_sec": samples_per_sec,
+        **build_data_bottleneck_metrics(
+            avg_data_time_sec=avg_data_time_sec,
+            avg_compute_time_sec=avg_compute_time_sec,
+        ),
         "avg_data_time_sec": avg_data_time_sec,
         "avg_compute_time_sec": avg_compute_time_sec,
         "avg_step_time_sec": avg(valid_rows, "step_time_sec"),
@@ -219,10 +223,6 @@ def run_training_loop(
         "avg_batchflow_planner_sleep_time_sec": avg(valid_rows, "batchflow_planner_sleep_time_sec"),
         "avg_batchflow_planner_wait_total_time_sec": avg(valid_rows, "batchflow_planner_wait_total_time_sec"),
         "avg_batchflow_planner_pending_polls": avg(valid_rows, "batchflow_planner_pending_polls"),
-        **build_data_bottleneck_metrics(
-            avg_data_time_sec=avg_data_time_sec,
-            avg_compute_time_sec=avg_compute_time_sec,
-        ),
         **resource_summary,
     }
     if extra_summary:

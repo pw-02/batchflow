@@ -4,13 +4,13 @@ import logging
 import time
 from pathlib import Path
 
-from batchflow.experiments.common.io import ExperimentCsvWriters
-from batchflow.experiments.common.single_job_runner import (
+from experiments.common.io import ExperimentCsvWriters
+from experiments.common.single_job_runner import (
     build_single_job_batchflow_runtime,
     run_batchflow_single_job,
     run_pytorch_single_job,
 )
-from batchflow.experiments.single_job.single_job_configs import (
+from experiments.single_job.single_job_configs import (
     SingleJobExperimentBundle,
     SingleJobRunSpec,
     experiment_registry,
