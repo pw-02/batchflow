@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Iterable
+
+import torch
+from torch import nn
+
+from batchflow.common.utils import ResourceMonitor, SmoothedMeter
+from batchflow.experiments.common.metrics import (
+    avg,
+    build_data_bottleneck_metrics,
+    throughput_from_rows,
+)
+from batchflow.experiments.common.model_zoo import prepare_model_images
+
+LOGGER = logging.getLogger("batchflow.experiments.runner_core")
+
+
+def set_seed(seed: int) -> None:
+    torch.manual_seed(seed)
+
+
+def run_training_loop(
+    *,
+    mode: str,
+    batch_iter: Iterable[dict[str, Any]],
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    criterion: nn.Module,
+    num_steps: int,
+    warmup_steps: int,
+    simulated_compute_time_ms: float = 0.0,
+    extra_summary: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    data_time_meter = SmoothedMeter(window_size=20)
+    compute_time_meter = SmoothedMeter(window_size=20)
+    step_time_meter = SmoothedMeter(window_size=20)
+    throughput_meter = SmoothedMeter(window_size=20)
+
+    resource_monitor = ResourceMonitor(sample_interval_seconds=0.25, logger=LOGGER)
+    resource_monitor.start()
+
+    rows: list[dict[str, Any]] = []
+    model.train()
+    step = 0
+    batch_iter_obj = iter(batch_iter)
+    start_time = time.perf_counter()
+
+    try:
+        while step < num_steps:
+            step_start = time.perf_counter()
+
+            data_start = time.perf_counter()
+            try:
+                batch = next(batch_iter_obj)
+            except StopIteration:
+                break
+            data_time_sec = time.perf_counter() - data_start
+
+            baseline_io_time_sec = 0.0
+            baseline_decode_time_sec = 0.0
+            baseline_transform_time_sec = 0.0
+
+            batchflow_worker_io_time_sec = 0.0
+            batchflow_worker_decode_time_sec = 0.0
+            batchflow_worker_transform_time_sec = 0.0
+            batchflow_worker_stack_time_sec = 0.0
+            batchflow_worker_serialize_time_sec = 0.0
+            batchflow_fetch_time_sec = 0.0
+
+            batchflow_planner_rpc_time_sec = 0.0
+            batchflow_planner_sleep_time_sec = 0.0
+            batchflow_planner_wait_total_time_sec = 0.0
+            batchflow_planner_pending_polls = 0.0
+
+            if "io_time_sec" in batch:
+                baseline_io_time_sec = float(batch["io_time_sec"].sum().item())
+            if "decode_time_sec" in batch:
+                baseline_decode_time_sec = float(batch["decode_time_sec"].sum().item())
+            if "transform_time_sec" in batch:
+                baseline_transform_time_sec = float(batch["transform_time_sec"].sum().item())
+
+            if "worker_io_time_sec" in batch:
+                batchflow_worker_io_time_sec = float(batch["worker_io_time_sec"].sum().item())
+            if "worker_decode_time_sec" in batch:
+                batchflow_worker_decode_time_sec = float(batch["worker_decode_time_sec"].sum().item())
+            if "worker_transform_time_sec" in batch:
+                batchflow_worker_transform_time_sec = float(batch["worker_transform_time_sec"].sum().item())
+            if "worker_stack_time_sec" in batch:
+                batchflow_worker_stack_time_sec = float(batch["worker_stack_time_sec"])
+            if "worker_serialize_time_sec" in batch:
+                batchflow_worker_serialize_time_sec = float(batch["worker_serialize_time_sec"])
+            if "fetch_time_sec" in batch:
+                batchflow_fetch_time_sec = float(batch["fetch_time_sec"])
+
+            if "planner_rpc_time_sec" in batch:
+                batchflow_planner_rpc_time_sec = float(batch["planner_rpc_time_sec"])
+            if "planner_sleep_time_sec" in batch:
+                batchflow_planner_sleep_time_sec = float(batch["planner_sleep_time_sec"])
+            if "planner_wait_total_time_sec" in batch:
+                batchflow_planner_wait_total_time_sec = float(batch["planner_wait_total_time_sec"])
+            if "planner_pending_polls" in batch:
+                batchflow_planner_pending_polls = float(batch["planner_pending_polls"])
+
+            images = prepare_model_images(batch["image"])
+            labels = batch["label"].long()
+
+            compute_start = time.perf_counter()
+
+            if simulated_compute_time_ms > 0:
+                time.sleep(simulated_compute_time_ms / 1000.0)
+                loss_value = 0.0
+            else:
+                logits = model(images)
+                loss = criterion(logits, labels)
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+                loss_value = float(loss.item())
+
+            compute_time_sec = time.perf_counter() - compute_start
+            step_time_sec = time.perf_counter() - step_start
+
+            batch_size = int(images.shape[0])
+            samples_per_sec = batch_size / max(step_time_sec, 1e-12)
+            is_warmup = step < warmup_steps
+
+            data_time_meter.update(data_time_sec)
+            compute_time_meter.update(compute_time_sec)
+            step_time_meter.update(step_time_sec)
+            throughput_meter.update(samples_per_sec)
+
+            row = {
+                "mode": mode,
+                "step": step,
+                "warmup": int(is_warmup),
+                "batch_size": batch_size,
+                "loss": loss_value,
+                "data_time_sec": data_time_sec,
+                "compute_time_sec": compute_time_sec,
+                "step_time_sec": step_time_sec,
+                "samples_per_sec": samples_per_sec,
+                "rolling_samples_per_sec": throughput_meter.avg,
+                "avg_data_time_sec": data_time_meter.avg,
+                "avg_compute_time_sec": compute_time_meter.avg,
+                "avg_step_time_sec": step_time_meter.avg,
+                "batch_index": int(batch.get("batch_index", -1)),
+                "batch_id": str(batch.get("batch_id", "")),
+                "job_id": str(batch.get("job_id", "")),
+                "baseline_io_time_sec": baseline_io_time_sec,
+                "baseline_decode_time_sec": baseline_decode_time_sec,
+                "baseline_transform_time_sec": baseline_transform_time_sec,
+                "batchflow_worker_io_time_sec": batchflow_worker_io_time_sec,
+                "batchflow_worker_decode_time_sec": batchflow_worker_decode_time_sec,
+                "batchflow_worker_transform_time_sec": batchflow_worker_transform_time_sec,
+                "batchflow_worker_stack_time_sec": batchflow_worker_stack_time_sec,
+                "batchflow_worker_serialize_time_sec": batchflow_worker_serialize_time_sec,
+                "batchflow_fetch_time_sec": batchflow_fetch_time_sec,
+                "batchflow_planner_rpc_time_sec": batchflow_planner_rpc_time_sec,
+                "batchflow_planner_sleep_time_sec": batchflow_planner_sleep_time_sec,
+                "batchflow_planner_wait_total_time_sec": batchflow_planner_wait_total_time_sec,
+                "batchflow_planner_pending_polls": batchflow_planner_pending_polls,
+                "elapsed_time_sec": time.perf_counter() - start_time,
+                "simulated_compute_time_ms": simulated_compute_time_ms,
+            }
+            if extra_summary:
+                row.update(extra_summary)
+
+            rows.append(row)
+
+            LOGGER.info(
+                "[%s] step=%s batch_size=%s loss=%.4f data=%.4fs compute=%.4fs step=%.4fs sps=%.2f",
+                mode,
+                step,
+                batch_size,
+                loss_value,
+                data_time_sec,
+                compute_time_sec,
+                step_time_sec,
+                samples_per_sec,
+            )
+
+            step += 1
+
+    finally:
+        close_fn = getattr(batch_iter_obj, "close", None)
+        if callable(close_fn):
+            close_fn()
+
+    resource_summary = resource_monitor.stop()
+
+    valid_rows = rows[warmup_steps:] if len(rows) > warmup_steps else rows
+    total_time_sec, batches_per_sec, samples_per_sec = throughput_from_rows(valid_rows)
+
+    avg_data_time_sec = avg(valid_rows, "data_time_sec")
+    avg_compute_time_sec = avg(valid_rows, "compute_time_sec")
+
+    summary = {
+        "mode": mode,
+        "steps_completed": len(rows),
+        "total_time_sec": total_time_sec,
+        "batches_per_sec": batches_per_sec,
+        "samples_per_sec": samples_per_sec,
+        "avg_data_time_sec": avg_data_time_sec,
+        "avg_compute_time_sec": avg_compute_time_sec,
+        "avg_step_time_sec": avg(valid_rows, "step_time_sec"),
+        "avg_baseline_io_time_sec": avg(valid_rows, "baseline_io_time_sec"),
+        "avg_baseline_decode_time_sec": avg(valid_rows, "baseline_decode_time_sec"),
+        "avg_baseline_transform_time_sec": avg(valid_rows, "baseline_transform_time_sec"),
+        "avg_batchflow_worker_io_time_sec": avg(valid_rows, "batchflow_worker_io_time_sec"),
+        "avg_batchflow_worker_decode_time_sec": avg(valid_rows, "batchflow_worker_decode_time_sec"),
+        "avg_batchflow_worker_transform_time_sec": avg(valid_rows, "batchflow_worker_transform_time_sec"),
+        "avg_batchflow_worker_stack_time_sec": avg(valid_rows, "batchflow_worker_stack_time_sec"),
+        "avg_batchflow_worker_serialize_time_sec": avg(valid_rows, "batchflow_worker_serialize_time_sec"),
+        "avg_batchflow_fetch_time_sec": avg(valid_rows, "batchflow_fetch_time_sec"),
+        "avg_batchflow_planner_rpc_time_sec": avg(valid_rows, "batchflow_planner_rpc_time_sec"),
+        "avg_batchflow_planner_sleep_time_sec": avg(valid_rows, "batchflow_planner_sleep_time_sec"),
+        "avg_batchflow_planner_wait_total_time_sec": avg(valid_rows, "batchflow_planner_wait_total_time_sec"),
+        "avg_batchflow_planner_pending_polls": avg(valid_rows, "batchflow_planner_pending_polls"),
+        **build_data_bottleneck_metrics(
+            avg_data_time_sec=avg_data_time_sec,
+            avg_compute_time_sec=avg_compute_time_sec,
+        ),
+        **resource_summary,
+    }
+    if extra_summary:
+        summary.update(extra_summary)
+
+    return rows, summary
