@@ -325,9 +325,10 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
 
 
-def serve_grpc(planner_service: PlannerService, host: str = "127.0.0.1", port: int = 50051):
+def serve_grpc(planner_service: PlannerService, host: str = "127.0.0.1", port: int = 50051,
+               max_workers: int = 2) -> grpc.Server:
     server = grpc.server(
-        futures.ThreadPoolExecutor(max_workers=16),
+        futures.ThreadPoolExecutor(max_workers=max_workers),
         options=[
             ("grpc.max_send_message_length", 64 * 1024 * 1024),
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),

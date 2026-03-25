@@ -2,39 +2,54 @@ from pathlib import Path
 import csv
 from typing import Any
 
+from pathlib import Path
+import csv
+from typing import Any
+
+
 
 class CsvLogger:
+    """
+    Flexible CSV logger that allows evolving schemas.
+
+    - New fields are automatically added to header
+    - Missing fields are written as empty
+    - File is rewritten only when schema expands
+    """
+
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = self.path.open("w", newline="", encoding="utf-8")
-        self._writer: csv.DictWriter[str] | None = None
-        self._fieldnames: list[str] | None = None
+
+        self._rows: list[dict[str, Any]] = []
+        self._fieldnames: list[str] = []
 
     def log(self, row: dict[str, Any]) -> None:
-        if self._writer is None:
-            self._fieldnames = list(row.keys())
-            self._writer = csv.DictWriter(self._file, fieldnames=self._fieldnames)
-            self._writer.writeheader()
+        # detect new fields
+        new_fields = [k for k in row.keys() if k not in self._fieldnames]
 
-        assert self._fieldnames is not None
-        missing = [name for name in self._fieldnames if name not in row]
-        extra = [name for name in row if name not in self._fieldnames]
-        if missing or extra:
-            raise ValueError(
-                f"CSV row schema mismatch. missing={missing}, extra={extra}, "
-                f"expected={self._fieldnames}, got={list(row.keys())}"
-            )
+        if new_fields:
+            self._fieldnames.extend(new_fields)
 
-        self._writer.writerow(row)
+        self._rows.append(row)
 
     def flush(self) -> None:
-        self._file.flush()
+        if not self._rows:
+            return
+
+        with self.path.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=self._fieldnames,
+                extrasaction="ignore",
+            )
+            writer.writeheader()
+
+            for row in self._rows:
+                writer.writerow(row)
 
     def close(self) -> None:
-        self._file.flush()
-        self._file.close()
-
+        self.flush()
 
 class SmoothedMeter:
     def __init__(self, window_size: int = 20) -> None:

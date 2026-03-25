@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Callable, Optional
+import time
 
 import torch
 from PIL import Image
@@ -51,16 +52,6 @@ def samples_from_manifest(
 
 
 class S3ImageFolderDataset(Dataset):
-    """
-    Standard PyTorch Dataset baseline backed by the same cached manifest
-    generation path as BatchFlow.
-
-    This ensures:
-    - identical file discovery
-    - identical class-to-index mapping
-    - optional reuse of cached manifest stored in S3
-    """
-
     def __init__(
         self,
         *,
@@ -103,13 +94,25 @@ class S3ImageFolderDataset(Dataset):
     def __getitem__(self, index: int) -> dict[str, object]:
         sample = self.samples[index]
 
+        io_start = time.perf_counter()
         raw = read_s3_bytes(sample.uri, region_name=self.region_name)
-        image = Image.open(BytesIO(raw)).convert("RGB")
-        image_tensor = self.transform(image)
+        io_time_sec = time.perf_counter() - io_start
 
+        decode_start = time.perf_counter()
+        image = Image.open(BytesIO(raw)).convert("RGB")
+        decode_time_sec = time.perf_counter() - decode_start
+
+        transform_start = time.perf_counter()
+        image_out = self.transform(image)
+        transform_time_sec = time.perf_counter() - transform_start
+
+    
         return {
-            "image": image_tensor,
+            "image": image_out,
             "label": torch.tensor(sample.label, dtype=torch.long),
             "source_uri": sample.uri,
             "class_name": sample.class_name,
+            "io_time_sec": torch.tensor(io_time_sec, dtype=torch.float32),
+            "decode_time_sec": torch.tensor(decode_time_sec, dtype=torch.float32),
+            "transform_time_sec": torch.tensor(transform_time_sec, dtype=torch.float32),
         }

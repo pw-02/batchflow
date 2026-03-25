@@ -4,7 +4,11 @@ grpcio-tools
 pytest
 torch
 pillow
+psutil
+nvidia-ml-py
 
+
+pynvml
 awscli
 hydra-core
 numpy

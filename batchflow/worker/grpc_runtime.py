@@ -1,21 +1,26 @@
 from __future__ import annotations
 
+import io
 import json
 import logging
 import socket
 import threading
 import time
 import uuid
-from concurrent import futures
+from concurrent.futures import ThreadPoolExecutor
+
+
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import grpc
+import torch
 from PIL import Image
 
 from batchflow.cache.local_store import LocalCacheStore
 from batchflow.common.models import StorageClass
-from batchflow.common.transforms import apply_image_transform_to_hwc_uint8_list
+from batchflow.common.s3io import read_s3_bytes
+from batchflow.common.transforms import build_image_transform
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.worker.grpc")
@@ -33,13 +38,16 @@ class WorkerConfig:
 
     poll_interval_seconds: float = 0.5
     heartbeat_interval_seconds: float = 2.0
-    records_per_second: float = 200.0
+    records_per_second: float = 0.0
+    enable_simulated_delay: bool = False
 
     transient_ttl_seconds: int = 60
 
-    # shared transform / experiment knobs
-    transform_name: str = "resize_224"
+    transform_name: str = "resize_224_uint8"
     simulated_processing_delay_ms: float = 0.0
+
+    # New: threaded per-batch S3 fetch
+    s3_threads: int = 2
 
 
 class PlannerGrpcClient:
@@ -52,8 +60,8 @@ class PlannerGrpcClient:
         self.channel = grpc.insecure_channel(
             self.planner_addr,
             options=[
-                ("grpc.max_send_message_length", 64 * 1024 * 1024),
-                ("grpc.max_receive_message_length", 64 * 1024 * 1024),
+                ("grpc.max_send_message_length", 256 * 1024 * 1024),
+                ("grpc.max_receive_message_length", 256 * 1024 * 1024),
             ],
         )
         self.stub = batchflow_pb2_grpc.PlannerServiceStub(self.channel)
@@ -206,6 +214,7 @@ class WorkerRuntime:
                 "fetch_port": str(self.config.fetch_port),
                 "transform_name": self.config.transform_name,
                 "simulated_processing_delay_ms": str(self.config.simulated_processing_delay_ms),
+                "s3_threads": str(self.config.s3_threads),
             },
         )
 
@@ -216,10 +225,11 @@ class WorkerRuntime:
         )
         self._thread.start()
         LOGGER.info(
-            "grpc worker started worker_id=%s fetch_addr=%s:%s",
+            "grpc worker started worker_id=%s fetch_addr=%s:%s s3_threads=%s",
             self.config.worker_id,
             self.config.fetch_host,
             self.config.fetch_port,
+            self.config.s3_threads,
         )
 
     def stop(self) -> None:
@@ -235,7 +245,7 @@ class WorkerRuntime:
 
     def _start_data_plane_server(self) -> None:
         server = grpc.server(
-            futures.ThreadPoolExecutor(max_workers=8),
+            ThreadPoolExecutor(max_workers=8),
             options=[
                 ("grpc.max_send_message_length", 256 * 1024 * 1024),
                 ("grpc.max_receive_message_length", 256 * 1024 * 1024),
@@ -276,7 +286,7 @@ class WorkerRuntime:
                     task.storage_class,
                 )
 
-                payload = self._materialize_payload(spec)
+                payload, payload_format = self._materialize_payload(spec)
 
                 if task.storage_class == batchflow_pb2.STORAGE_CLASS_REUSABLE:
                     self.cache_store.put_reusable(
@@ -286,6 +296,7 @@ class WorkerRuntime:
                             "batch_id": spec.batch_id,
                             "job_id": spec.job_id,
                             "batch_index": spec.batch_index,
+                            "payload_format": payload_format,
                         },
                     )
                     fetch_key = spec.cache_key
@@ -299,6 +310,7 @@ class WorkerRuntime:
                             "batch_id": spec.batch_id,
                             "job_id": spec.job_id,
                             "batch_index": spec.batch_index,
+                            "payload_format": payload_format,
                         },
                     )
                     fetch_key = spec.batch_id
@@ -318,15 +330,17 @@ class WorkerRuntime:
                         "fetch_host": self.config.fetch_host,
                         "fetch_port": str(self.config.fetch_port),
                         "fetch_key": fetch_key,
+                        "payload_format": payload_format,
                     },
                 )
 
                 LOGGER.info(
-                    "worker_id=%s completed task_id=%s batch_id=%s fetch_key=%s",
+                    "worker_id=%s completed task_id=%s batch_id=%s fetch_key=%s payload_format=%s",
                     self.config.worker_id,
                     task.task_id,
                     spec.batch_id,
                     fetch_key,
+                    payload_format,
                 )
 
                 self.cache_store.cleanup_expired_transient()
@@ -353,21 +367,22 @@ class WorkerRuntime:
     def _proto_kv_to_dict(self, items) -> Dict[str, str]:
         return {kv.key: kv.value for kv in items}
 
-    def _materialize_payload(self, spec: batchflow_pb2.BatchSpec) -> bytes:
-        if self.config.records_per_second > 0:
+    def _materialize_payload(self, spec: batchflow_pb2.BatchSpec) -> tuple[bytes, str]:
+        if self.config.enable_simulated_delay and self.config.records_per_second > 0:
             simulated_delay = len(spec.ordered_samples) / self.config.records_per_second
             time.sleep(simulated_delay)
 
+        sample_metas = [self._proto_kv_to_dict(sample.metadata) for sample in spec.ordered_samples]
+        all_image_s3 = all(
+            str(sample.source_uri).startswith("s3://") and meta.get("format") == "image"
+            for sample, meta in zip(spec.ordered_samples, sample_metas)
+        )
+
+        if all_image_s3:
+            return self._materialize_image_batch_binary(spec, sample_metas), "torch_image_batch_v1"
+
         rows: list[Dict[str, Any]] = []
-
         for sample in spec.ordered_samples:
-            sample_meta = self._proto_kv_to_dict(sample.metadata)
-
-            if str(sample.source_uri).startswith("s3://") and sample_meta.get("format") == "image":
-                rows.append(self._load_image_sample_from_s3_proto(sample, sample_meta))
-                continue
-
-            # Existing synthetic/demo path
             try:
                 shard_num = int(sample.shard_id.split("-")[-1])
             except Exception:
@@ -390,32 +405,104 @@ class WorkerRuntime:
                 }
             )
 
-        return json.dumps(rows, separators=(",", ":")).encode("utf-8")
+        return json.dumps(rows, separators=(",", ":")).encode("utf-8"), "json_rows_v1"
 
-    def _load_image_sample_from_s3_proto(self, sample, sample_meta: Dict[str, str]) -> Dict[str, Any]:
-        from io import BytesIO
+    def _fetch_one_sample(
+        self,
+        sample: batchflow_pb2.SampleRef,
+        *,
+        region_name: str | None = None,
+    ) -> tuple[batchflow_pb2.SampleRef, bytes, float]:
+        io_start = time.perf_counter()
+        raw = read_s3_bytes(sample.source_uri, region_name=region_name)
+        worker_io_time_sec = time.perf_counter() - io_start
+        return sample, raw, worker_io_time_sec
 
-        from batchflow.common.s3io import read_s3_bytes
-
-        raw = read_s3_bytes(sample.source_uri)
-        image = Image.open(BytesIO(raw)).convert("RGB")
-
-        transform_name = sample_meta.get("transform_name", self.config.transform_name)
-        delay_ms = float(sample_meta.get("simulated_processing_delay_ms", str(self.config.simulated_processing_delay_ms)))
-
-        image_rows = apply_image_transform_to_hwc_uint8_list(
-            image,
-            transform_name=transform_name,
-            delay_ms=delay_ms,
+    def _materialize_image_batch_binary(
+        self,
+        spec: batchflow_pb2.BatchSpec,
+        sample_metas: list[Dict[str, str]],
+    ) -> bytes:
+        transform_name = sample_metas[0].get("transform_name", self.config.transform_name)
+        delay_ms = float(
+            sample_metas[0].get(
+                "simulated_processing_delay_ms",
+                str(self.config.simulated_processing_delay_ms),
+            )
         )
+        transform = build_image_transform(transform_name, delay_ms=delay_ms)
 
-        return {
-            "sample_id": sample.sample_id,
-            "image": image_rows,
-            "label": int(sample_meta["label"]),
-            "class_name": sample_meta.get("class_name", ""),
-            "source_uri": sample.source_uri,
+        # Threaded S3 fetch
+        if self.config.s3_threads <= 1:
+            fetched = [
+                self._fetch_one_sample(sample)
+                for sample in spec.ordered_samples
+            ]
+        else:
+            with ThreadPoolExecutor(max_workers=self.config.s3_threads) as executor:
+                fetched = list(
+                    executor.map(self._fetch_one_sample, spec.ordered_samples)
+                )
+
+        images: list[torch.Tensor] = []
+        labels: list[int] = []
+        sample_ids: list[str] = []
+        class_names: list[str] = []
+        source_uris: list[str] = []
+
+        worker_io_times: list[float] = []
+        worker_decode_times: list[float] = []
+        worker_transform_times: list[float] = []
+
+        sample_meta_by_id = {
+            sample.sample_id: meta
+            for sample, meta in zip(spec.ordered_samples, sample_metas)
         }
+
+        for sample, raw, worker_io_time_sec in fetched:
+            sample_meta = sample_meta_by_id[sample.sample_id]
+
+            decode_start = time.perf_counter()
+            image = Image.open(io.BytesIO(raw)).convert("RGB")
+            worker_decode_time_sec = time.perf_counter() - decode_start
+
+            transform_start = time.perf_counter()
+            image_tensor = transform(image)
+            worker_transform_time_sec = time.perf_counter() - transform_start
+
+            images.append(image_tensor)
+            labels.append(int(sample_meta["label"]))
+            sample_ids.append(sample.sample_id)
+            class_names.append(sample_meta.get("class_name", ""))
+            source_uris.append(sample.source_uri)
+
+            worker_io_times.append(worker_io_time_sec)
+            worker_decode_times.append(worker_decode_time_sec)
+            worker_transform_times.append(worker_transform_time_sec)
+
+        image_batch = torch.stack(images, dim=0)
+        label_batch = torch.tensor(labels, dtype=torch.long)
+
+        batch_payload = {
+            "image": image_batch,
+            "label": label_batch,
+            "sample_id": sample_ids,
+            "class_name": class_names,
+            "source_uri": source_uris,
+            "worker_io_time_sec": torch.tensor(worker_io_times, dtype=torch.float32),
+            "worker_decode_time_sec": torch.tensor(worker_decode_times, dtype=torch.float32),
+            "worker_transform_time_sec": torch.tensor(worker_transform_times, dtype=torch.float32),
+            "batch_size": len(images),
+            "batch_id": spec.batch_id,
+            "batch_index": int(spec.batch_index),
+            "job_id": spec.job_id,
+            "epoch": int(spec.epoch),
+            "rank": int(spec.rank),
+        }
+
+        buf = io.BytesIO()
+        torch.save(batch_payload, buf)
+        return buf.getvalue()
 
 
 def _storage_class_proto_to_model(value: int):
@@ -433,9 +520,12 @@ def make_default_worker(
     worker_id: Optional[str] = None,
     fetch_host: str = "127.0.0.1",
     fetch_port: int = 60061,
-    transform_name: str = "resize_224",
+    transform_name: str = "resize_224_uint8",
     simulated_processing_delay_ms: float = 0.0,
-) -> WorkerRuntime:
+    enable_simulated_delay: bool = False,
+    records_per_second: float = 0.0,
+    s3_threads: int = 2,
+) -> "WorkerRuntime":
     worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
     cache_store = LocalCacheStore(root_dir=cache_root, worker_id=worker_id)
     config = WorkerConfig(
@@ -445,6 +535,9 @@ def make_default_worker(
         fetch_port=fetch_port,
         transform_name=transform_name,
         simulated_processing_delay_ms=simulated_processing_delay_ms,
+        enable_simulated_delay=enable_simulated_delay,
+        records_per_second=records_per_second,
+        s3_threads=s3_threads,
     )
     planner_client = PlannerGrpcClient(planner_addr=planner_addr)
 
