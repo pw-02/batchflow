@@ -202,7 +202,7 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         images = images.permute(0, 3, 1, 2).contiguous()
         labels = torch.tensor([int(r["label"]) for r in rows], dtype=torch.long)
 
-        return {
+        out = {
             "image": images,
             "label": labels,
             "sample_id": [str(r.get("sample_id", "")) for r in rows],
@@ -227,6 +227,13 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "epoch": int(first.get("epoch", 0)),
             "rank": int(first.get("rank", 0)),
         }
+
+        if "worker_stack_time_sec" in first:
+            out["worker_stack_time_sec"] = float(first["worker_stack_time_sec"])
+        if "worker_serialize_time_sec" in first:
+            out["worker_serialize_time_sec"] = float(first["worker_serialize_time_sec"])
+
+        return out
 
     x = torch.tensor([int(r["x"]) for r in rows], dtype=torch.long)
     x2 = torch.tensor([int(r["x2"]) for r in rows], dtype=torch.long)
@@ -309,7 +316,31 @@ class _PrefetchWorker:
             return tensorize_rows(decoded)
 
         raise ValueError(f"unknown payload_format={payload_format}")
-    
+
+    def _resolve_storage_class_from_handle(self, handle) -> int:
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
+            return batchflow_pb2.STORAGE_CLASS_REUSABLE
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
+            return batchflow_pb2.STORAGE_CLASS_TRANSIENT
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
+            raise RuntimeError(f"planner returned failed batch handle: {handle}")
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
+            raise RuntimeError(
+                "internal error: pending handle reached final dispatch path; "
+                f"handle={handle}"
+            )
+
+        mode_name = str(handle.delivery_mode)
+        try:
+            mode_name = batchflow_pb2.DeliveryMode.Name(handle.delivery_mode)
+        except Exception:
+            pass
+
+        raise RuntimeError(
+            "unexpected delivery mode returned by planner: "
+            f"value={handle.delivery_mode} name={mode_name} handle={handle}"
+        )
+
     def _run(self) -> None:
         planner_client = PlannerGrpcClient(self.config.planner_addr)
         worker_fetch_client = WorkerFetchClient()
@@ -339,7 +370,10 @@ class _PrefetchWorker:
                 next_resp = None
                 handle = None
 
-                while not self._stop_event.is_set():
+                while True:
+                    if self._stop_event.is_set():
+                        return
+
                     planner_rpc_start = time.perf_counter()
                     next_resp = planner_client.get_next_batch(
                         job_id,
@@ -354,19 +388,23 @@ class _PrefetchWorker:
 
                     handle = next_resp.batch_handle
 
-                    if handle.delivery_mode != batchflow_pb2.DELIVERY_MODE_PENDING:
-                        break
+                    if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
+                        pending_polls += 1
+                        if pending_polls >= max_pending_polls:
+                            raise TimeoutError(
+                                f"batch remained pending too long for job_id={job_id}; "
+                                f"last handle={handle}"
+                            )
 
-                    pending_polls += 1
-                    if pending_polls >= max_pending_polls:
-                        raise TimeoutError(
-                            f"batch remained pending too long for job_id={job_id}; "
-                            f"last handle={handle}"
-                        )
+                        sleep_start = time.perf_counter()
+                        time.sleep(cfg.request_poll_interval_seconds)
+                        planner_sleep_time_sec_total += time.perf_counter() - sleep_start
+                        continue
 
-                    sleep_start = time.perf_counter()
-                    time.sleep(cfg.request_poll_interval_seconds)
-                    planner_sleep_time_sec_total += time.perf_counter() - sleep_start
+                    break
+
+                if self._stop_event.is_set():
+                    return
 
                 if next_resp is None or handle is None:
                     raise RuntimeError("planner loop exited without a batch response")
@@ -375,17 +413,7 @@ class _PrefetchWorker:
                     time.perf_counter() - planner_wait_total_start
                 )
 
-                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
-                    raise RuntimeError(
-                        f"planner returned failed batch handle for job_id={job_id}: {handle}"
-                    )
-
-                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
-                    storage_class = batchflow_pb2.STORAGE_CLASS_REUSABLE
-                elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
-                    storage_class = batchflow_pb2.STORAGE_CLASS_TRANSIENT
-                else:
-                    raise RuntimeError(f"unexpected delivery mode={handle.delivery_mode}")
+                storage_class = self._resolve_storage_class_from_handle(handle)
 
                 metadata = {kv.key: kv.value for kv in handle.metadata}
                 host = metadata.get("fetch_host")
@@ -419,7 +447,6 @@ class _PrefetchWorker:
                 batch["batch_size"] = int(batch.get("batch_size", 0))
                 batch["fetch_time_sec"] = float(fetch_time_sec)
 
-                # New planner metrics
                 batch["planner_rpc_time_sec"] = float(planner_rpc_time_sec_total)
                 batch["planner_sleep_time_sec"] = float(planner_sleep_time_sec_total)
                 batch["planner_wait_total_time_sec"] = float(planner_wait_total_time_sec)
@@ -435,8 +462,9 @@ class _PrefetchWorker:
                 self._put_item(_BatchItem(batch=batch))
 
         except BaseException as exc:
-            LOGGER.exception("BatchFlow prefetch worker failed")
-            self._put_item(_ErrorItem(error=exc))
+            if not self._stop_event.is_set():
+                LOGGER.exception("BatchFlow prefetch worker failed")
+                self._put_item(_ErrorItem(error=exc))
         finally:
             try:
                 if job_id:

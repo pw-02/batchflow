@@ -152,6 +152,7 @@ class PlannerService:
         self.store.open_job(job)
 
         # Prime immediately so first GetNextBatch is cheap.
+        self._refresh_planned_window_if_needed(job.job_id, force=True)
         self._maintain_job(job.job_id)
         self._wake_event.set()
 
@@ -177,12 +178,11 @@ class PlannerService:
                 metadata={"done": True},
             )
 
-        # Fast path: direct lookup by cursor batch index.
         spec = self.store.get_batch_spec(job.job_id, job.cursor.next_batch_index)
 
-        # Rare fallback if window has not been filled yet.
+        # Rare fallback if window is not ready enough yet.
         if spec is None:
-            self._maintain_job(job.job_id)
+            self._refresh_planned_window_if_needed(job.job_id, force=True)
             spec = self.store.get_batch_spec(job.job_id, job.cursor.next_batch_index)
 
         if spec is None:
@@ -200,7 +200,7 @@ class PlannerService:
 
         handle = self.scheduler.resolve_batch_handle(spec, self.store)
 
-        # Wake the maintainer so it can keep the pipeline full.
+        # Nudge maintainer to keep future work warm.
         self._wake_event.set()
 
         return GetNextBatchResponse(
@@ -220,6 +220,8 @@ class PlannerService:
             reason=req.reason,
             status=req.status,
         )
+        self.store.set_planned_window(req.job_id, [])
+        self.batch_planner.invalidate_job_epoch_plan(job=job)
         self._wake_event.set()
         return CloseJobResponse(
             job_id=job.job_id,
@@ -248,7 +250,6 @@ class PlannerService:
     def poll_materialization_task(self, req: PollTaskRequest) -> Optional[TaskState]:
         self.store.heartbeat_worker(req.worker_id)
 
-        # Only assign already-created tasks.
         task_state = self.scheduler.choose_next_task_for_worker(req.worker_id, self.store)
         if task_state is None:
             return None
@@ -299,7 +300,7 @@ class PlannerService:
                     if self._maintain_job(job.job_id):
                         did_work = True
                 except Exception:
-                    # Keep maintainer resilient.
+                    # keep planner resilient
                     pass
 
             if did_work:
@@ -314,7 +315,8 @@ class PlannerService:
             self.store.set_planned_window(job_id, [])
             return False
 
-        self._refresh_planned_window(job_id)
+        # Only extend / rebuild when the future window is too short.
+        self._refresh_planned_window_if_needed(job_id)
 
         planned = self.store.get_planned_window(job_id)
         if not planned:
@@ -346,12 +348,53 @@ class PlannerService:
 
         return did_work
 
-    def _refresh_planned_window(self, job_id: str) -> None:
+    def _refresh_planned_window_if_needed(self, job_id: str, *, force: bool = False) -> None:
         job = self.store.get_job(job_id)
         if job.status != JobStatus.OPEN:
             self.store.set_planned_window(job_id, [])
             return
 
+        lookahead = max(1, job.lookahead_batches or self.batch_planner.lookahead_default)
+        planned = self.store.get_planned_window(job_id)
+
+        future_specs = [
+            spec
+            for spec in planned
+            if spec.batch_index >= job.cursor.next_batch_index
+        ]
+
+        if not force and len(future_specs) >= lookahead:
+            return
+
         manifest = self.store.get_dataset(job.dataset_id, job.dataset_version)
-        specs = self.batch_planner.plan_window(manifest=manifest, job=job)
-        self.store.set_planned_window(job_id, specs)
+
+        if not future_specs or force:
+            start = max(0, job.cursor.next_batch_index)
+            end = start + lookahead
+            new_specs = self.batch_planner.plan_range(
+                manifest=manifest,
+                job=job,
+                start_batch_index=start,
+                end_batch_index=end,
+            )
+            self.store.set_planned_window(job_id, new_specs)
+            return
+
+        # Incremental tail extension.
+        max_existing_index = max(spec.batch_index for spec in future_specs)
+        start = max_existing_index + 1
+        target_end = max(job.cursor.next_batch_index + lookahead, start)
+
+        if start >= target_end:
+            return
+
+        appended = self.batch_planner.plan_range(
+            manifest=manifest,
+            job=job,
+            start_batch_index=start,
+            end_batch_index=target_end,
+        )
+
+        merged = future_specs + appended
+        merged = merged[:lookahead]
+        self.store.set_planned_window(job_id, merged)

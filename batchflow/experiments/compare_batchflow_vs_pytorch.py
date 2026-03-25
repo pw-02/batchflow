@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import logging
 import shutil
 import time
@@ -13,6 +14,7 @@ from torch.utils.data import DataLoader
 from batchflow.baselines.pytorch_s3_dataset import S3ImageFolderDataset
 from batchflow.common.utils import SmoothedMeter, ResourceMonitor
 from batchflow.experiments.configs import ExperimentConfig
+from batchflow.experiments.io import ExperimentCsvWriters
 from batchflow.planner.batch_planner import RollingBatchPlanner
 from batchflow.planner.grpc_service import serve_grpc
 from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
@@ -21,7 +23,6 @@ from batchflow.planner.service import PlannerService
 from batchflow.planner.store import PlannerStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
 from batchflow.worker.grpc_runtime import make_default_worker
-from batchflow.experiments.io import ExperimentCsvWriters
 
 LOGGER = logging.getLogger("batchflow.experiments.compare")
 
@@ -51,6 +52,7 @@ class TinyImageModel(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
 
+
 def _set_seed(seed: int) -> None:
     torch.manual_seed(seed)
 
@@ -64,11 +66,42 @@ def _avg(rows: list[dict], key: str) -> float:
     return float(sum(vals) / len(vals))
 
 
+def _sum(rows: list[dict], key: str) -> float:
+    if not rows:
+        return 0.0
+    vals = [float(r[key]) for r in rows if key in r and r[key] is not None]
+    if not vals:
+        return 0.0
+    return float(sum(vals))
+
+
+def _throughput_from_rows(rows: list[dict]) -> tuple[float, float, float]:
+    """
+    Returns:
+        total_time_sec, batches_per_sec, samples_per_sec
+
+    These are computed from totals over the supplied rows, not by averaging
+    per-step throughput values.
+    """
+    if not rows:
+        return 0.0, 0.0, 0.0
+
+    total_time_sec = _sum(rows, "step_time_sec")
+    if total_time_sec <= 0.0:
+        return 0.0, 0.0, 0.0
+
+    total_batches = len(rows)
+    total_samples = sum(int(r.get("batch_size", 0)) for r in rows)
+
+    batches_per_sec = total_batches / total_time_sec
+    samples_per_sec = total_samples / total_time_sec
+    return float(total_time_sec), float(batches_per_sec), float(samples_per_sec)
+
+
 def prepare_model_images(images: torch.Tensor) -> torch.Tensor:
     if images.dtype == torch.uint8:
         return images.float().div_(255.0)
     return images.float()
-
 
 def _run_training_loop(
     *,
@@ -93,6 +126,7 @@ def _run_training_loop(
     model.train()
     step = 0
     batch_iter_obj = iter(batch_iter)
+    start_time = time.perf_counter()
 
     try:
         while step < num_steps:
@@ -112,6 +146,8 @@ def _run_training_loop(
             batchflow_worker_io_time_sec = 0.0
             batchflow_worker_decode_time_sec = 0.0
             batchflow_worker_transform_time_sec = 0.0
+            batchflow_worker_stack_time_sec = 0.0
+            batchflow_worker_serialize_time_sec = 0.0
             batchflow_fetch_time_sec = 0.0
 
             batchflow_planner_rpc_time_sec = 0.0
@@ -132,6 +168,10 @@ def _run_training_loop(
                 batchflow_worker_decode_time_sec = float(batch["worker_decode_time_sec"].sum().item())
             if "worker_transform_time_sec" in batch:
                 batchflow_worker_transform_time_sec = float(batch["worker_transform_time_sec"].sum().item())
+            if "worker_stack_time_sec" in batch:
+                batchflow_worker_stack_time_sec = float(batch["worker_stack_time_sec"]) 
+            if "worker_serialize_time_sec" in batch:
+                batchflow_worker_serialize_time_sec = float(batch["worker_serialize_time_sec"])
             if "fetch_time_sec" in batch:
                 batchflow_fetch_time_sec = float(batch["fetch_time_sec"])
 
@@ -181,7 +221,7 @@ def _run_training_loop(
                 "avg_data_time_sec": data_time_meter.avg,
                 "avg_compute_time_sec": compute_time_meter.avg,
                 "avg_step_time_sec": step_time_meter.avg,
-                "avg_samples_per_sec": throughput_meter.avg,
+                "rolling_samples_per_sec": throughput_meter.avg,
                 "batch_index": int(batch.get("batch_index", -1)),
                 "batch_id": str(batch.get("batch_id", "")),
                 "job_id": str(batch.get("job_id", "")),
@@ -191,11 +231,14 @@ def _run_training_loop(
                 "batchflow_worker_io_time_sec": batchflow_worker_io_time_sec,
                 "batchflow_worker_decode_time_sec": batchflow_worker_decode_time_sec,
                 "batchflow_worker_transform_time_sec": batchflow_worker_transform_time_sec,
+                "batchflow_worker_stack_time_sec": batchflow_worker_stack_time_sec,
+                "batchflow_worker_serialize_time_sec": batchflow_worker_serialize_time_sec,
                 "batchflow_fetch_time_sec": batchflow_fetch_time_sec,
                 "batchflow_planner_rpc_time_sec": batchflow_planner_rpc_time_sec,
                 "batchflow_planner_sleep_time_sec": batchflow_planner_sleep_time_sec,
                 "batchflow_planner_wait_total_time_sec": batchflow_planner_wait_total_time_sec,
                 "batchflow_planner_pending_polls": batchflow_planner_pending_polls,
+                "elapsed_time_sec": time.perf_counter() - start_time,
             }
             if extra_summary:
                 row.update(extra_summary)
@@ -223,19 +266,25 @@ def _run_training_loop(
     resource_summary = resource_monitor.stop()
 
     valid_rows = rows[warmup_steps:] if len(rows) > warmup_steps else rows
+    total_time_sec, batches_per_sec, samples_per_sec = _throughput_from_rows(valid_rows)
+
     summary = {
         "mode": mode,
         "steps_completed": len(rows),
+        "total_time_sec": total_time_sec,
+        "batches_per_sec": batches_per_sec,
+        "samples_per_sec": samples_per_sec,
         "avg_data_time_sec": _avg(valid_rows, "data_time_sec"),
         "avg_compute_time_sec": _avg(valid_rows, "compute_time_sec"),
         "avg_step_time_sec": _avg(valid_rows, "step_time_sec"),
-        "avg_samples_per_sec": _avg(valid_rows, "samples_per_sec"),
         "avg_baseline_io_time_sec": _avg(valid_rows, "baseline_io_time_sec"),
         "avg_baseline_decode_time_sec": _avg(valid_rows, "baseline_decode_time_sec"),
         "avg_baseline_transform_time_sec": _avg(valid_rows, "baseline_transform_time_sec"),
         "avg_batchflow_worker_io_time_sec": _avg(valid_rows, "batchflow_worker_io_time_sec"),
         "avg_batchflow_worker_decode_time_sec": _avg(valid_rows, "batchflow_worker_decode_time_sec"),
         "avg_batchflow_worker_transform_time_sec": _avg(valid_rows, "batchflow_worker_transform_time_sec"),
+        "avg_batchflow_worker_stack_time_sec": _avg(valid_rows, "batchflow_worker_stack_time_sec"),
+        "avg_batchflow_worker_serialize_time_sec": _avg(valid_rows, "batchflow_worker_serialize_time_sec"),
         "avg_batchflow_fetch_time_sec": _avg(valid_rows, "batchflow_fetch_time_sec"),
         "avg_batchflow_planner_rpc_time_sec": _avg(valid_rows, "batchflow_planner_rpc_time_sec"),
         "avg_batchflow_planner_sleep_time_sec": _avg(valid_rows, "batchflow_planner_sleep_time_sec"),
@@ -311,8 +360,8 @@ def run_batchflow(cfg: ExperimentConfig, spec: RunSpec) -> tuple[list[dict], dic
     _set_seed(cfg.seed)
 
     planner_addr = cfg.planner_addr
-    run_id = f"{spec.run_name}_{time.strftime('%Y%m%d_%H%M%S')}"
-    cache_root = cfg.tmp_dir / f"batchflow_compare_cache_{run_id}"
+    local_run_id = f"{spec.run_name}_{time.strftime('%Y%m%d_%H%M%S')}"
+    cache_root = cfg.tmp_dir / f"batchflow_compare_cache_{local_run_id}"
 
     if cache_root.exists():
         shutil.rmtree(cache_root)
@@ -348,7 +397,7 @@ def run_batchflow(cfg: ExperimentConfig, spec: RunSpec) -> tuple[list[dict], dic
     planner_service.register_dataset(manifest)
     num_classes = int(manifest.metadata.get("num_classes", 1000))
 
-    server = serve_grpc(planner_service, host="127.0.0.1", port=50051)
+    server = serve_grpc(planner_service, host="127.0.0.1", port=50051, max_workers=8)
 
     workers = []
     try:
@@ -363,8 +412,11 @@ def run_batchflow(cfg: ExperimentConfig, spec: RunSpec) -> tuple[list[dict], dic
                     transform_name=cfg.transform_name,
                     simulated_processing_delay_ms=cfg.simulated_processing_delay_ms,
                     enable_simulated_delay=False,
-                    records_per_second=0.0,
                     s3_threads=2,
+                    decode_transform_threads=2,
+                    poll_interval_seconds=0.05,
+                    transient_storage_backend="memory", # memnory or disk
+
                 )
             )
 
@@ -512,29 +564,15 @@ def main() -> None:
     from batchflow.experiments.configs import experiment_registry
 
     registry = experiment_registry()
-
-    # selected_configs = [
-    #     "default",
-    #     # "expensive",
-    # ]
-
-    # configs_to_run: list[tuple[str, ExperimentConfig]] = [
-    #     (name, registry[name]) for name in selected_configs
-    # ]
-
     configs_to_run: list[tuple[str, ExperimentConfig]] = list(registry.items())
 
     out_dir = Path(configs_to_run[0][1].results_dir) / "compare_batchflow_vs_pytorch"
     writers = ExperimentCsvWriters(out_dir)
 
-    # _ensure_dir(out_dir)
-
     run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}"
     run_timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
 
     LOGGER.info("starting run_id=%s timestamp=%s", run_id, run_timestamp)
-
-    all_step_rows: list[dict] = []
 
     for config_name, cfg in configs_to_run:
         cfg_name = _config_name(config_name, cfg)
@@ -582,11 +620,8 @@ def main() -> None:
             summary["experiment_config_name"] = cfg_name
             summary["selected_systems"] = ",".join(cfg.selected_systems)
 
-            all_step_rows.extend(step_rows)
-
             writers.log_step_rows(step_rows)
             writers.log_summary_row(summary)
-              
 
             LOGGER.info(
                 "finished run: config=%s run=%s run_id=%s",
@@ -594,9 +629,8 @@ def main() -> None:
                 spec.run_name,
                 run_id,
             )
-    
-    writers.close()
 
+    writers.close()
     LOGGER.info("all experiments complete. results in %s", out_dir.resolve())
 
 

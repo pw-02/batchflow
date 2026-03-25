@@ -1,260 +1,256 @@
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import threading
 import time
+import uuid
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Literal, Optional
 
-from batchflow.common.models import StorageClass, now_ms
+from batchflow.common.models import StorageClass
+
+
+TransientStorageBackend = Literal["disk", "memory"]
+
+
+@dataclass
+class CacheRecord:
+    key: str
+    storage_class: StorageClass
+    location: str
+    size_bytes: int
+    created_at_ms: int
+    expires_at_ms: int
+    metadata: dict[str, str]
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
 
 
 class LocalCacheStore:
     """
-    Simple filesystem-backed cache/staging store.
+    Local worker cache store.
 
-    Layout:
-      <root>/
-        reusable/
-          <cache_key>.bin
-          <cache_key>.json
-        transient/
-          <delivery_id>.bin
-          <delivery_id>.json
+    Reusable batches:
+    - always stored on local disk
+    - keyed by cache_key
 
-    Notes:
-    - Reusable entries are intended for future reuse and generally do not expire.
-    - Transient entries are short-lived delivery objects and usually have a TTL.
-    - Metadata is stored in JSON sidecars for easy debugging and inspection.
+    Transient batches:
+    - optionally stored either on local disk or in memory
+    - keyed by batch_id
+
+    This keeps planner / worker interfaces stable while allowing fast transient
+    fetches for benchmarking.
     """
 
     def __init__(
         self,
-        root_dir: str | Path,
         *,
+        root_dir: str | Path,
         worker_id: str,
-        transient_default_ttl_seconds: int = 120,
+        transient_storage_backend: TransientStorageBackend = "disk",
     ) -> None:
         self.root_dir = Path(root_dir)
         self.worker_id = worker_id
-        self.transient_default_ttl_seconds = transient_default_ttl_seconds
+        self.transient_storage_backend = transient_storage_backend
 
-        self.reusable_dir = self.root_dir / "reusable"
-        self.transient_dir = self.root_dir / "transient"
+        self.worker_root = self.root_dir / worker_id
+        self.reusable_root = self.worker_root / "reusable"
+        self.transient_root = self.worker_root / "transient"
 
-        self.reusable_dir.mkdir(parents=True, exist_ok=True)
-        self.transient_dir.mkdir(parents=True, exist_ok=True)
+        self.reusable_root.mkdir(parents=True, exist_ok=True)
+        self.transient_root.mkdir(parents=True, exist_ok=True)
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
-    # -------------------------------------------------------------------------
-    # Path helpers
-    # -------------------------------------------------------------------------
+        self._reusable_meta: dict[str, CacheRecord] = {}
+        self._transient_meta: dict[str, CacheRecord] = {}
 
-    def _data_path(self, key: str, storage_class: StorageClass) -> Path:
-        base = self.reusable_dir if storage_class == StorageClass.REUSABLE else self.transient_dir
-        return base / f"{key}.bin"
+        # Only used when transient backend == "memory"
+        self._transient_payloads: dict[str, bytes] = {}
 
-    def _meta_path(self, key: str, storage_class: StorageClass) -> Path:
-        base = self.reusable_dir if storage_class == StorageClass.REUSABLE else self.transient_dir
-        return base / f"{key}.json"
-
-    # -------------------------------------------------------------------------
-    # Metadata helpers
-    # -------------------------------------------------------------------------
-
-    def _write_metadata(self, path: Path, payload: Dict[str, Any]) -> None:
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        with tmp.open("w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2, sort_keys=True)
-        tmp.replace(path)
-
-    def _read_metadata(self, path: Path) -> Dict[str, Any]:
-        with path.open("r", encoding="utf-8") as f:
-            return json.load(f)
-
-    def get_metadata(self, key: str, storage_class: StorageClass) -> Optional[Dict[str, Any]]:
-        meta_path = self._meta_path(key, storage_class)
-        if not meta_path.exists():
-            return None
-        return self._read_metadata(meta_path)
-
-    # -------------------------------------------------------------------------
-    # Core storage operations
-    # -------------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # public API expected by worker runtime
+    # ------------------------------------------------------------------
 
     def put_reusable(
         self,
-        cache_key: str,
+        key: str,
         payload: bytes,
         *,
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> str:
-        """
-        Store a reusable cache entry and return its location.
-        """
+        metadata: Optional[dict[str, object]] = None,
+    ) -> None:
         with self._lock:
-            data_path = self._data_path(cache_key, StorageClass.REUSABLE)
-            meta_path = self._meta_path(cache_key, StorageClass.REUSABLE)
-            self._atomic_write(data_path, payload)
+            path = self._reusable_file_path(key)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(payload)
 
-            meta = {
-                "key": cache_key,
-                "storage_class": StorageClass.REUSABLE.value,
-                "worker_id": self.worker_id,
-                "location": str(data_path),
-                "size_bytes": len(payload),
-                "created_at_ms": now_ms(),
-                "last_accessed_at_ms": now_ms(),
-                "expires_at_ms": None,
-                "metadata": metadata or {},
-            }
-            self._write_metadata(meta_path, meta)
-            return str(data_path)
+            record = CacheRecord(
+                key=key,
+                storage_class=StorageClass.REUSABLE,
+                location=str(path),
+                size_bytes=len(payload),
+                created_at_ms=_now_ms(),
+                expires_at_ms=0,
+                metadata=self._stringify_metadata(metadata),
+            )
+            self._reusable_meta[key] = record
 
     def put_transient(
         self,
-        delivery_id: str,
+        key: str,
         payload: bytes,
         *,
-        ttl_seconds: Optional[int] = None,
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> str:
-        """
-        Store a transient delivery object and return its location.
-        """
-        ttl_seconds = ttl_seconds if ttl_seconds is not None else self.transient_default_ttl_seconds
-        expires_at_ms = now_ms() + int(ttl_seconds * 1000)
+        ttl_seconds: int,
+        metadata: Optional[dict[str, object]] = None,
+    ) -> None:
+        expires_at_ms = _now_ms() + max(0, int(ttl_seconds)) * 1000
 
         with self._lock:
-            data_path = self._data_path(delivery_id, StorageClass.TRANSIENT)
-            meta_path = self._meta_path(delivery_id, StorageClass.TRANSIENT)
-            self._atomic_write(data_path, payload)
+            if self.transient_storage_backend == "memory":
+                location = self._memory_location(key)
+                self._transient_payloads[location] = payload
+            elif self.transient_storage_backend == "disk":
+                path = self._transient_file_path(key)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(payload)
+                location = str(path)
+            else:
+                raise ValueError(
+                    f"unknown transient_storage_backend={self.transient_storage_backend}"
+                )
 
-            meta = {
-                "key": delivery_id,
-                "storage_class": StorageClass.TRANSIENT.value,
-                "worker_id": self.worker_id,
-                "location": str(data_path),
-                "size_bytes": len(payload),
-                "created_at_ms": now_ms(),
-                "last_accessed_at_ms": now_ms(),
-                "expires_at_ms": expires_at_ms,
-                "metadata": metadata or {},
+            record = CacheRecord(
+                key=key,
+                storage_class=StorageClass.TRANSIENT,
+                location=location,
+                size_bytes=len(payload),
+                created_at_ms=_now_ms(),
+                expires_at_ms=expires_at_ms,
+                metadata=self._stringify_metadata(metadata),
+            )
+            self._transient_meta[key] = record
+
+    def get_metadata(
+        self,
+        key: str,
+        storage_class: StorageClass,
+    ) -> Optional[dict[str, str]]:
+        with self._lock:
+            if storage_class == StorageClass.REUSABLE:
+                record = self._reusable_meta.get(key)
+            elif storage_class == StorageClass.TRANSIENT:
+                record = self._transient_meta.get(key)
+            else:
+                raise ValueError(f"unsupported storage_class={storage_class}")
+
+            if record is None:
+                return None
+
+            if (
+                storage_class == StorageClass.TRANSIENT
+                and record.expires_at_ms > 0
+                and record.expires_at_ms <= _now_ms()
+            ):
+                self._delete_transient_record(key, record)
+                return None
+
+            return {
+                "key": record.key,
+                "location": record.location,
+                "size_bytes": str(record.size_bytes),
+                "created_at_ms": str(record.created_at_ms),
+                "expires_at_ms": str(record.expires_at_ms),
+                **record.metadata,
             }
-            self._write_metadata(meta_path, meta)
-            return str(data_path)
 
-    def get_bytes(self, location: str | Path) -> bytes:
-        """
-        Retrieve payload bytes from a location path.
-        """
+    def get_bytes(self, location: str) -> bytes:
+        with self._lock:
+            if self._is_memory_location(location):
+                payload = self._transient_payloads.get(location)
+                if payload is None:
+                    raise FileNotFoundError(f"memory payload not found: {location}")
+                return payload
+
+        # disk path
         path = Path(location)
         if not path.exists():
-            raise FileNotFoundError(f"cache location does not exist: {path}")
+            raise FileNotFoundError(f"payload not found: {location}")
+        return path.read_bytes()
 
-        data = path.read_bytes()
+    def cleanup_expired_transient(self) -> None:
+        with self._lock:
+            expired_keys: list[str] = []
 
-        meta_path = path.with_suffix(".json")
-        if meta_path.exists():
+            now_ms = _now_ms()
+            for key, record in self._transient_meta.items():
+                if record.expires_at_ms > 0 and record.expires_at_ms <= now_ms:
+                    expired_keys.append(key)
+
+            for key in expired_keys:
+                record = self._transient_meta.get(key)
+                if record is not None:
+                    self._delete_transient_record(key, record)
+
+    # ------------------------------------------------------------------
+    # internal helpers
+    # ------------------------------------------------------------------
+
+    def _delete_transient_record(self, key: str, record: CacheRecord) -> None:
+        if self._is_memory_location(record.location):
+            self._transient_payloads.pop(record.location, None)
+        else:
             try:
-                meta = self._read_metadata(meta_path)
-                meta["last_accessed_at_ms"] = now_ms()
-                self._write_metadata(meta_path, meta)
+                Path(record.location).unlink(missing_ok=True)
             except Exception:
-                # Metadata update failure should not block data reads.
                 pass
 
-        return data
+        self._transient_meta.pop(key, None)
 
-    def exists(self, location: str | Path) -> bool:
-        return Path(location).exists()
+    def _reusable_file_path(self, key: str) -> Path:
+        safe = self._safe_name(key)
+        return self.reusable_root / f"{safe}.bin"
 
-    def delete_transient(self, delivery_id: str) -> None:
-        """
-        Delete a transient delivery object if present.
-        """
-        with self._lock:
-            data_path = self._data_path(delivery_id, StorageClass.TRANSIENT)
-            meta_path = self._meta_path(delivery_id, StorageClass.TRANSIENT)
-            data_path.unlink(missing_ok=True)
-            meta_path.unlink(missing_ok=True)
+    def _transient_file_path(self, key: str) -> Path:
+        safe = self._safe_name(key)
+        return self.transient_root / f"{safe}.bin"
 
-    def evict_reusable(self, cache_key: str) -> None:
-        """
-        Remove a reusable cache entry.
-        """
-        with self._lock:
-            data_path = self._data_path(cache_key, StorageClass.REUSABLE)
-            meta_path = self._meta_path(cache_key, StorageClass.REUSABLE)
-            data_path.unlink(missing_ok=True)
-            meta_path.unlink(missing_ok=True)
+    def _memory_location(self, key: str) -> str:
+        safe = self._safe_name(key)
+        return f"memory://transient/{self.worker_id}/{safe}"
 
-    # -------------------------------------------------------------------------
-    # Cleanup / maintenance
-    # -------------------------------------------------------------------------
+    def _is_memory_location(self, location: str) -> bool:
+        return location.startswith("memory://")
 
-    def cleanup_expired_transient(self) -> int:
-        """
-        Remove expired transient entries. Returns number of deleted entries.
-        """
-        deleted = 0
-        now = now_ms()
+    def _safe_name(self, value: str) -> str:
+        return "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in value)
 
-        with self._lock:
-            for meta_path in self.transient_dir.glob("*.json"):
-                try:
-                    meta = self._read_metadata(meta_path)
-                except Exception:
-                    continue
+    def _stringify_metadata(
+        self,
+        metadata: Optional[dict[str, object]],
+    ) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for k, v in (metadata or {}).items():
+            out[str(k)] = str(v)
+        return out
 
-                expires_at_ms = meta.get("expires_at_ms")
-                key = meta.get("key")
-                if key is None:
-                    continue
-
-                if expires_at_ms is not None and now >= int(expires_at_ms):
-                    data_path = self._data_path(key, StorageClass.TRANSIENT)
-                    data_path.unlink(missing_ok=True)
-                    meta_path.unlink(missing_ok=True)
-                    deleted += 1
-
-        return deleted
-
-    def transient_usage_bytes(self) -> int:
-        return self._dir_usage(self.transient_dir)
-
-    def reusable_usage_bytes(self) -> int:
-        return self._dir_usage(self.reusable_dir)
-
-    def total_usage_bytes(self) -> int:
-        return self.transient_usage_bytes() + self.reusable_usage_bytes()
+    # ------------------------------------------------------------------
+    # optional utility
+    # ------------------------------------------------------------------
 
     def clear_all(self) -> None:
         with self._lock:
-            shutil.rmtree(self.root_dir, ignore_errors=True)
-            self.reusable_dir.mkdir(parents=True, exist_ok=True)
-            self.transient_dir.mkdir(parents=True, exist_ok=True)
+            self._reusable_meta.clear()
+            self._transient_meta.clear()
+            self._transient_payloads.clear()
 
-    # -------------------------------------------------------------------------
-    # Internal helpers
-    # -------------------------------------------------------------------------
+        try:
+            shutil.rmtree(self.worker_root, ignore_errors=True)
+        except Exception:
+            pass
 
-    def _atomic_write(self, path: Path, payload: bytes) -> None:
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        with tmp.open("wb") as f:
-            f.write(payload)
-            f.flush()
-            os.fsync(f.fileno())
-        tmp.replace(path)
-
-    def _dir_usage(self, path: Path) -> int:
-        total = 0
-        for child in path.glob("*.bin"):
-            try:
-                total += child.stat().st_size
-            except FileNotFoundError:
-                pass
-        return total
+        self.reusable_root.mkdir(parents=True, exist_ok=True)
+        self.transient_root.mkdir(parents=True, exist_ok=True)

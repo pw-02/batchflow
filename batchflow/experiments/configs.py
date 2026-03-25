@@ -44,7 +44,7 @@ class ExperimentConfig:
     tmp_dir: Path = Path("tmp")
 
 
-def batchflow_only_experiment() -> ExperimentConfig:
+def batchflow_only_experiment(batchflow_worker_count_options: List[int] = [1]) -> ExperimentConfig:
     return ExperimentConfig(
         dataset_name="cifar10-s3",
         dataset_uri="s3://sdl-cifar10",
@@ -59,7 +59,7 @@ def batchflow_only_experiment() -> ExperimentConfig:
         transform_name="imagenet_train", #resize_224_uint8, resize_224
         simulated_processing_delay_ms=0.0,
         pytorch_num_workers_options=[],
-        batchflow_worker_count_options=[1],
+        batchflow_worker_count_options=batchflow_worker_count_options,
         batchflow_lookahead_batches=16,
         batchflow_prefetch_batches=4,
         selected_systems=["batchflow"],
@@ -81,8 +81,8 @@ def default_experiment() -> ExperimentConfig:
         simulated_processing_delay_ms=0.0,
         pytorch_num_workers_options=[0],
         batchflow_worker_count_options=[1],
-        batchflow_lookahead_batches=16,
-        batchflow_prefetch_batches=4,
+        batchflow_lookahead_batches=32,
+        batchflow_prefetch_batches=16,
         selected_systems=["pytorch", "batchflow"],
     )
 
@@ -134,7 +134,7 @@ def expensive_preprocessing_experiment() -> ExperimentConfig:
 def experiment_registry() -> dict[str, ExperimentConfig]:
     return {
         # "default": default_experiment(),
-        "batchflow_only": batchflow_only_experiment(),
+        "batchflow_only": batchflow_only_experiment(batchflow_worker_count_options=[4]),
         # "high_parallel": high_parallelism_experiment(),
         # "expensive": expensive_preprocessing_experiment(),
         

@@ -416,6 +416,15 @@ class PlannerStore:
     def get_batch_handle(self, batch_id: str) -> Optional[BatchHandle]:
         with self._lock:
             return self._batch_handles.get(batch_id)
+    
+    def delete_cache_entry(self, cache_key: str) -> None:
+        with self._lock:
+            if cache_key in self._cache_entries:
+                del self._cache_entries[cache_key]
+    def delete_batch_handle(self, batch_id: str) -> None:
+        with self._lock:
+            if batch_id in self._batch_handles:
+                del self._batch_handles[batch_id]
 
     # -------------------------------------------------------------------------
     # Planner convenience lookups

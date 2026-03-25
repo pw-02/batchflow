@@ -7,9 +7,8 @@ import socket
 import threading
 import time
 import uuid
+from concurrent import futures
 from concurrent.futures import ThreadPoolExecutor
-
-
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
@@ -25,7 +24,6 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.worker.grpc")
 
-
 @dataclass
 class WorkerConfig:
     worker_id: str
@@ -36,7 +34,7 @@ class WorkerConfig:
     fetch_host: str = "127.0.0.1"
     fetch_port: int = 0
 
-    poll_interval_seconds: float = 0.5
+    poll_interval_seconds: float = 0.02
     heartbeat_interval_seconds: float = 2.0
     records_per_second: float = 0.0
     enable_simulated_delay: bool = False
@@ -46,8 +44,10 @@ class WorkerConfig:
     transform_name: str = "resize_224_uint8"
     simulated_processing_delay_ms: float = 0.0
 
-    # New: threaded per-batch S3 fetch
-    s3_threads: int = 2
+    s3_threads: int = 4
+    decode_transform_threads: int = 4
+
+    transient_storage_backend: str = "memory"
 
 
 class PlannerGrpcClient:
@@ -162,15 +162,24 @@ class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
             if storage_class == StorageClass.REUSABLE:
                 meta = self.cache_store.get_metadata(key, StorageClass.REUSABLE)
                 if meta is None:
-                    context.abort(grpc.StatusCode.NOT_FOUND, f"reusable batch not found: {key}")
+                    context.abort(
+                        grpc.StatusCode.NOT_FOUND,
+                        f"reusable batch not found: {key}",
+                    )
                 payload = self.cache_store.get_bytes(meta["location"])
             elif storage_class == StorageClass.TRANSIENT:
                 meta = self.cache_store.get_metadata(key, StorageClass.TRANSIENT)
                 if meta is None:
-                    context.abort(grpc.StatusCode.NOT_FOUND, f"transient batch not found: {key}")
+                    context.abort(
+                        grpc.StatusCode.NOT_FOUND,
+                        f"transient batch not found: {key}",
+                    )
                 payload = self.cache_store.get_bytes(meta["location"])
             else:
-                context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"invalid storage class: {request.storage_class}")
+                context.abort(
+                    grpc.StatusCode.INVALID_ARGUMENT,
+                    f"invalid storage class: {request.storage_class}",
+                )
 
             return batchflow_pb2.FetchBatchResponse(
                 key=key,
@@ -208,13 +217,20 @@ class WorkerRuntime:
         self.planner_client.register_worker(
             worker_id=self.config.worker_id,
             hostname=self.config.hostname,
-            capabilities=self.config.capabilities or ["image", "jsonl", "local-cache", "grpc-fetch"],
+            capabilities=self.config.capabilities
+            or ["image", "jsonl", "local-cache", "grpc-fetch"],
             metadata={
                 "fetch_host": self.config.fetch_host,
                 "fetch_port": str(self.config.fetch_port),
                 "transform_name": self.config.transform_name,
-                "simulated_processing_delay_ms": str(self.config.simulated_processing_delay_ms),
+                "simulated_processing_delay_ms": str(
+                    self.config.simulated_processing_delay_ms
+                ),
                 "s3_threads": str(self.config.s3_threads),
+                "decode_transform_threads": str(
+                    self.config.decode_transform_threads
+                ),
+                "transient_storage_backend": self.config.transient_storage_backend,
             },
         )
 
@@ -224,12 +240,14 @@ class WorkerRuntime:
             daemon=True,
         )
         self._thread.start()
+
         LOGGER.info(
-            "grpc worker started worker_id=%s fetch_addr=%s:%s s3_threads=%s",
+            "grpc worker started worker_id=%s fetch_addr=%s:%s s3_threads=%s decode_transform_threads=%s",
             self.config.worker_id,
             self.config.fetch_host,
             self.config.fetch_port,
             self.config.s3_threads,
+            self.config.decode_transform_threads,
         )
 
     def stop(self) -> None:
@@ -245,7 +263,7 @@ class WorkerRuntime:
 
     def _start_data_plane_server(self) -> None:
         server = grpc.server(
-            ThreadPoolExecutor(max_workers=8),
+            futures.ThreadPoolExecutor(max_workers=8),
             options=[
                 ("grpc.max_send_message_length", 256 * 1024 * 1024),
                 ("grpc.max_receive_message_length", 256 * 1024 * 1024),
@@ -267,7 +285,9 @@ class WorkerRuntime:
             try:
                 self._maybe_heartbeat()
 
-                resp = self.planner_client.poll_materialization_task(self.config.worker_id)
+                resp = self.planner_client.poll_materialization_task(
+                    self.config.worker_id
+                )
                 if not resp.has_task:
                     time.sleep(self.config.poll_interval_seconds)
                     continue
@@ -314,8 +334,15 @@ class WorkerRuntime:
                         },
                     )
                     fetch_key = spec.batch_id
-                    meta = self.cache_store.get_metadata(spec.batch_id, StorageClass.TRANSIENT)
-                    expires_at_ms = int(meta["expires_at_ms"]) if meta and meta.get("expires_at_ms") else 0
+                    meta = self.cache_store.get_metadata(
+                        spec.batch_id,
+                        StorageClass.TRANSIENT,
+                    )
+                    expires_at_ms = (
+                        int(meta["expires_at_ms"])
+                        if meta and meta.get("expires_at_ms")
+                        else 0
+                    )
                 else:
                     raise ValueError(f"unknown storage_class={task.storage_class}")
 
@@ -346,7 +373,11 @@ class WorkerRuntime:
                 self.cache_store.cleanup_expired_transient()
 
             except Exception as exc:
-                LOGGER.exception("worker_id=%s failed in loop: %s", self.config.worker_id, exc)
+                LOGGER.exception(
+                    "worker_id=%s failed in loop: %s",
+                    self.config.worker_id,
+                    exc,
+                )
                 if task_id is not None:
                     try:
                         self.planner_client.fail_materialization_task(
@@ -355,7 +386,10 @@ class WorkerRuntime:
                             reason=str(exc),
                         )
                     except Exception:
-                        LOGGER.exception("worker_id=%s failed to report task failure", self.config.worker_id)
+                        LOGGER.exception(
+                            "worker_id=%s failed to report task failure",
+                            self.config.worker_id,
+                        )
                 time.sleep(self.config.poll_interval_seconds)
 
     def _maybe_heartbeat(self) -> None:
@@ -367,14 +401,22 @@ class WorkerRuntime:
     def _proto_kv_to_dict(self, items) -> Dict[str, str]:
         return {kv.key: kv.value for kv in items}
 
-    def _materialize_payload(self, spec: batchflow_pb2.BatchSpec) -> tuple[bytes, str]:
+    def _materialize_payload(
+        self,
+        spec: batchflow_pb2.BatchSpec,
+    ) -> tuple[bytes, str]:
         if self.config.enable_simulated_delay and self.config.records_per_second > 0:
             simulated_delay = len(spec.ordered_samples) / self.config.records_per_second
             time.sleep(simulated_delay)
 
-        sample_metas = [self._proto_kv_to_dict(sample.metadata) for sample in spec.ordered_samples]
+        sample_metas = [
+            self._proto_kv_to_dict(sample.metadata)
+            for sample in spec.ordered_samples
+        ]
+
         all_image_s3 = all(
-            str(sample.source_uri).startswith("s3://") and meta.get("format") == "image"
+            str(sample.source_uri).startswith("s3://")
+            and meta.get("format") == "image"
             for sample, meta in zip(spec.ordered_samples, sample_metas)
         )
 
@@ -418,12 +460,45 @@ class WorkerRuntime:
         worker_io_time_sec = time.perf_counter() - io_start
         return sample, raw, worker_io_time_sec
 
+    def _decode_transform_one_sample(
+        self,
+        item: tuple[int, batchflow_pb2.SampleRef, bytes, float],
+        *,
+        sample_meta_by_id: dict[str, Dict[str, str]],
+        transform,
+    ) -> tuple[int, dict[str, Any]]:
+        idx, sample, raw, worker_io_time_sec = item
+        sample_meta = sample_meta_by_id[sample.sample_id]
+
+        decode_start = time.perf_counter()
+        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        worker_decode_time_sec = time.perf_counter() - decode_start
+
+        transform_start = time.perf_counter()
+        image_tensor = transform(image)
+        worker_transform_time_sec = time.perf_counter() - transform_start
+
+        result = {
+            "image_tensor": image_tensor,
+            "label": int(sample_meta["label"]),
+            "sample_id": sample.sample_id,
+            "class_name": sample_meta.get("class_name", ""),
+            "source_uri": sample.source_uri,
+            "worker_io_time_sec": worker_io_time_sec,
+            "worker_decode_time_sec": worker_decode_time_sec,
+            "worker_transform_time_sec": worker_transform_time_sec,
+        }
+        return idx, result
+
     def _materialize_image_batch_binary(
         self,
         spec: batchflow_pb2.BatchSpec,
         sample_metas: list[Dict[str, str]],
     ) -> bytes:
-        transform_name = sample_metas[0].get("transform_name", self.config.transform_name)
+        transform_name = sample_metas[0].get(
+            "transform_name",
+            self.config.transform_name,
+        )
         delay_ms = float(
             sample_metas[0].get(
                 "simulated_processing_delay_ms",
@@ -432,7 +507,7 @@ class WorkerRuntime:
         )
         transform = build_image_transform(transform_name, delay_ms=delay_ms)
 
-        # Threaded S3 fetch
+        # Stage 1: fetch S3 bytes
         if self.config.s3_threads <= 1:
             fetched = [
                 self._fetch_one_sample(sample)
@@ -444,6 +519,44 @@ class WorkerRuntime:
                     executor.map(self._fetch_one_sample, spec.ordered_samples)
                 )
 
+        sample_meta_by_id = {
+            sample.sample_id: meta
+            for sample, meta in zip(spec.ordered_samples, sample_metas)
+        }
+
+        indexed_fetched = [
+            (idx, sample, raw, worker_io_time_sec)
+            for idx, (sample, raw, worker_io_time_sec) in enumerate(fetched)
+        ]
+
+        # Stage 2: decode + transform
+        if self.config.decode_transform_threads <= 1:
+            decoded_transformed = [
+                self._decode_transform_one_sample(
+                    item,
+                    sample_meta_by_id=sample_meta_by_id,
+                    transform=transform,
+                )
+                for item in indexed_fetched
+            ]
+        else:
+            with ThreadPoolExecutor(
+                max_workers=self.config.decode_transform_threads
+            ) as executor:
+                decoded_transformed = list(
+                    executor.map(
+                        lambda item: self._decode_transform_one_sample(
+                            item,
+                            sample_meta_by_id=sample_meta_by_id,
+                            transform=transform,
+                        ),
+                        indexed_fetched,
+                    )
+                )
+
+        # Restore original order
+        decoded_transformed.sort(key=lambda x: x[0])
+
         images: list[torch.Tensor] = []
         labels: list[int] = []
         sample_ids: list[str] = []
@@ -454,35 +567,25 @@ class WorkerRuntime:
         worker_decode_times: list[float] = []
         worker_transform_times: list[float] = []
 
-        sample_meta_by_id = {
-            sample.sample_id: meta
-            for sample, meta in zip(spec.ordered_samples, sample_metas)
-        }
+        for _, result in decoded_transformed:
+            images.append(result["image_tensor"])
+            labels.append(result["label"])
+            sample_ids.append(result["sample_id"])
+            class_names.append(result["class_name"])
+            source_uris.append(result["source_uri"])
 
-        for sample, raw, worker_io_time_sec in fetched:
-            sample_meta = sample_meta_by_id[sample.sample_id]
+            worker_io_times.append(result["worker_io_time_sec"])
+            worker_decode_times.append(result["worker_decode_time_sec"])
+            worker_transform_times.append(result["worker_transform_time_sec"])
 
-            decode_start = time.perf_counter()
-            image = Image.open(io.BytesIO(raw)).convert("RGB")
-            worker_decode_time_sec = time.perf_counter() - decode_start
-
-            transform_start = time.perf_counter()
-            image_tensor = transform(image)
-            worker_transform_time_sec = time.perf_counter() - transform_start
-
-            images.append(image_tensor)
-            labels.append(int(sample_meta["label"]))
-            sample_ids.append(sample.sample_id)
-            class_names.append(sample_meta.get("class_name", ""))
-            source_uris.append(sample.source_uri)
-
-            worker_io_times.append(worker_io_time_sec)
-            worker_decode_times.append(worker_decode_time_sec)
-            worker_transform_times.append(worker_transform_time_sec)
-
+        stack_start = time.perf_counter()
         image_batch = torch.stack(images, dim=0)
         label_batch = torch.tensor(labels, dtype=torch.long)
+        worker_stack_time_sec = time.perf_counter() - stack_start
 
+        # We serialize twice so the final payload can include measured serialize time.
+        # This is slightly more expensive than a single encode, but keeps trainer-side
+        # accounting simple.
         batch_payload = {
             "image": image_batch,
             "label": label_batch,
@@ -490,8 +593,16 @@ class WorkerRuntime:
             "class_name": class_names,
             "source_uri": source_uris,
             "worker_io_time_sec": torch.tensor(worker_io_times, dtype=torch.float32),
-            "worker_decode_time_sec": torch.tensor(worker_decode_times, dtype=torch.float32),
-            "worker_transform_time_sec": torch.tensor(worker_transform_times, dtype=torch.float32),
+            "worker_decode_time_sec": torch.tensor(
+                worker_decode_times,
+                dtype=torch.float32,
+            ),
+            "worker_transform_time_sec": torch.tensor(
+                worker_transform_times,
+                dtype=torch.float32,
+            ),
+            "worker_stack_time_sec": float(worker_stack_time_sec),
+            "worker_serialize_time_sec": 0.0,
             "batch_size": len(images),
             "batch_id": spec.batch_id,
             "batch_index": int(spec.batch_index),
@@ -500,6 +611,13 @@ class WorkerRuntime:
             "rank": int(spec.rank),
         }
 
+        serialize_start = time.perf_counter()
+        buf = io.BytesIO()
+        torch.save(batch_payload, buf)
+        _ = buf.getvalue()
+        worker_serialize_time_sec = time.perf_counter() - serialize_start
+
+        batch_payload["worker_serialize_time_sec"] = float(worker_serialize_time_sec)
         buf = io.BytesIO()
         torch.save(batch_payload, buf)
         return buf.getvalue()
@@ -512,7 +630,6 @@ def _storage_class_proto_to_model(value: int):
         return StorageClass.TRANSIENT
     raise ValueError(f"unknown storage_class={value}")
 
-
 def make_default_worker(
     *,
     planner_addr: str,
@@ -524,10 +641,18 @@ def make_default_worker(
     simulated_processing_delay_ms: float = 0.0,
     enable_simulated_delay: bool = False,
     records_per_second: float = 0.0,
-    s3_threads: int = 2,
+    s3_threads: int = 4,
+    decode_transform_threads: int = 4,
+    poll_interval_seconds: float = 0.02,
+    transient_storage_backend: str = "memory",
 ) -> "WorkerRuntime":
     worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
-    cache_store = LocalCacheStore(root_dir=cache_root, worker_id=worker_id)
+    
+    cache_store = LocalCacheStore(
+        root_dir=cache_root,
+        worker_id=worker_id,
+        transient_storage_backend=transient_storage_backend,
+    )
     config = WorkerConfig(
         worker_id=worker_id,
         planner_addr=planner_addr,
@@ -538,6 +663,9 @@ def make_default_worker(
         enable_simulated_delay=enable_simulated_delay,
         records_per_second=records_per_second,
         s3_threads=s3_threads,
+        decode_transform_threads=decode_transform_threads,
+        poll_interval_seconds=poll_interval_seconds,
+        transient_storage_backend=transient_storage_backend,
     )
     planner_client = PlannerGrpcClient(planner_addr=planner_addr)
 

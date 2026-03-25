@@ -326,7 +326,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
 
 def serve_grpc(planner_service: PlannerService, host: str = "127.0.0.1", port: int = 50051,
-               max_workers: int = 2) -> grpc.Server:
+               max_workers: int = 8) -> grpc.Server:
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=max_workers),
         options=[

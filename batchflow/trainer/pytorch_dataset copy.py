@@ -1,0 +1,543 @@
+from __future__ import annotations
+
+import io
+import json
+import logging
+import queue
+import threading
+import time
+import uuid
+from dataclasses import dataclass, replace
+from typing import Any, Optional
+
+import grpc
+import torch
+from torch.utils.data import IterableDataset, get_worker_info
+
+from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
+
+LOGGER = logging.getLogger("batchflow.trainer.pytorch")
+
+
+@dataclass
+class BatchFlowTorchConfig:
+    planner_addr: str = "127.0.0.1:50051"
+
+    job_id: str = ""
+    dataset_id: str = "demo-dataset"
+    dataset_version: str = "v1"
+    pipeline_id: str = "demo-pipeline"
+    pipeline_version: str = "v1"
+
+    epoch: int = 0
+    rank: int = 0
+    world_size: int = 1
+    batch_size: int = 4
+    drop_last: bool = False
+    shuffle: bool = True
+    seed: int = 123
+    lookahead_batches: int = 16
+
+    request_poll_interval_seconds: float = 0.2
+    fetch_timeout_seconds: Optional[float] = None
+
+    planner_timeout_seconds: Optional[float] = None
+    prefetch_batches: int = 4
+    queue_get_timeout_seconds: float = 0.5
+
+
+class PlannerGrpcClient:
+    def __init__(self, planner_addr: str) -> None:
+        self.planner_addr = planner_addr
+        self.channel: Optional[grpc.Channel] = None
+        self.stub: Optional[batchflow_pb2_grpc.PlannerServiceStub] = None
+
+    def connect(self) -> None:
+        self.channel = grpc.insecure_channel(
+            self.planner_addr,
+            options=[
+                ("grpc.max_send_message_length", 256 * 1024 * 1024),
+                ("grpc.max_receive_message_length", 256 * 1024 * 1024),
+            ],
+        )
+        self.stub = batchflow_pb2_grpc.PlannerServiceStub(self.channel)
+
+    def close(self) -> None:
+        if self.channel is not None:
+            self.channel.close()
+            self.channel = None
+            self.stub = None
+
+    def _require_stub(self) -> batchflow_pb2_grpc.PlannerServiceStub:
+        if self.stub is None:
+            raise RuntimeError("PlannerGrpcClient is not connected")
+        return self.stub
+
+    def open_job(self, config: BatchFlowTorchConfig) -> batchflow_pb2.OpenJobResponse:
+        return self._require_stub().OpenJob(
+            batchflow_pb2.OpenJobRequest(
+                job_id=config.job_id,
+                dataset_id=config.dataset_id,
+                dataset_version=config.dataset_version,
+                pipeline_id=config.pipeline_id,
+                pipeline_version=config.pipeline_version,
+                epoch=config.epoch,
+                rank=config.rank,
+                world_size=config.world_size,
+                batch_size=config.batch_size,
+                drop_last=config.drop_last,
+                shuffle=config.shuffle,
+                seed=config.seed,
+                lookahead_batches=config.lookahead_batches,
+            )
+        )
+
+    def get_next_batch(
+        self,
+        job_id: str,
+        *,
+        timeout_seconds: Optional[float] = None,
+    ) -> batchflow_pb2.GetNextBatchResponse:
+        return self._require_stub().GetNextBatch(
+            batchflow_pb2.GetNextBatchRequest(job_id=job_id),
+            timeout=timeout_seconds,
+        )
+
+    def commit_batch(
+        self,
+        *,
+        job_id: str,
+        batch_id: str,
+        batch_index: int,
+        timeout_seconds: Optional[float] = None,
+    ) -> batchflow_pb2.CommitBatchResponse:
+        return self._require_stub().CommitBatch(
+            batchflow_pb2.CommitBatchRequest(
+                job_id=job_id,
+                batch_id=batch_id,
+                batch_index=batch_index,
+            ),
+            timeout=timeout_seconds,
+        )
+
+    def close_job(
+        self,
+        *,
+        job_id: str,
+        reason: str,
+        status: int = batchflow_pb2.JOB_STATUS_CANCELLED,
+        timeout_seconds: Optional[float] = None,
+    ) -> batchflow_pb2.CloseJobResponse:
+        return self._require_stub().CloseJob(
+            batchflow_pb2.CloseJobRequest(
+                job_id=job_id,
+                reason=reason,
+                status=status,
+            ),
+            timeout=timeout_seconds,
+        )
+
+
+class WorkerFetchClient:
+    def __init__(self) -> None:
+        self._channels: dict[str, grpc.Channel] = {}
+        self._stubs: dict[str, batchflow_pb2_grpc.WorkerDataServiceStub] = {}
+
+    def fetch_batch(
+        self,
+        *,
+        host: str,
+        port: int,
+        key: str,
+        storage_class: int,
+        timeout_seconds: Optional[float] = None,
+    ) -> bytes:
+        addr = f"{host}:{port}"
+        stub = self._get_stub(addr)
+
+        resp = stub.FetchBatch(
+            batchflow_pb2.FetchBatchRequest(
+                key=key,
+                storage_class=storage_class,
+            ),
+            timeout=timeout_seconds,
+        )
+        return resp.payload
+
+    def close(self) -> None:
+        for channel in self._channels.values():
+            channel.close()
+        self._channels.clear()
+        self._stubs.clear()
+
+    def _get_stub(self, addr: str) -> batchflow_pb2_grpc.WorkerDataServiceStub:
+        if addr not in self._stubs:
+            channel = grpc.insecure_channel(
+                addr,
+                options=[
+                    ("grpc.max_send_message_length", 256 * 1024 * 1024),
+                    ("grpc.max_receive_message_length", 256 * 1024 * 1024),
+                ],
+            )
+            self._channels[addr] = channel
+            self._stubs[addr] = batchflow_pb2_grpc.WorkerDataServiceStub(channel)
+        return self._stubs[addr]
+
+
+def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    if not rows:
+        return {
+            "batch_size": 0,
+            "batch_id": "",
+            "batch_index": -1,
+            "job_id": "",
+            "epoch": 0,
+            "rank": 0,
+        }
+
+    first = rows[0]
+
+    if "image" in first:
+        images = torch.tensor([r["image"] for r in rows], dtype=torch.float32) / 255.0
+        images = images.permute(0, 3, 1, 2).contiguous()
+        labels = torch.tensor([int(r["label"]) for r in rows], dtype=torch.long)
+
+        return {
+            "image": images,
+            "label": labels,
+            "sample_id": [str(r.get("sample_id", "")) for r in rows],
+            "class_name": [str(r.get("class_name", "")) for r in rows],
+            "source_uri": [str(r.get("source_uri", "")) for r in rows],
+            "worker_io_time_sec": torch.tensor(
+                [float(r.get("worker_io_time_sec", 0.0)) for r in rows],
+                dtype=torch.float32,
+            ),
+            "worker_decode_time_sec": torch.tensor(
+                [float(r.get("worker_decode_time_sec", 0.0)) for r in rows],
+                dtype=torch.float32,
+            ),
+            "worker_transform_time_sec": torch.tensor(
+                [float(r.get("worker_transform_time_sec", 0.0)) for r in rows],
+                dtype=torch.float32,
+            ),
+            "batch_size": int(images.shape[0]),
+            "batch_id": str(first.get("batch_id", "")),
+            "batch_index": int(first.get("batch_index", -1)),
+            "job_id": str(first.get("job_id", "")),
+            "epoch": int(first.get("epoch", 0)),
+            "rank": int(first.get("rank", 0)),
+        }
+
+    x = torch.tensor([int(r["x"]) for r in rows], dtype=torch.long)
+    x2 = torch.tensor([int(r["x2"]) for r in rows], dtype=torch.long)
+    label = torch.tensor([int(r["label"]) for r in rows], dtype=torch.long)
+
+    return {
+        "x": x,
+        "x2": x2,
+        "label": label,
+        "sample_id": [str(r.get("sample_id", "")) for r in rows],
+        "batch_size": int(x.shape[0]),
+        "batch_id": str(first.get("batch_id", "")),
+        "batch_index": int(first.get("batch_index", -1)),
+        "job_id": str(first.get("job_id", "")),
+        "epoch": int(first.get("epoch", 0)),
+        "rank": int(first.get("rank", 0)),
+    }
+
+
+@dataclass
+class _BatchItem:
+    batch: dict[str, Any]
+
+
+@dataclass
+class _ErrorItem:
+    error: BaseException
+
+
+@dataclass
+class _EndItem:
+    pass
+
+
+class _PrefetchWorker:
+    def __init__(
+        self,
+        config: BatchFlowTorchConfig,
+        *,
+        prefetch_batches: int = 4,
+    ) -> None:
+        self.config = config
+        self._queue: queue.Queue[_BatchItem | _ErrorItem | _EndItem] = queue.Queue(
+            maxsize=max(1, prefetch_batches)
+        )
+        self._stop_event = threading.Event()
+        self._thread = threading.Thread(
+            target=self._run,
+            name="batchflow-prefetch",
+            daemon=True,
+        )
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._thread.join(timeout=5.0)
+
+    def get_item(self, timeout_seconds: float):
+        return self._queue.get(timeout=timeout_seconds)
+
+    def _put_item(self, item) -> None:
+        while not self._stop_event.is_set():
+            try:
+                self._queue.put(item, timeout=0.2)
+                return
+            except queue.Full:
+                continue
+
+    def _decode_payload(self, payload: bytes, payload_format: str) -> dict[str, Any]:
+        if payload_format == "torch_image_batch_v1":
+            buf = io.BytesIO(payload)
+            return torch.load(buf, map_location="cpu")
+
+        if payload_format == "json_rows_v1":
+            decoded = json.loads(payload.decode("utf-8"))
+            if not isinstance(decoded, list):
+                raise TypeError(f"expected list payload, got {type(decoded).__name__}")
+            return tensorize_rows(decoded)
+
+        raise ValueError(f"unknown payload_format={payload_format}")
+    
+    def _run(self) -> None:
+        planner_client = PlannerGrpcClient(self.config.planner_addr)
+        worker_fetch_client = WorkerFetchClient()
+
+        job_id: Optional[str] = None
+        completed_normally = False
+
+        try:
+            planner_client.connect()
+
+            cfg = replace(
+                self.config,
+                job_id=self.config.job_id or f"torch-job-{uuid.uuid4().hex[:8]}",
+            )
+
+            open_resp = planner_client.open_job(cfg)
+            job_id = open_resp.job_id
+
+            max_pending_polls = 300
+
+            while not self._stop_event.is_set():
+                planner_wait_total_start = time.perf_counter()
+                planner_rpc_time_sec_total = 0.0
+                planner_sleep_time_sec_total = 0.0
+                pending_polls = 0
+
+                next_resp = None
+                handle = None
+
+                while not self._stop_event.is_set():
+                    planner_rpc_start = time.perf_counter()
+                    next_resp = planner_client.get_next_batch(
+                        job_id,
+                        timeout_seconds=cfg.planner_timeout_seconds,
+                    )
+                    planner_rpc_time_sec_total += time.perf_counter() - planner_rpc_start
+
+                    if next_resp.done:
+                        completed_normally = True
+                        self._put_item(_EndItem())
+                        return
+
+                    handle = next_resp.batch_handle
+
+                    if handle.delivery_mode != batchflow_pb2.DELIVERY_MODE_PENDING:
+                        break
+
+                    pending_polls += 1
+                    if pending_polls >= max_pending_polls:
+                        raise TimeoutError(
+                            f"batch remained pending too long for job_id={job_id}; "
+                            f"last handle={handle}"
+                        )
+
+                    sleep_start = time.perf_counter()
+                    time.sleep(cfg.request_poll_interval_seconds)
+                    planner_sleep_time_sec_total += time.perf_counter() - sleep_start
+
+                if next_resp is None or handle is None:
+                    raise RuntimeError("planner loop exited without a batch response")
+
+                planner_wait_total_time_sec = (
+                    time.perf_counter() - planner_wait_total_start
+                )
+
+                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
+                    raise RuntimeError(
+                        f"planner returned failed batch handle for job_id={job_id}: {handle}"
+                    )
+
+                # Defensive handling in case proto enum values / names shifted.
+                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
+                    storage_class = batchflow_pb2.STORAGE_CLASS_REUSABLE
+                elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
+                    storage_class = batchflow_pb2.STORAGE_CLASS_TRANSIENT
+                elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
+                    raise RuntimeError(
+                        "planner returned PENDING after pending-poll loop completed; "
+                        f"job_id={job_id} handle={handle}"
+                    )
+                else:
+                    mode_name = str(handle.delivery_mode)
+                    try:
+                        mode_name = batchflow_pb2.DeliveryMode.Name(handle.delivery_mode)
+                    except Exception:
+                        pass
+
+                    raise RuntimeError(
+                        "unexpected delivery mode returned by planner: "
+                        f"value={handle.delivery_mode} name={mode_name} handle={handle}"
+                    )
+
+                metadata = {kv.key: kv.value for kv in handle.metadata}
+                host = metadata.get("fetch_host")
+                port_str = metadata.get("fetch_port")
+                key = metadata.get("fetch_key")
+                payload_format = metadata.get("payload_format", "json_rows_v1")
+
+                if not host or not port_str or not key:
+                    raise RuntimeError(f"missing worker fetch metadata: {metadata}")
+
+                port = int(port_str)
+
+                fetch_start = time.perf_counter()
+                payload = worker_fetch_client.fetch_batch(
+                    host=host,
+                    port=port,
+                    key=key,
+                    storage_class=storage_class,
+                    timeout_seconds=cfg.fetch_timeout_seconds,
+                )
+                fetch_time_sec = time.perf_counter() - fetch_start
+
+                batch = self._decode_payload(payload, payload_format)
+
+                batch_index = next_resp.batch_index if next_resp.has_batch_index else -1
+                batch["batch_id"] = handle.batch_id
+                batch["batch_index"] = batch_index
+                batch["job_id"] = job_id
+                batch.setdefault("epoch", cfg.epoch)
+                batch.setdefault("rank", cfg.rank)
+                batch["batch_size"] = int(batch.get("batch_size", 0))
+                batch["fetch_time_sec"] = float(fetch_time_sec)
+
+                # New planner metrics
+                batch["planner_rpc_time_sec"] = float(planner_rpc_time_sec_total)
+                batch["planner_sleep_time_sec"] = float(planner_sleep_time_sec_total)
+                batch["planner_wait_total_time_sec"] = float(planner_wait_total_time_sec)
+                batch["planner_pending_polls"] = int(pending_polls)
+
+                planner_client.commit_batch(
+                    job_id=job_id,
+                    batch_id=handle.batch_id,
+                    batch_index=batch_index,
+                    timeout_seconds=cfg.planner_timeout_seconds,
+                )
+
+                self._put_item(_BatchItem(batch=batch))
+
+        except BaseException as exc:
+            LOGGER.exception("BatchFlow prefetch worker failed")
+            self._put_item(_ErrorItem(error=exc))
+        finally:
+            try:
+                if job_id:
+                    planner_client.close_job(
+                        job_id=job_id,
+                        reason=(
+                            "torch iterable dataset closed"
+                            if not completed_normally
+                            else "torch job completed"
+                        ),
+                        status=(
+                            batchflow_pb2.JOB_STATUS_CANCELLED
+                            if not completed_normally
+                            else batchflow_pb2.JOB_STATUS_COMPLETED
+                        ),
+                        timeout_seconds=self.config.planner_timeout_seconds,
+                    )
+            except Exception:
+                LOGGER.exception("failed to close BatchFlow job job_id=%s", job_id)
+            finally:
+                worker_fetch_client.close()
+                planner_client.close()
+
+
+class BatchFlowIterator:
+    def __init__(self, config: BatchFlowTorchConfig) -> None:
+        self.config = config
+        self.prefetcher = _PrefetchWorker(
+            config,
+            prefetch_batches=config.prefetch_batches,
+        )
+        self._closed = False
+        self.prefetcher.start()
+
+    def __iter__(self) -> "BatchFlowIterator":
+        return self
+
+    def __next__(self):
+        if self._closed:
+            raise StopIteration
+
+        while True:
+            try:
+                item = self.prefetcher.get_item(
+                    timeout_seconds=self.config.queue_get_timeout_seconds
+                )
+            except queue.Empty:
+                continue
+
+            if isinstance(item, _BatchItem):
+                return item.batch
+
+            if isinstance(item, _EndItem):
+                self.close()
+                raise StopIteration
+
+            if isinstance(item, _ErrorItem):
+                self.close()
+                raise item.error
+
+            self.close()
+            raise RuntimeError(f"unexpected queue item type: {type(item).__name__}")
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.prefetcher.stop()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+class BatchFlowIterableDataset(IterableDataset):
+    def __init__(self, config: BatchFlowTorchConfig) -> None:
+        super().__init__()
+        self.config = config
+
+    def __iter__(self):
+        worker_info = get_worker_info()
+        if worker_info is not None:
+            raise RuntimeError(
+                "BatchFlowIterableDataset must be used with "
+                "DataLoader(..., batch_size=None, num_workers=0)"
+            )
+        return BatchFlowIterator(self.config)
