@@ -261,8 +261,8 @@ def _run_pytorch_job(
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
     criterion = nn.CrossEntropyLoss()
 
-    simulated_compute_time_ms = (
-        job_spec.simulated_compute_time_ms
+    simulated_compute_time_s = (
+        job_spec.simulated_compute_time_s
         if job_spec.compute_mode == "simulated"
         else 0.0
     )
@@ -285,7 +285,7 @@ def _run_pytorch_job(
         criterion=criterion,
         num_steps=config.num_steps,
         warmup_steps=config.warmup_steps,
-        simulated_compute_time_ms=simulated_compute_time_ms,
+        simulated_compute_time_s=simulated_compute_time_s,
         extra_summary=extra,
     )
     return MultiJobRunResult(step_rows=step_rows, summary_row=summary)
@@ -332,8 +332,8 @@ def _run_batchflow_job(
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
     criterion = nn.CrossEntropyLoss()
 
-    simulated_compute_time_ms = (
-        job_spec.simulated_compute_time_ms
+    simulated_compute_time_s = (
+        job_spec.simulated_compute_time_s
         if job_spec.compute_mode == "simulated"
         else 0.0
     )
@@ -356,7 +356,7 @@ def _run_batchflow_job(
         criterion=criterion,
         num_steps=config.num_steps,
         warmup_steps=config.warmup_steps,
-        simulated_compute_time_ms=simulated_compute_time_ms,
+        simulated_compute_time_s=simulated_compute_time_s,
         extra_summary=extra,
     )
     return MultiJobRunResult(step_rows=step_rows, summary_row=summary)

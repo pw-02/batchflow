@@ -78,7 +78,7 @@ def build_aggregate_summary(
 ) -> dict[str, Any]:
     """
     Expects:
-    - each job_spec has job_name and simulated_compute_time_ms
+    - each job_spec has job_name and simulated_compute_time_s
     - each result has summary_row
     """
     per_job_summaries = [results[js.job_name].summary_row for js in job_specs]
@@ -105,8 +105,8 @@ def build_aggregate_summary(
         avg_compute_time_sec=mean_job_avg_compute_time_sec,
     )
 
-    fast_job = min(job_specs, key=lambda x: x.simulated_compute_time_ms)
-    slow_job = max(job_specs, key=lambda x: x.simulated_compute_time_ms)
+    fast_job = min(job_specs, key=lambda x: x.simulated_compute_time_s)
+    slow_job = max(job_specs, key=lambda x: x.simulated_compute_time_s)
 
     fast_job_sps = float(results[fast_job.job_name].summary_row["samples_per_sec"])
     slow_job_sps = float(results[slow_job.job_name].summary_row["samples_per_sec"])
@@ -123,10 +123,10 @@ def build_aggregate_summary(
             mean_job_avg_batchflow_planner_wait_total_time_sec
         ),
         "fast_job_name": fast_job.job_name,
-        "fast_job_simulated_compute_time_ms": fast_job.simulated_compute_time_ms,
+        "fast_job_simulated_compute_time_s": fast_job.simulated_compute_time_s,
         "fast_job_samples_per_sec": fast_job_sps,
         "slow_job_name": slow_job.job_name,
-        "slow_job_simulated_compute_time_ms": slow_job.simulated_compute_time_ms,
+        "slow_job_simulated_compute_time_s": slow_job.simulated_compute_time_s,
         "slow_job_samples_per_sec": slow_job_sps,
         "system": system_name,
         "batchflow_worker_count": (

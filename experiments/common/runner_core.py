@@ -31,7 +31,7 @@ def run_training_loop(
     criterion: nn.Module,
     num_steps: int,
     warmup_steps: int,
-    simulated_compute_time_ms: float = 0.0,
+    simulated_compute_time_s: float = 0.0,
     extra_summary: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     data_time_meter = SmoothedMeter(window_size=20)
@@ -109,8 +109,8 @@ def run_training_loop(
 
             compute_start = time.perf_counter()
 
-            if simulated_compute_time_ms > 0:
-                time.sleep(simulated_compute_time_ms / 1000.0)
+            if simulated_compute_time_s > 0:
+                time.sleep(simulated_compute_time_s)
                 loss_value = 0.0
             else:
                 logits = model(images)
@@ -163,7 +163,7 @@ def run_training_loop(
                 "batchflow_planner_wait_total_time_sec": batchflow_planner_wait_total_time_sec,
                 "batchflow_planner_pending_polls": batchflow_planner_pending_polls,
                 "elapsed_time_sec": time.perf_counter() - start_time,
-                "simulated_compute_time_ms": simulated_compute_time_ms,
+                "simulated_compute_time_s": simulated_compute_time_s,
             }
             if extra_summary:
                 row.update(extra_summary)

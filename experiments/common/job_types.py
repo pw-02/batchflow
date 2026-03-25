@@ -23,7 +23,7 @@ class JobSpec:
     compute_mode: ComputeMode = "simulated"
 
     # Used when compute_mode == "simulated"
-    simulated_compute_time_ms: float = 0.0
+    simulated_compute_time_s: float = 0.0
 
     # Used when compute_mode == "real_model"
     model_name: str = "tiny"
