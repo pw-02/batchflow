@@ -223,6 +223,14 @@ class PlannerService:
             self._refresh_planned_window_if_needed(job.job_id, force=True)
             spec = self.store.get_batch_spec(job.job_id, job.cursor.next_batch_index)
 
+
+        # metrics = self.store.get_job_metrics(req.job_id)
+        # print(
+        #     f"job={req.job_id} "
+        #     f"bottleneck={metrics.data_bottleneck_percent:.3f} "
+        #     f"data={metrics.avg_data_time_sec:.3f} "
+        #     f"compute={metrics.avg_compute_time_sec:.3f}"
+        # )
         if spec is None:
             return GetNextBatchResponse(
                 batch_handle=BatchHandle(

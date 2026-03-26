@@ -36,6 +36,10 @@ class SchedulerConfig:
     reusable_cost_threshold: float = 1.0
     ready_ahead_target: int = 4
 
+    # New: worker task assignment policy
+    scheduling_mode: str = "static"  # "static" | "dynamic_bottleneck"
+    dynamic_bottleneck_weight: float = 100.0
+
 
 class BatchflowScheduler:
     def __init__(self, config: SchedulerConfig | None = None) -> None:
@@ -240,6 +244,31 @@ class BatchflowScheduler:
     # worker task assignment
     # -------------------------------------------------------------------------
 
+    def score_pending_task(self, task_state: TaskState, store: PlannerStore) -> float:
+        """
+        Final worker-assignment score for an already-created pending task.
+
+        Static mode:
+        - use the build-time task.priority only
+
+        Dynamic mode:
+        - combine build-time task.priority with latest trainer-side
+          data bottleneck signal.
+        """
+        base_score = float(task_state.task.priority)
+
+        if self.config.scheduling_mode != "dynamic_bottleneck":
+            return base_score
+
+        job_id = task_state.task.batch_spec.job_id
+        metrics = store.get_job_metrics(job_id)
+
+        data_bottleneck_percent = float(
+            getattr(metrics, "data_bottleneck_percent", 0.0)
+        )
+
+        return base_score + self.config.dynamic_bottleneck_weight * data_bottleneck_percent
+
     def choose_next_task_for_worker(self, worker_id: str, store: PlannerStore) -> TaskState | None:
         """
         Only return already-created pending tasks.
@@ -256,7 +285,11 @@ class BatchflowScheduler:
         if not pending:
             return None
 
-        pending = sorted(pending, key=lambda t: t.task.priority, reverse=True)
+        pending = sorted(
+            pending,
+            key=lambda t: self.score_pending_task(t, store),
+            reverse=True,
+        )
         return pending[0]
 
     # -------------------------------------------------------------------------
