@@ -50,12 +50,35 @@ class MultiJobExperimentConfig:
 
 
 @dataclass(frozen=True)
+class MultiJobRunSpec:
+    """
+    One runnable job configuration for a specific system.
+
+    job_spec:
+        Describes the workload itself.
+
+    pytorch_num_workers / pytorch_persistent_workers:
+        Used only for PyTorch runs.
+
+    batchflow_worker_count:
+        Optional per-run override if you later want it.
+        If 0, the experiment-level config.total_batchflow_workers can be used.
+    """
+    job_spec: JobSpec
+
+    pytorch_num_workers: int = 0
+    pytorch_persistent_workers: bool = False
+
+    batchflow_worker_count: int = 0
+
+
+@dataclass(frozen=True)
 class MultiJobExperimentBundle:
     name: str
     config: MultiJobExperimentConfig
-    pytorch_jobs: tuple[JobSpec, ...]
-    batchflow_static_jobs: tuple[JobSpec, ...]
-    batchflow_dynamic_jobs: tuple[JobSpec, ...]
+    pytorch_jobs: tuple[MultiJobRunSpec, ...]
+    batchflow_static_jobs: tuple[MultiJobRunSpec, ...]
+    batchflow_dynamic_jobs: tuple[MultiJobRunSpec, ...]
 
 
 def _base_config() -> MultiJobExperimentConfig:
@@ -91,51 +114,70 @@ def _base_config() -> MultiJobExperimentConfig:
 
 
 def _two_job_fast_slow_simulated() -> MultiJobExperimentBundle:
-    cfg = _base_config()
+    cfg = replace(
+        _base_config(),
+        total_batchflow_workers=2,
+    )
 
     return MultiJobExperimentBundle(
         name="two_job_fast_slow_simulated",
         config=cfg,
         pytorch_jobs=(
-            JobSpec(
-                job_name="pytorch_fast",
-                system="pytorch",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.05,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="pytorch_fast",
+                    system="pytorch",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.05,
+                ),
+                pytorch_num_workers=0,
+                pytorch_persistent_workers=False,
             ),
-            JobSpec(
-                job_name="pytorch_slow",
-                system="pytorch",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.5,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="pytorch_slow",
+                    system="pytorch",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=1.5,
+                ),
+                pytorch_num_workers=0,
+                pytorch_persistent_workers=False,
             ),
         ),
         batchflow_static_jobs=(
-            JobSpec(
-                job_name="batchflow_static_fast",
-                system="batchflow_static",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.05,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_fast",
+                    system="batchflow_static",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.05,
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_static_slow",
-                system="batchflow_static",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.5,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_slow",
+                    system="batchflow_static",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=1.5,
+                ),
             ),
         ),
         batchflow_dynamic_jobs=(
-            JobSpec(
-                job_name="batchflow_dynamic_fast",
-                system="batchflow_dynamic",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.05,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_fast",
+                    system="batchflow_dynamic",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.05,
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_dynamic_slow",
-                system="batchflow_dynamic",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.5,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_slow",
+                    system="batchflow_dynamic",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=1.5,
+                ),
             ),
         ),
     )
@@ -153,63 +195,87 @@ def _three_job_mixed_simulated() -> MultiJobExperimentBundle:
         name="three_job_mixed_simulated",
         config=cfg,
         pytorch_jobs=(
-            JobSpec(
-                job_name="pytorch_fast",
-                system="pytorch",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.05,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="pytorch_fast",
+                    system="pytorch",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.05,
+                ),
+                pytorch_num_workers=0,
+                pytorch_persistent_workers=False,
             ),
-            JobSpec(
-                job_name="pytorch_med",
-                system="pytorch",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.15,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="pytorch_med",
+                    system="pytorch",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.15,
+                ),
+                pytorch_num_workers=0,
+                pytorch_persistent_workers=False,
             ),
-            JobSpec(
-                job_name="pytorch_slow",
-                system="pytorch",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.5,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="pytorch_slow",
+                    system="pytorch",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.5,
+                ),
+                pytorch_num_workers=0,
+                pytorch_persistent_workers=False,
             ),
         ),
         batchflow_static_jobs=(
-            JobSpec(
-                job_name="batchflow_static_fast",
-                system="batchflow_static",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.05,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_fast",
+                    system="batchflow_static",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.05,
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_static_med",
-                system="batchflow_static",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.15,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_med",
+                    system="batchflow_static",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.15,
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_static_slow",
-                system="batchflow_static",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.5,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_slow",
+                    system="batchflow_static",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.5,
+                ),
             ),
         ),
         batchflow_dynamic_jobs=(
-            JobSpec(
-                job_name="batchflow_dynamic_fast",
-                system="batchflow_dynamic",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.05,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_fast",
+                    system="batchflow_dynamic",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.05,
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_dynamic_med",
-                system="batchflow_dynamic",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.15,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_med",
+                    system="batchflow_dynamic",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.15,
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_dynamic_slow",
-                system="batchflow_dynamic",
-                compute_mode="simulated",
-                simulated_compute_time_s=0.5,
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_slow",
+                    system="batchflow_dynamic",
+                    compute_mode="simulated",
+                    simulated_compute_time_s=0.5,
+                ),
             ),
         ),
     )
@@ -227,45 +293,61 @@ def _two_job_real_models() -> MultiJobExperimentBundle:
         name="two_job_real_models",
         config=cfg,
         pytorch_jobs=(
-            JobSpec(
-                job_name="pytorch_resnet18",
-                system="pytorch",
-                compute_mode="real_model",
-                model_name="resnet18",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="pytorch_resnet18",
+                    system="pytorch",
+                    compute_mode="real_model",
+                    model_name="resnet18",
+                ),
+                pytorch_num_workers=0,
+                pytorch_persistent_workers=False,
             ),
-            JobSpec(
-                job_name="pytorch_resnet50",
-                system="pytorch",
-                compute_mode="real_model",
-                model_name="resnet50",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="pytorch_resnet50",
+                    system="pytorch",
+                    compute_mode="real_model",
+                    model_name="resnet50",
+                ),
+                pytorch_num_workers=0,
+                pytorch_persistent_workers=False,
             ),
         ),
         batchflow_static_jobs=(
-            JobSpec(
-                job_name="batchflow_static_resnet18",
-                system="batchflow_static",
-                compute_mode="real_model",
-                model_name="resnet18",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_resnet18",
+                    system="batchflow_static",
+                    compute_mode="real_model",
+                    model_name="resnet18",
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_static_resnet50",
-                system="batchflow_static",
-                compute_mode="real_model",
-                model_name="resnet50",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_resnet50",
+                    system="batchflow_static",
+                    compute_mode="real_model",
+                    model_name="resnet50",
+                ),
             ),
         ),
         batchflow_dynamic_jobs=(
-            JobSpec(
-                job_name="batchflow_dynamic_resnet18",
-                system="batchflow_dynamic",
-                compute_mode="real_model",
-                model_name="resnet18",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_resnet18",
+                    system="batchflow_dynamic",
+                    compute_mode="real_model",
+                    model_name="resnet18",
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_dynamic_resnet50",
-                system="batchflow_dynamic",
-                compute_mode="real_model",
-                model_name="resnet50",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_resnet50",
+                    system="batchflow_dynamic",
+                    compute_mode="real_model",
+                    model_name="resnet50",
+                ),
             ),
         ),
     )
@@ -285,55 +367,71 @@ def _four_job_real_models_batchflow_only() -> MultiJobExperimentBundle:
         config=cfg,
         pytorch_jobs=(),
         batchflow_static_jobs=(
-            JobSpec(
-                job_name="batchflow_static_resnet18",
-                system="batchflow_static",
-                compute_mode="real_model",
-                model_name="resnet18",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_resnet18",
+                    system="batchflow_static",
+                    compute_mode="real_model",
+                    model_name="resnet18",
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_static_resnet50",
-                system="batchflow_static",
-                compute_mode="real_model",
-                model_name="resnet50",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_resnet50",
+                    system="batchflow_static",
+                    compute_mode="real_model",
+                    model_name="resnet50",
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_static_mobilenet_v3_small",
-                system="batchflow_static",
-                compute_mode="real_model",
-                model_name="mobilenet_v3_small",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_mobilenet_v3_small",
+                    system="batchflow_static",
+                    compute_mode="real_model",
+                    model_name="mobilenet_v3_small",
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_static_vgg16",
-                system="batchflow_static",
-                compute_mode="real_model",
-                model_name="vgg16",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_static_vgg16",
+                    system="batchflow_static",
+                    compute_mode="real_model",
+                    model_name="vgg16",
+                ),
             ),
         ),
         batchflow_dynamic_jobs=(
-            JobSpec(
-                job_name="batchflow_dynamic_resnet18",
-                system="batchflow_dynamic",
-                compute_mode="real_model",
-                model_name="resnet18",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_resnet18",
+                    system="batchflow_dynamic",
+                    compute_mode="real_model",
+                    model_name="resnet18",
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_dynamic_resnet50",
-                system="batchflow_dynamic",
-                compute_mode="real_model",
-                model_name="resnet50",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_resnet50",
+                    system="batchflow_dynamic",
+                    compute_mode="real_model",
+                    model_name="resnet50",
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_dynamic_mobilenet_v3_small",
-                system="batchflow_dynamic",
-                compute_mode="real_model",
-                model_name="mobilenet_v3_small",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_mobilenet_v3_small",
+                    system="batchflow_dynamic",
+                    compute_mode="real_model",
+                    model_name="mobilenet_v3_small",
+                ),
             ),
-            JobSpec(
-                job_name="batchflow_dynamic_vgg16",
-                system="batchflow_dynamic",
-                compute_mode="real_model",
-                model_name="vgg16",
+            MultiJobRunSpec(
+                job_spec=JobSpec(
+                    job_name="batchflow_dynamic_vgg16",
+                    system="batchflow_dynamic",
+                    compute_mode="real_model",
+                    model_name="vgg16",
+                ),
             ),
         ),
     )

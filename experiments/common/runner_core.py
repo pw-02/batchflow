@@ -21,7 +21,6 @@ LOGGER = logging.getLogger("batchflow.experiments.runner_core")
 def set_seed(seed: int) -> None:
     torch.manual_seed(seed)
 
-
 def run_training_loop(
     *,
     mode: str,
@@ -132,6 +131,28 @@ def run_training_loop(
             step_time_meter.update(step_time_sec)
             throughput_meter.update(samples_per_sec)
 
+            current_data_bottleneck_percent = data_time_sec / max(
+                data_time_sec + compute_time_sec,
+                1e-12,
+            )
+            avg_data_bottleneck_percent = data_time_meter.avg / max(
+                data_time_meter.avg + compute_time_meter.avg,
+                1e-12,
+            )
+
+            update_feedback_fn = getattr(batch_iter_obj, "update_runtime_feedback", None)
+            if callable(update_feedback_fn):
+                try:
+                    update_feedback_fn(
+                        data_bottleneck_percent=avg_data_bottleneck_percent,
+                        avg_data_time_sec=data_time_meter.avg,
+                        avg_compute_time_sec=compute_time_meter.avg,
+                        avg_planner_wait_total_time_sec=batchflow_planner_wait_total_time_sec,
+                        avg_planner_pending_polls=batchflow_planner_pending_polls,
+                    )
+                except Exception:
+                    LOGGER.exception("failed to update batch iterator runtime feedback")
+
             row = {
                 "mode": mode,
                 "step": step,
@@ -146,6 +167,8 @@ def run_training_loop(
                 "avg_data_time_sec": data_time_meter.avg,
                 "avg_compute_time_sec": compute_time_meter.avg,
                 "avg_step_time_sec": step_time_meter.avg,
+                "data_bottleneck_percent": current_data_bottleneck_percent,
+                "avg_data_bottleneck_percent": avg_data_bottleneck_percent,
                 "batch_index": int(batch.get("batch_index", -1)),
                 "batch_id": str(batch.get("batch_id", "")),
                 "job_id": str(batch.get("job_id", "")),
@@ -171,7 +194,7 @@ def run_training_loop(
             rows.append(row)
 
             LOGGER.info(
-                "[%s] step=%s batch_size=%s loss=%.4f data=%.4fs compute=%.4fs step=%.4fs sps=%.2f",
+                "[%s] step=%s batch_size=%s loss=%.4f data=%.4fs compute=%.4fs step=%.4fs sps=%.2f bottleneck=%.3f",
                 mode,
                 step,
                 batch_size,
@@ -180,6 +203,7 @@ def run_training_loop(
                 compute_time_sec,
                 step_time_sec,
                 samples_per_sec,
+                current_data_bottleneck_percent,
             )
 
             step += 1
@@ -201,12 +225,12 @@ def run_training_loop(
         "mode": mode,
         "steps_completed": len(rows),
         "total_time_sec": total_time_sec,
-        "batches_per_sec": batches_per_sec,
-        "samples_per_sec": samples_per_sec,
         **build_data_bottleneck_metrics(
             avg_data_time_sec=avg_data_time_sec,
             avg_compute_time_sec=avg_compute_time_sec,
         ),
+        "batches_per_sec": batches_per_sec,
+        "samples_per_sec": samples_per_sec,
         "avg_data_time_sec": avg_data_time_sec,
         "avg_compute_time_sec": avg_compute_time_sec,
         "avg_step_time_sec": avg(valid_rows, "step_time_sec"),
@@ -223,6 +247,7 @@ def run_training_loop(
         "avg_batchflow_planner_sleep_time_sec": avg(valid_rows, "batchflow_planner_sleep_time_sec"),
         "avg_batchflow_planner_wait_total_time_sec": avg(valid_rows, "batchflow_planner_wait_total_time_sec"),
         "avg_batchflow_planner_pending_polls": avg(valid_rows, "batchflow_planner_pending_polls"),
+        
         **resource_summary,
     }
     if extra_summary:

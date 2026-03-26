@@ -18,6 +18,47 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.trainer.pytorch")
 
+@dataclass
+class TrainerRuntimeFeedbackState:
+    data_bottleneck_percent: float = 0.0
+    avg_data_time_sec: float = 0.0
+    avg_compute_time_sec: float = 0.0
+    avg_planner_wait_total_time_sec: float = 0.0
+    avg_planner_pending_polls: float = 0.0
+
+
+class ThreadSafeTrainerRuntimeFeedback:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._state = TrainerRuntimeFeedbackState()
+
+    def update(
+        self,
+        *,
+        data_bottleneck_percent: float,
+        avg_data_time_sec: float,
+        avg_compute_time_sec: float,
+        avg_planner_wait_total_time_sec: float,
+        avg_planner_pending_polls: float,
+    ) -> None:
+        with self._lock:
+            self._state = TrainerRuntimeFeedbackState(
+                data_bottleneck_percent=float(data_bottleneck_percent),
+                avg_data_time_sec=float(avg_data_time_sec),
+                avg_compute_time_sec=float(avg_compute_time_sec),
+                avg_planner_wait_total_time_sec=float(avg_planner_wait_total_time_sec),
+                avg_planner_pending_polls=float(avg_planner_pending_polls),
+            )
+
+    def snapshot(self) -> TrainerRuntimeFeedbackState:
+        with self._lock:
+            return TrainerRuntimeFeedbackState(
+                data_bottleneck_percent=self._state.data_bottleneck_percent,
+                avg_data_time_sec=self._state.avg_data_time_sec,
+                avg_compute_time_sec=self._state.avg_compute_time_sec,
+                avg_planner_wait_total_time_sec=self._state.avg_planner_wait_total_time_sec,
+                avg_planner_pending_polls=self._state.avg_planner_pending_polls,
+            )   
 
 @dataclass
 class BatchFlowTorchConfig:
@@ -96,10 +137,20 @@ class PlannerGrpcClient:
         self,
         job_id: str,
         *,
+        runtime_feedback: TrainerRuntimeFeedbackState | None = None,
         timeout_seconds: Optional[float] = None,
     ) -> batchflow_pb2.GetNextBatchResponse:
+        req = batchflow_pb2.GetNextBatchRequest(job_id=job_id)
+
+        if runtime_feedback is not None:
+            req.runtime_feedback.data_bottleneck_percent = runtime_feedback.data_bottleneck_percent
+            req.runtime_feedback.avg_data_time_sec = runtime_feedback.avg_data_time_sec
+            req.runtime_feedback.avg_compute_time_sec = runtime_feedback.avg_compute_time_sec
+            req.runtime_feedback.avg_planner_wait_total_time_sec = runtime_feedback.avg_planner_wait_total_time_sec
+            req.runtime_feedback.avg_planner_pending_polls = runtime_feedback.avg_planner_pending_polls
+
         return self._require_stub().GetNextBatch(
-            batchflow_pb2.GetNextBatchRequest(job_id=job_id),
+            req,
             timeout=timeout_seconds,
         )
 
@@ -267,15 +318,17 @@ class _ErrorItem:
 class _EndItem:
     pass
 
-
 class _PrefetchWorker:
     def __init__(
         self,
         config: BatchFlowTorchConfig,
         *,
         prefetch_batches: int = 4,
+        runtime_feedback: ThreadSafeTrainerRuntimeFeedback | None = None,
     ) -> None:
         self.config = config
+        self.runtime_feedback = runtime_feedback
+
         self._queue: queue.Queue[_BatchItem | _ErrorItem | _EndItem] = queue.Queue(
             maxsize=max(1, prefetch_batches)
         )
@@ -375,10 +428,19 @@ class _PrefetchWorker:
                         return
 
                     planner_rpc_start = time.perf_counter()
+
+                    feedback_snapshot = (
+                        self.runtime_feedback.snapshot()
+                        if self.runtime_feedback is not None
+                        else None
+                    )
+
                     next_resp = planner_client.get_next_batch(
                         job_id,
+                        runtime_feedback=feedback_snapshot,
                         timeout_seconds=cfg.planner_timeout_seconds,
                     )
+                    
                     planner_rpc_time_sec_total += time.perf_counter() - planner_rpc_start
 
                     if next_resp.done:
@@ -492,12 +554,31 @@ class _PrefetchWorker:
 class BatchFlowIterator:
     def __init__(self, config: BatchFlowTorchConfig) -> None:
         self.config = config
+        self.runtime_feedback = ThreadSafeTrainerRuntimeFeedback()
         self.prefetcher = _PrefetchWorker(
             config,
             prefetch_batches=config.prefetch_batches,
+            runtime_feedback=self.runtime_feedback,
         )
         self._closed = False
         self.prefetcher.start()
+
+    def update_runtime_feedback(
+        self,
+        *,
+        data_bottleneck_percent: float,
+        avg_data_time_sec: float,
+        avg_compute_time_sec: float,
+        avg_planner_wait_total_time_sec: float,
+        avg_planner_pending_polls: float,
+    ) -> None:
+        self.runtime_feedback.update(
+            data_bottleneck_percent=data_bottleneck_percent,
+            avg_data_time_sec=avg_data_time_sec,
+            avg_compute_time_sec=avg_compute_time_sec,
+            avg_planner_wait_total_time_sec=avg_planner_wait_total_time_sec,
+            avg_planner_pending_polls=avg_planner_pending_polls,
+        )
 
     def __iter__(self) -> "BatchFlowIterator":
         return self

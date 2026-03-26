@@ -55,7 +55,6 @@ class SingleJobRunSpec:
     """
     run_name: str
     job_spec: JobSpec
-
     pytorch_num_workers: int = 0
     pytorch_persistent_workers: bool = False
     batchflow_worker_count: int = 1
@@ -183,6 +182,28 @@ def _single_job_pytorch_worker_sweep() -> SingleJobExperimentBundle:
         ),
     )
 
+def _single_job_batchflow_one_worker() -> SingleJobExperimentBundle:
+    cfg = replace(
+        _base_config(),
+        selected_systems=("batchflow",),
+    )
+
+    return SingleJobExperimentBundle(
+        name="single_job_batchflow_one_worker",
+        config=cfg,
+        run_specs=(
+            SingleJobRunSpec(
+                run_name="batchflow_w1",
+                job_spec=JobSpec(
+                    job_name="batchflow_w1",
+                    system="batchflow",
+                    compute_mode="real_model",
+                    model_name="tiny",
+                ),
+                batchflow_worker_count=1,
+            ),
+        ),
+    )
 
 def _single_job_batchflow_worker_sweep() -> SingleJobExperimentBundle:
     cfg = replace(
@@ -230,8 +251,9 @@ def _single_job_batchflow_worker_sweep() -> SingleJobExperimentBundle:
 
 def experiment_registry() -> dict[str, SingleJobExperimentBundle]:
     bundles = [
-        _single_job_baselines(),
-        _single_job_pytorch_worker_sweep(),
-        _single_job_batchflow_worker_sweep(),
+            _single_job_baselines(),
+            _single_job_pytorch_worker_sweep(),
+            _single_job_batchflow_worker_sweep(),
+             _single_job_batchflow_one_worker(),
     ]
     return {bundle.name: bundle for bundle in bundles}

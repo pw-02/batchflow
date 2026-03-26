@@ -82,6 +82,14 @@ class JobMetrics:
     materializations: int = 0
     last_commit_at_ms: Optional[int] = None
 
+    # New runtime metrics from trainer
+    data_bottleneck_percent: float = 0.0
+    avg_data_time_sec: float = 0.0
+    avg_compute_time_sec: float = 0.0
+    avg_planner_wait_total_time_sec: float = 0.0
+    avg_planner_pending_polls: float = 0.0
+    last_runtime_metrics_update_ms: int = 0
+
 
 class PlannerStore:
     def __init__(self) -> None:
@@ -229,6 +237,25 @@ class PlannerStore:
                 if self.is_batch_ready(spec.batch_id) or self.is_batch_in_progress(spec.batch_id):
                     count += 1
             return count
+        
+    def update_job_runtime_metrics(
+        self,
+        job_id: str,
+        *,
+        data_bottleneck_percent: float,
+        avg_data_time_sec: float,
+        avg_compute_time_sec: float,
+        avg_planner_wait_total_time_sec: float,
+        avg_planner_pending_polls: float,
+    ) -> None:
+        with self._lock:
+            metrics = self.get_job_metrics(job_id)
+            metrics.data_bottleneck_percent = float(data_bottleneck_percent)
+            metrics.avg_data_time_sec = float(avg_data_time_sec)
+            metrics.avg_compute_time_sec = float(avg_compute_time_sec)
+            metrics.avg_planner_wait_total_time_sec = float(avg_planner_wait_total_time_sec)
+            metrics.avg_planner_pending_polls = float(avg_planner_pending_polls)
+            metrics.last_runtime_metrics_update_ms = now_ms()
 
     # -------------------------------------------------------------------------
     # Worker management

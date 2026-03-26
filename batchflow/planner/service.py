@@ -160,8 +160,36 @@ class PlannerService:
             job_id=job.job_id,
             next_batch_index=job.cursor.next_batch_index,
         )
-
+    
     def get_next_batch(self, req: GetNextBatchRequest) -> GetNextBatchResponse:
+
+        fb = getattr(req, "runtime_feedback", None)
+
+        if fb is not None:
+            self.store.update_job_runtime_metrics(
+                req.job_id,
+                data_bottleneck_percent=float(getattr(fb, "data_bottleneck_percent", 0.0)),
+                avg_data_time_sec=float(getattr(fb, "avg_data_time_sec", 0.0)),
+                avg_compute_time_sec=float(getattr(fb, "avg_compute_time_sec", 0.0)),
+                avg_planner_wait_total_time_sec=float(
+                    getattr(fb, "avg_planner_wait_total_time_sec", 0.0)
+                ),
+                avg_planner_pending_polls=float(
+                    getattr(fb, "avg_planner_pending_polls", 0.0)
+                ),
+            )
+
+        # if req.HasField("runtime_feedback"):
+        #     fb = req.runtime_feedback
+        #     self.store.update_job_runtime_metrics(
+        #         req.job_id,
+        #         data_bottleneck_percent=fb.data_bottleneck_percent,
+        #         avg_data_time_sec=fb.avg_data_time_sec,
+        #         avg_compute_time_sec=fb.avg_compute_time_sec,
+        #         avg_planner_wait_total_time_sec=fb.avg_planner_wait_total_time_sec,
+        #         avg_planner_pending_polls=fb.avg_planner_pending_polls,
+        #     )
+
         job = self.store.get_job(req.job_id)
         self.store.note_get_next_batch_call(req.job_id)
 
@@ -398,3 +426,5 @@ class PlannerService:
         merged = future_specs + appended
         merged = merged[:lookahead]
         self.store.set_planned_window(job_id, merged)
+
+

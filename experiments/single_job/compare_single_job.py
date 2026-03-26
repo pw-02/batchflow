@@ -302,18 +302,6 @@ def run_batchflow_single_job(
 
     return SingleJobRunResult(step_rows=step_rows, summary_row=summary)
 
-
-
-
-
-
-
-
-
-
-
-
-
 def _run_bundle(
     *,
     bundle: SingleJobExperimentBundle,
@@ -398,7 +386,8 @@ def main() -> None:
     registry = experiment_registry()
 
     selected_experiments = [
-        "single_job_baselines",
+        # "single_job_baselines",
+        "single_job_batchflow_one_worker"
     ]
 
     out_dir = Path("results") / "compare_single_job"

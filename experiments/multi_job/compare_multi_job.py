@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
+from queue import Queue, Empty
 from typing import Any, Callable, Optional
 
 import torch
@@ -20,6 +21,7 @@ from experiments.common.runner_core import run_training_loop, set_seed
 from experiments.multi_job.multi_job_configs import (
     MultiJobExperimentBundle,
     MultiJobExperimentConfig,
+    MultiJobRunSpec,
     experiment_registry,
 )
 
@@ -31,9 +33,9 @@ from batchflow.planner.service import PlannerService
 from batchflow.planner.store import PlannerStore
 from batchflow.worker.grpc_runtime import make_default_worker
 
-
 LOGGER = logging.getLogger("batchflow.experiments.compare_multi_job")
-    
+
+
 @dataclass(frozen=True)
 class MultiJobRunResult:
     step_rows: list[dict[str, Any]]
@@ -73,13 +75,17 @@ class JobThread(threading.Thread):
     def __init__(
         self,
         *,
+        run_spec: MultiJobRunSpec,
         target: Callable[..., MultiJobRunResult],
         kwargs: dict[str, Any],
+        completion_queue: Queue,
         name: str,
     ) -> None:
         super().__init__(name=name, daemon=True)
+        self.run_spec = run_spec
         self._target = target
         self._kwargs = kwargs
+        self._completion_queue = completion_queue
         self.result: Optional[MultiJobRunResult] = None
         self.error: Optional[BaseException] = None
 
@@ -88,38 +94,8 @@ class JobThread(threading.Thread):
             self.result = self._target(**self._kwargs)
         except BaseException as exc:
             self.error = exc
-
-
-def run_jobs_concurrently(
-    *,
-    job_specs: list[JobSpec],
-    target_fn: Callable[..., MultiJobRunResult],
-    target_kwargs_builder: Callable[[JobSpec], dict[str, Any]],
-) -> dict[str, MultiJobRunResult]:
-    threads: list[JobThread] = []
-
-    for job_spec in job_specs:
-        th = JobThread(
-            target=target_fn,
-            kwargs=target_kwargs_builder(job_spec),
-            name=f"job-thread-{job_spec.job_name}",
-        )
-        threads.append(th)
-
-    for th in threads:
-        th.start()
-
-    for th in threads:
-        th.join()
-
-    results: dict[str, MultiJobRunResult] = {}
-    for th in threads:
-        if th.error is not None:
-            raise th.error
-        assert th.result is not None
-        results[th.result.summary_row["job_name"]] = th.result
-
-    return results
+        finally:
+            self._completion_queue.put(self)
 
 
 def build_multi_job_batchflow_runtime(
@@ -203,33 +179,26 @@ def build_multi_job_batchflow_runtime(
     return runtime, num_classes
 
 
-def build_system_aggregate_row(
-    *,
-    system_name: str,
-    job_specs: list[JobSpec],
-    results: dict[str, MultiJobRunResult],
-    config: Any,
-) -> dict[str, Any]:
-    return build_aggregate_summary(
-        system_name=system_name,
-        job_specs=job_specs,
-        results=results,
-        config=config,
+def _effective_batchflow_worker_count(
+    config: MultiJobExperimentConfig,
+    run_spec: MultiJobRunSpec,
+) -> int:
+    return (
+        run_spec.batchflow_worker_count
+        if run_spec.batchflow_worker_count > 0
+        else config.total_batchflow_workers
     )
-
-
-
-
 
 
 def _run_pytorch_job(
     *,
     config: MultiJobExperimentConfig,
-    job_spec: JobSpec,
+    run_spec: MultiJobRunSpec,
     num_classes: int,
 ) -> MultiJobRunResult:
     from batchflow.baselines.pytorch_s3_dataset import S3ImageFolderDataset
 
+    job_spec = run_spec.job_spec
     set_seed(config.seed)
 
     dataset = S3ImageFolderDataset(
@@ -248,8 +217,12 @@ def _run_pytorch_job(
         dataset,
         batch_size=config.batch_size,
         shuffle=True,
-        num_workers=0,
-        persistent_workers=False,
+        num_workers=run_spec.pytorch_num_workers,
+        persistent_workers=(
+            run_spec.pytorch_persistent_workers
+            if run_spec.pytorch_num_workers > 0
+            else False
+        ),
     )
 
     model_name = job_spec.model_name if job_spec.compute_mode == "real_model" else "tiny"
@@ -272,6 +245,8 @@ def _run_pytorch_job(
         "job_name": job_spec.job_name,
         "compute_mode": job_spec.compute_mode,
         "model_name": job_spec.model_name,
+        "pytorch_num_workers": run_spec.pytorch_num_workers,
+        "pytorch_persistent_workers": int(run_spec.pytorch_persistent_workers),
         "batchflow_worker_count": 0,
         "transform_name": config.transform_name,
         "scheduler_mode": "n/a",
@@ -294,10 +269,13 @@ def _run_pytorch_job(
 def _run_batchflow_job(
     *,
     config: MultiJobExperimentConfig,
-    job_spec: JobSpec,
+    run_spec: MultiJobRunSpec,
     num_classes: int,
 ) -> MultiJobRunResult:
     from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
+
+    job_spec = run_spec.job_spec
+    effective_worker_count = _effective_batchflow_worker_count(config, run_spec)
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
@@ -343,7 +321,9 @@ def _run_batchflow_job(
         "job_name": job_spec.job_name,
         "compute_mode": job_spec.compute_mode,
         "model_name": job_spec.model_name,
-        "batchflow_worker_count": config.total_batchflow_workers,
+        "pytorch_num_workers": 0,
+        "pytorch_persistent_workers": 0,
+        "batchflow_worker_count": effective_worker_count,
         "transform_name": config.transform_name,
         "scheduler_mode": config.scheduler_mode,
     }
@@ -362,6 +342,108 @@ def _run_batchflow_job(
     return MultiJobRunResult(step_rows=step_rows, summary_row=summary)
 
 
+def _write_job_result(
+    *,
+    writers: ExperimentCsvWriters,
+    bundle: MultiJobExperimentBundle,
+    config: MultiJobExperimentConfig,
+    system_name: str,
+    result: MultiJobRunResult,
+    run_id: str,
+    run_timestamp: str,
+) -> None:
+    for row in result.step_rows:
+        row["run_id"] = run_id
+        row["run_timestamp"] = run_timestamp
+        row["experiment_name"] = bundle.name
+        row["experiment_config_name"] = bundle.name
+        row["selected_systems"] = ",".join(config.selected_systems)
+        row["system_group"] = system_name
+
+    summary = dict(result.summary_row)
+    summary["run_id"] = run_id
+    summary["run_timestamp"] = run_timestamp
+    summary["experiment_name"] = bundle.name
+    summary["experiment_config_name"] = bundle.name
+    summary["selected_systems"] = ",".join(config.selected_systems)
+    summary["system_group"] = system_name
+
+    writers.log_step_rows(result.step_rows)
+    writers.log_summary_row(summary)
+    writers.flush()
+
+
+def _run_group_streaming(
+    *,
+    system_name: str,
+    run_specs: tuple[MultiJobRunSpec, ...],
+    target_fn: Callable[..., MultiJobRunResult],
+    target_kwargs_builder: Callable[[MultiJobRunSpec], dict[str, Any]],
+    writers: ExperimentCsvWriters,
+    bundle: MultiJobExperimentBundle,
+    config: MultiJobExperimentConfig,
+    run_id: str,
+    run_timestamp: str,
+) -> dict[str, MultiJobRunResult]:
+    completion_queue: Queue = Queue()
+    threads: list[JobThread] = []
+
+    for run_spec in run_specs:
+        th = JobThread(
+            run_spec=run_spec,
+            target=target_fn,
+            kwargs=target_kwargs_builder(run_spec),
+            completion_queue=completion_queue,
+            name=f"job-thread-{run_spec.job_spec.job_name}",
+        )
+        threads.append(th)
+
+    for th in threads:
+        th.start()
+
+    results: dict[str, MultiJobRunResult] = {}
+    completed = 0
+
+    while completed < len(threads):
+        try:
+            th = completion_queue.get(timeout=0.5)
+        except Empty:
+            continue
+
+        completed += 1
+
+        if th.error is not None:
+            raise th.error
+
+        assert th.result is not None
+        job_name = th.run_spec.job_spec.job_name
+        results[job_name] = th.result
+
+        _write_job_result(
+            writers=writers,
+            bundle=bundle,
+            config=config,
+            system_name=system_name,
+            result=th.result,
+            run_id=run_id,
+            run_timestamp=run_timestamp,
+        )
+
+        LOGGER.info(
+            "finished job within bundle: experiment=%s system=%s job=%s (%s/%s)",
+            bundle.name,
+            system_name,
+            job_name,
+            completed,
+            len(threads),
+        )
+
+    for th in threads:
+        th.join()
+
+    return results
+
+
 def _run_bundle(
     *,
     bundle: MultiJobExperimentBundle,
@@ -369,8 +451,6 @@ def _run_bundle(
     run_id: str,
     run_timestamp: str,
 ) -> None:
-    from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
-
     config = bundle.config
 
     LOGGER.info("starting multi-job experiment=%s", bundle.name)
@@ -384,107 +464,132 @@ def _run_bundle(
     )
     num_classes = int(manifest.metadata.get("num_classes", 1000))
 
-    all_groups: list[
-        tuple[str, tuple[JobSpec, ...], dict[str, MultiJobRunResult], MultiJobExperimentConfig]
-    ] = []
-
     if "pytorch" in config.selected_systems and bundle.pytorch_jobs:
-        pytorch_results = run_jobs_concurrently(
-            job_specs=list(bundle.pytorch_jobs),
+        pytorch_results = _run_group_streaming(
+            system_name="pytorch",
+            run_specs=bundle.pytorch_jobs,
             target_fn=_run_pytorch_job,
-            target_kwargs_builder=lambda job_spec: {
+            target_kwargs_builder=lambda run_spec: {
                 "config": config,
-                "job_spec": job_spec,
+                "run_spec": run_spec,
                 "num_classes": num_classes,
             },
+            writers=writers,
+            bundle=bundle,
+            config=config,
+            run_id=run_id,
+            run_timestamp=run_timestamp,
         )
-        all_groups.append(("pytorch", bundle.pytorch_jobs, pytorch_results, config))
-
-    if "batchflow_static" in config.selected_systems and bundle.batchflow_static_jobs:
-        config_static = replace(config, scheduler_mode="static")
-        runtime_static, num_classes_static = build_multi_job_batchflow_runtime(config_static)
-        try:
-            static_results = run_jobs_concurrently(
-                job_specs=list(bundle.batchflow_static_jobs),
-                target_fn=_run_batchflow_job,
-                target_kwargs_builder=lambda job_spec: {
-                    "config": config_static,
-                    "job_spec": job_spec,
-                    "num_classes": num_classes_static,
-                },
-            )
-        finally:
-            runtime_static.shutdown()
-
-        all_groups.append(
-            ("batchflow_static", bundle.batchflow_static_jobs, static_results, config_static)
-        )
-
-    if "batchflow_dynamic" in config.selected_systems and bundle.batchflow_dynamic_jobs:
-        config_dynamic = replace(config, scheduler_mode="dynamic")
-        runtime_dynamic, num_classes_dynamic = build_multi_job_batchflow_runtime(config_dynamic)
-        try:
-            dynamic_results = run_jobs_concurrently(
-                job_specs=list(bundle.batchflow_dynamic_jobs),
-                target_fn=_run_batchflow_job,
-                target_kwargs_builder=lambda job_spec: {
-                    "config": config_dynamic,
-                    "job_spec": job_spec,
-                    "num_classes": num_classes_dynamic,
-                },
-            )
-        finally:
-            runtime_dynamic.shutdown()
-
-        all_groups.append(
-            ("batchflow_dynamic", bundle.batchflow_dynamic_jobs, dynamic_results, config_dynamic)
-        )
-
-    for system_name, job_specs, result_map, this_config in all_groups:
-        for job_spec in job_specs:
-            result = result_map[job_spec.job_name]
-
-            for row in result.step_rows:
-                row["run_id"] = run_id
-                row["run_timestamp"] = run_timestamp
-                row["experiment_name"] = bundle.name
-                row["experiment_config_name"] = bundle.name
-                row["selected_systems"] = ",".join(this_config.selected_systems)
-                row["system_group"] = system_name
-
-            summary = dict(result.summary_row)
-            summary["run_id"] = run_id
-            summary["run_timestamp"] = run_timestamp
-            summary["experiment_name"] = bundle.name
-            summary["experiment_config_name"] = bundle.name
-            summary["selected_systems"] = ",".join(this_config.selected_systems)
-            summary["system_group"] = system_name
-
-            writers.log_step_rows(result.step_rows)
-            writers.log_summary_row(summary)
 
         aggregate = build_aggregate_summary(
-            system_name=system_name,
-            job_specs=list(job_specs),
-            results=result_map,
-            config=this_config,
+            system_name="pytorch",
+            job_specs=[rs.job_spec for rs in bundle.pytorch_jobs],
+            results=pytorch_results,
+            config=config,
         )
         aggregate["run_id"] = run_id
         aggregate["run_timestamp"] = run_timestamp
         aggregate["experiment_name"] = bundle.name
         aggregate["experiment_config_name"] = bundle.name
-        aggregate["selected_systems"] = ",".join(this_config.selected_systems)
+        aggregate["selected_systems"] = ",".join(config.selected_systems)
 
         writers.log_aggregate_summary_row(aggregate)
         writers.flush()
+        LOGGER.info("flushed aggregate for experiment=%s system=pytorch", bundle.name)
 
-        LOGGER.info(
-            "flushed results for experiment=%s system=%s",
-            bundle.name,
-            system_name,
+    if "batchflow_static" in config.selected_systems and bundle.batchflow_static_jobs:
+        config_static = replace(config, scheduler_mode="static")
+
+        max_override = max(
+            [rs.batchflow_worker_count for rs in bundle.batchflow_static_jobs] + [0]
         )
+        if max_override > 0:
+            config_static = replace(config_static, total_batchflow_workers=max_override)
+
+        runtime_static, num_classes_static = build_multi_job_batchflow_runtime(config_static)
+        try:
+            static_results = _run_group_streaming(
+                system_name="batchflow_static",
+                run_specs=bundle.batchflow_static_jobs,
+                target_fn=_run_batchflow_job,
+                target_kwargs_builder=lambda run_spec: {
+                    "config": config_static,
+                    "run_spec": run_spec,
+                    "num_classes": num_classes_static,
+                },
+                writers=writers,
+                bundle=bundle,
+                config=config_static,
+                run_id=run_id,
+                run_timestamp=run_timestamp,
+            )
+        finally:
+            runtime_static.shutdown()
+
+        aggregate = build_aggregate_summary(
+            system_name="batchflow_static",
+            job_specs=[rs.job_spec for rs in bundle.batchflow_static_jobs],
+            results=static_results,
+            config=config_static,
+        )
+        aggregate["run_id"] = run_id
+        aggregate["run_timestamp"] = run_timestamp
+        aggregate["experiment_name"] = bundle.name
+        aggregate["experiment_config_name"] = bundle.name
+        aggregate["selected_systems"] = ",".join(config_static.selected_systems)
+
+        writers.log_aggregate_summary_row(aggregate)
+        writers.flush()
+        LOGGER.info("flushed aggregate for experiment=%s system=batchflow_static", bundle.name)
+
+    if "batchflow_dynamic" in config.selected_systems and bundle.batchflow_dynamic_jobs:
+        config_dynamic = replace(config, scheduler_mode="dynamic")
+
+        max_override = max(
+            [rs.batchflow_worker_count for rs in bundle.batchflow_dynamic_jobs] + [0]
+        )
+        if max_override > 0:
+            config_dynamic = replace(config_dynamic, total_batchflow_workers=max_override)
+
+        runtime_dynamic, num_classes_dynamic = build_multi_job_batchflow_runtime(config_dynamic)
+        try:
+            dynamic_results = _run_group_streaming(
+                system_name="batchflow_dynamic",
+                run_specs=bundle.batchflow_dynamic_jobs,
+                target_fn=_run_batchflow_job,
+                target_kwargs_builder=lambda run_spec: {
+                    "config": config_dynamic,
+                    "run_spec": run_spec,
+                    "num_classes": num_classes_dynamic,
+                },
+                writers=writers,
+                bundle=bundle,
+                config=config_dynamic,
+                run_id=run_id,
+                run_timestamp=run_timestamp,
+            )
+        finally:
+            runtime_dynamic.shutdown()
+
+        aggregate = build_aggregate_summary(
+            system_name="batchflow_dynamic",
+            job_specs=[rs.job_spec for rs in bundle.batchflow_dynamic_jobs],
+            results=dynamic_results,
+            config=config_dynamic,
+        )
+        aggregate["run_id"] = run_id
+        aggregate["run_timestamp"] = run_timestamp
+        aggregate["experiment_name"] = bundle.name
+        aggregate["experiment_config_name"] = bundle.name
+        aggregate["selected_systems"] = ",".join(config_dynamic.selected_systems)
+
+        writers.log_aggregate_summary_row(aggregate)
+        writers.flush()
+        LOGGER.info("flushed aggregate for experiment=%s system=batchflow_dynamic", bundle.name)
+
     writers.flush()
     LOGGER.info("finished experiment=%s", bundle.name)
+
 
 def main() -> None:
     logging.basicConfig(
