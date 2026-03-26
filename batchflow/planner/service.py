@@ -45,8 +45,18 @@ class OpenJobResponse:
 
 
 @dataclass(frozen=True)
+class TrainerRuntimeFeedback:
+    data_bottleneck_percent: float = 0.0
+    avg_data_time_sec: float = 0.0
+    avg_compute_time_sec: float = 0.0
+    avg_planner_wait_total_time_sec: float = 0.0
+    avg_planner_pending_polls: float = 0.0
+
+
+@dataclass(frozen=True)
 class GetNextBatchRequest:
     job_id: str
+    runtime_feedback: TrainerRuntimeFeedback | None = None
 
 
 @dataclass(frozen=True)

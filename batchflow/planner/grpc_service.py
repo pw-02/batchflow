@@ -22,6 +22,7 @@ from batchflow.planner.service import (
     OpenJobRequest,
     PlannerService,
     PollTaskRequest,
+    TrainerRuntimeFeedback,
 )
 
 
@@ -204,9 +205,29 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def GetNextBatch(self, request, context):
         try:
+            runtime_feedback = None
+
+            # protobuf submessage may always exist, so just read it and construct
+            # the internal feedback object
+            if hasattr(request, "runtime_feedback"):
+                rf = request.runtime_feedback
+                runtime_feedback = TrainerRuntimeFeedback(
+                    data_bottleneck_percent=float(rf.data_bottleneck_percent),
+                    avg_data_time_sec=float(rf.avg_data_time_sec),
+                    avg_compute_time_sec=float(rf.avg_compute_time_sec),
+                    avg_planner_wait_total_time_sec=float(
+                        rf.avg_planner_wait_total_time_sec
+                    ),
+                    avg_planner_pending_polls=float(rf.avg_planner_pending_polls),
+                )
+
             resp = self.planner_service.get_next_batch(
-                GetNextBatchRequest(job_id=request.job_id)
+                GetNextBatchRequest(
+                    job_id=request.job_id,
+                    runtime_feedback=runtime_feedback,
+                )
             )
+
             return batchflow_pb2.GetNextBatchResponse(
                 batch_handle=_batch_handle_model_to_proto(resp.batch_handle),
                 batch_index=resp.batch_index or 0,
@@ -216,6 +237,23 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
             )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
+
+
+
+    # def GetNextBatch(self, request, context):
+    #     try:
+    #         resp = self.planner_service.get_next_batch(
+    #             GetNextBatchRequest(job_id=request.job_id)
+    #         )
+    #         return batchflow_pb2.GetNextBatchResponse(
+    #             batch_handle=_batch_handle_model_to_proto(resp.batch_handle),
+    #             batch_index=resp.batch_index or 0,
+    #             has_batch_index=resp.batch_index is not None,
+    #             done=bool(resp.metadata.get("done", False)) if resp.metadata else False,
+    #             metadata=_dict_to_kv_list(resp.metadata or {}),
+    #         )
+    #     except Exception as exc:
+    #         context.abort(grpc.StatusCode.INTERNAL, str(exc))
 
     def CommitBatch(self, request, context):
         try:
