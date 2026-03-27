@@ -154,7 +154,7 @@ def run_device_ceiling(
     model = build_model(model_name, num_classes).to(device)
     optimizer = torch.optim.SGD(model.parameters(), lr=lr)
     criterion = nn.CrossEntropyLoss()
-    scaler = torch.amp.GradScaler(device_type="cuda", enabled=use_amp)
+    scaler = torch.amp.GradScaler(device="cuda", enabled=use_amp)
     model.train()
 
     images = torch.randn(
@@ -244,7 +244,7 @@ def run_host_memory_ceiling(
     model = build_model(model_name, num_classes).to(device)
     optimizer = torch.optim.SGD(model.parameters(), lr=lr)
     criterion = nn.CrossEntropyLoss()
-    scaler = torch.amp.GradScaler(device_type="cuda", enabled=use_amp)
+    scaler = torch.amp.GradScaler(device="cuda", enabled=use_amp)
 
     model.train()
 
@@ -274,7 +274,7 @@ def run_host_memory_ceiling(
     step_times: list[float] = []
     t0 = time.perf_counter()
 
-    
+
 
     for _ in tqdm(range(measured_steps), desc="measuring(host)", leave=False):
         step_start = time.perf_counter()
