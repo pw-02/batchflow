@@ -398,11 +398,11 @@ def parse_args() -> argparse.Namespace:
             "vgg16",
         ],
     )
-    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--image-size", type=int, default=224)
     parser.add_argument("--num-classes", type=int, default=1000)
     parser.add_argument("--warmup-steps", type=int, default=10)
-    parser.add_argument("--measured-steps", type=int, default=50)
+    parser.add_argument("--measured-steps", type=int, default=500)
     parser.add_argument("--lr", type=float, default=1e-2)
     parser.add_argument(
         "--device",
