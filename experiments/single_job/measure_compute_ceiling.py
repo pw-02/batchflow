@@ -10,7 +10,7 @@ from pathlib import Path
 import torch
 from torch import nn
 from torchvision import models
-
+from tqdm import tqdm
 
 @dataclass(frozen=True)
 class CeilingResult:
@@ -154,8 +154,7 @@ def run_device_ceiling(
     model = build_model(model_name, num_classes).to(device)
     optimizer = torch.optim.SGD(model.parameters(), lr=lr)
     criterion = nn.CrossEntropyLoss()
-    scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
-
+    scaler = torch.amp.GradScaler(device_type="cuda", enabled=use_amp)
     model.train()
 
     images = torch.randn(
@@ -174,9 +173,9 @@ def run_device_ceiling(
         dtype=torch.long,
     )
 
-    for _ in range(warmup_steps):
+    for _ in tqdm(range(warmup_steps), desc="warmup(device)", leave=False):
         optimizer.zero_grad(set_to_none=True)
-        with torch.cuda.amp.autocast(enabled=use_amp):
+        with torch.amp.autocast(device_type="cuda", enabled=use_amp):            
             logits = model(images)
             loss = criterion(logits, labels)
         scaler.scale(loss).backward()
@@ -189,11 +188,11 @@ def run_device_ceiling(
     step_times: list[float] = []
     t0 = time.perf_counter()
 
-    for _ in range(measured_steps):
+    for _ in tqdm(range(measured_steps), desc="measuring(device)", leave=False):
         step_start = time.perf_counter()
 
         optimizer.zero_grad(set_to_none=True)
-        with torch.cuda.amp.autocast(enabled=use_amp):
+        with torch.amp.autocast(device_type="cuda", enabled=use_amp):
             logits = model(images)
             loss = criterion(logits, labels)
         scaler.scale(loss).backward()
@@ -245,7 +244,7 @@ def run_host_memory_ceiling(
     model = build_model(model_name, num_classes).to(device)
     optimizer = torch.optim.SGD(model.parameters(), lr=lr)
     criterion = nn.CrossEntropyLoss()
-    scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
+    scaler = torch.amp.GradScaler(device_type="cuda", enabled=use_amp)
 
     model.train()
 
@@ -257,12 +256,12 @@ def run_host_memory_ceiling(
         pin_memory=(device.type == "cuda"),
     )
 
-    for _ in range(warmup_steps):
+    for _ in tqdm(range(warmup_steps), desc="warmup(host)", leave=False):
         images = host_images.to(device, non_blocking=(device.type == "cuda"))
         labels = host_labels.to(device, non_blocking=(device.type == "cuda"))
 
         optimizer.zero_grad(set_to_none=True)
-        with torch.cuda.amp.autocast(enabled=use_amp):
+        with torch.amp.autocast(device_type="cuda", enabled=use_amp):
             logits = model(images)
             loss = criterion(logits, labels)
         scaler.scale(loss).backward()
@@ -275,14 +274,16 @@ def run_host_memory_ceiling(
     step_times: list[float] = []
     t0 = time.perf_counter()
 
-    for _ in range(measured_steps):
+    
+
+    for _ in tqdm(range(measured_steps), desc="measuring(host)", leave=False):
         step_start = time.perf_counter()
 
         images = host_images.to(device, non_blocking=(device.type == "cuda"))
         labels = host_labels.to(device, non_blocking=(device.type == "cuda"))
 
         optimizer.zero_grad(set_to_none=True)
-        with torch.cuda.amp.autocast(enabled=use_amp):
+        with torch.amp.autocast(device_type="cuda", enabled=use_amp):
             logits = model(images)
             loss = criterion(logits, labels)
         scaler.scale(loss).backward()

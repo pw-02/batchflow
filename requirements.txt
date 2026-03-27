@@ -6,8 +6,8 @@ torch
 pillow
 psutil
 nvidia-ml-py
-
-
+torchvision
+tqdm
 # pynvml
 # awscli
 # hydra-core
