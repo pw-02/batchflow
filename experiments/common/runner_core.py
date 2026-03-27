@@ -54,7 +54,7 @@ def run_training_loop(
     extra_summary: dict[str, Any] | None = None,
     device: torch.device | None = None,
     use_amp: bool = False,
-    show_progress: bool = False,
+    show_progress: bool = True,
     progress_desc: str | None = None,
     progress_leave: bool = False,
 
