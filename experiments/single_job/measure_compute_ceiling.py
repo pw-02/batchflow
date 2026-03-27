@@ -373,6 +373,8 @@ def main() -> None:
     device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested but not available")
+
+    print(f"Using device: {device}")
     
     #AMP (Automatic Mixed Precision) can speed up training on supported hardware, but we want the option to disable it for testing / comparison purposes.
 

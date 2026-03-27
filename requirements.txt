@@ -2,11 +2,11 @@ boto3
 grpcio
 grpcio-tools
 pytest
-torch
+torch==2.6.0
 pillow
 psutil
 nvidia-ml-py
-torchvision
+torchvision==0.21.0
 tqdm
 # pynvml
 # awscli
