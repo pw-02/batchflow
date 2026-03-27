@@ -10,7 +10,7 @@ CEILING_MODEL_NAMES: tuple[str, ...] = (
     "resnet18",
     "resnet50",
     "mobilenet_v3_small",
-    "mobilenet_v3_large",
+    # "mobilenet_v3_large",
     "vgg16",
 )
 
@@ -25,7 +25,7 @@ MODEL_TRANSFORM_MAP: dict[str, str] = {
     "resnet18": "light_aug",
     "resnet50": "imagenet_train",
     "mobilenet_v3_small": "light_aug",
-    # "mobilenet_v3_large": "imagenet_train",
+    "mobilenet_v3_large": "imagenet_train",
     "vgg16": "heavy_aug",
 }
 
