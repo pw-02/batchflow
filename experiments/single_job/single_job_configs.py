@@ -22,11 +22,11 @@ PYTORCH_WORKER_SWEEP: tuple[tuple[int, bool], ...] = (
 )
 
 MODEL_TRANSFORM_MAP: dict[str, str] = {
-    "resnet18": "imagenet_train",
+    "resnet18": "light_aug",
     "resnet50": "imagenet_train",
-    "mobilenet_v3_small": "imagenet_train",
-    "mobilenet_v3_large": "imagenet_train",
-    "vgg16": "imagenet_train",
+    "mobilenet_v3_small": "light_aug",
+    # "mobilenet_v3_large": "imagenet_train",
+    "vgg16": "heavy_aug",
 }
 
 @dataclass(frozen=True)
