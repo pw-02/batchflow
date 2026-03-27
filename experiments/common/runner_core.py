@@ -39,7 +39,8 @@ def resolve_device_and_amp(config: Any) -> tuple[torch.device, bool]:
 
 
 def set_seed(seed: int) -> None:
-    torch.manual_seed(seed)
+    if seed is not None:
+        torch.manual_seed(seed)
 
 def run_training_loop(
     *,
