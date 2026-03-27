@@ -36,9 +36,12 @@ class SchedulerConfig:
     reusable_cost_threshold: float = 1.0
     ready_ahead_target: int = 4
 
-    # New: worker task assignment policy
-    scheduling_mode: str = "static"  # "static" | "dynamic_bottleneck"
-    dynamic_bottleneck_weight: float = 100.0
+    # Modes:
+    # - fifo_static: simple baseline
+    # - planner_adaptive: existing planner/store-signal-driven behavior
+    # - trainer_feedback: planner_adaptive + trainer runtime feedback
+    scheduling_mode: str = "planner_adaptive"
+    trainer_feedback_weight: float = 100.0
 
 
 class BatchflowScheduler:
@@ -130,8 +133,8 @@ class BatchflowScheduler:
 
     def choose_next_batch_for_job(self, job_id: str, store: PlannerStore) -> BatchSpec | None:
         """
-        Keep this method for background planning/maintenance only.
-        It should no longer be called from GetNextBatch.
+        Background planning helper:
+        choose the best next candidate batch for a single job.
         """
         if not store.is_job_active(job_id):
             return None
@@ -152,7 +155,7 @@ class BatchflowScheduler:
 
     def resolve_batch_handle(self, spec: BatchSpec, store: PlannerStore) -> BatchHandle:
         """
-        Pure lookup only. No side effects, no metrics mutation, no task creation.
+        Pure lookup only. No side effects, no task creation.
         """
         handle = store.get_batch_handle(spec.batch_id)
         if handle is not None:
@@ -247,32 +250,32 @@ class BatchflowScheduler:
     def score_pending_task(self, task_state: TaskState, store: PlannerStore) -> float:
         """
         Final worker-assignment score for an already-created pending task.
-
-        Static mode:
-        - use the build-time task.priority only
-
-        Dynamic mode:
-        - combine build-time task.priority with latest trainer-side
-          data bottleneck signal.
         """
-        base_score = float(task_state.task.priority)
+        task = task_state.task
 
-        if self.config.scheduling_mode != "dynamic_bottleneck":
+        if self.config.scheduling_mode == "fifo_static":
+            # True simple baseline: oldest task first.
+            # Higher score = better, so use negative created_at_ms.
+            return -float(task.created_at_ms)
+
+        base_score = float(task.priority)
+
+        if self.config.scheduling_mode == "planner_adaptive":
             return base_score
 
-        job_id = task_state.task.batch_spec.job_id
-        metrics = store.get_job_metrics(job_id)
+        if self.config.scheduling_mode == "trainer_feedback":
+            metrics = store.get_job_metrics(task.batch_spec.job_id)
+            data_bottleneck_percent = float(
+                getattr(metrics, "data_bottleneck_percent", 0.0)
+            )
+            return base_score + self.config.trainer_feedback_weight * data_bottleneck_percent
 
-        data_bottleneck_percent = float(
-            getattr(metrics, "data_bottleneck_percent", 0.0)
-        )
-
-        return base_score + self.config.dynamic_bottleneck_weight * data_bottleneck_percent
+        raise ValueError(f"unknown scheduling_mode={self.config.scheduling_mode}")
 
     def choose_next_task_for_worker(self, worker_id: str, store: PlannerStore) -> TaskState | None:
         """
         Only return already-created pending tasks.
-        Task creation is handled by the planner service maintainer loop.
+        Task creation is handled elsewhere by the planner maintainer.
         """
         pending = store.list_pending_tasks()
         if not pending:

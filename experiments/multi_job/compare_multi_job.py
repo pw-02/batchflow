@@ -129,8 +129,11 @@ def build_multi_job_batchflow_runtime(
             reusable_reuse_threshold=1.0,
             reusable_cost_threshold=8.0,
             ready_ahead_target=config.scheduler_ready_ahead_target,
+            scheduling_mode="fifo_static",  # "fifo_static" | "planner_adaptive" | "trainer_feedback"
+            trainer_feedback_weight=100.0,
         )
     )
+
     planner_service = PlannerService(
         store=store,
         batch_planner=batch_planner,

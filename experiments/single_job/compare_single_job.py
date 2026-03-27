@@ -91,14 +91,19 @@ def build_single_job_batchflow_runtime(
     batch_planner = RollingBatchPlanner(
         lookahead_default=config.batchflow_lookahead_batches
     )
+
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=8,
             reusable_reuse_threshold=1.0,
             reusable_cost_threshold=8.0,
             ready_ahead_target=getattr(config, "scheduler_ready_ahead_target", 8),
+            scheduling_mode="fifo_static",  # "fifo_static" | "planner_adaptive" | "trainer_feedback"
+            trainer_feedback_weight=100.0,
         )
     )
+
+    
     planner_service = PlannerService(
         store=store,
         batch_planner=batch_planner,
