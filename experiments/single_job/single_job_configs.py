@@ -15,12 +15,10 @@ CEILING_MODEL_NAMES: tuple[str, ...] = (
 )
 
 PYTORCH_WORKER_SWEEP: tuple[tuple[int, bool], ...] = (
-    (0, False),
-    (1, False),
-    (2, False),
-    (4, False),
-    (8, False),
+    (32, False),
     (16, False),
+    (8, False),
+    (4, False),
 )
 
 MODEL_TRANSFORM_MAP: dict[str, str] = {
