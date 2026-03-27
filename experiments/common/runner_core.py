@@ -6,6 +6,7 @@ from typing import Any, Iterable
 
 import torch
 from torch import nn
+from tqdm import tqdm
 
 from batchflow.common.utils import ResourceMonitor, SmoothedMeter
 from experiments.common.metrics import (
@@ -39,6 +40,7 @@ def resolve_device_and_amp(config: Any) -> tuple[torch.device, bool]:
 
 def set_seed(seed: int) -> None:
     torch.manual_seed(seed)
+
 def run_training_loop(
     *,
     mode: str,
@@ -52,6 +54,10 @@ def run_training_loop(
     extra_summary: dict[str, Any] | None = None,
     device: torch.device | None = None,
     use_amp: bool = False,
+    show_progress: bool = False,
+    progress_desc: str | None = None,
+    progress_leave: bool = False,
+
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     data_time_meter = SmoothedMeter(window_size=20)
     compute_time_meter = SmoothedMeter(window_size=20)
@@ -61,7 +67,6 @@ def run_training_loop(
     resource_monitor = ResourceMonitor(sample_interval_seconds=0.25, logger=LOGGER)
     resource_monitor.start()
 
-    # AMP is only meaningful on CUDA.
     amp_enabled = bool(use_amp and device is not None and device.type == "cuda")
     scaler = torch.amp.GradScaler(
         "cuda",
@@ -73,6 +78,13 @@ def run_training_loop(
     step = 0
     batch_iter_obj = iter(batch_iter)
     start_time = time.perf_counter()
+
+    progress = tqdm(
+        total=num_steps,
+        desc=(progress_desc or mode),
+        leave=progress_leave,
+        disable=not show_progress,
+    )
 
     try:
         while step < num_steps:
@@ -242,24 +254,35 @@ def run_training_loop(
 
             rows.append(row)
 
-            LOGGER.info(
-                "[%s] step=%s batch_size=%s loss=%.4f data=%.4fs compute=%.4fs step=%.4fs sps=%.2f bottleneck=%.3f device=%s amp=%s",
-                mode,
-                step,
-                batch_size,
-                loss_value,
-                data_time_sec,
-                compute_time_sec,
-                step_time_sec,
-                samples_per_sec,
-                current_data_bottleneck_percent,
-                str(device) if device is not None else "cpu",
-                amp_enabled,
+            # LOGGER.info(
+            #     "[%s] step=%s batch_size=%s loss=%.4f data=%.4fs compute=%.4fs step=%.4fs sps=%.2f bottleneck=%.3f device=%s amp=%s",
+            #     mode,
+            #     step,
+            #     batch_size,
+            #     loss_value,
+            #     data_time_sec,
+            #     compute_time_sec,
+            #     step_time_sec,
+            #     samples_per_sec,
+            #     current_data_bottleneck_percent,
+            #     str(device) if device is not None else "cpu",
+            #     amp_enabled,
+            # )
+
+            progress.update(1)
+            progress.set_postfix(
+                step=step,
+                warmup=int(is_warmup),
+                data_ms=f"{data_time_sec * 1000.0:.1f}",
+                compute_ms=f"{compute_time_sec * 1000.0:.1f}",
+                step_ms=f"{step_time_sec * 1000.0:.1f}",
+                sps=f"{samples_per_sec:.1f}",
             )
 
             step += 1
 
     finally:
+        progress.close()
         close_fn = getattr(batch_iter_obj, "close", None)
         if callable(close_fn):
             close_fn()
