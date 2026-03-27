@@ -21,12 +21,15 @@ from batchflow.worker.grpc_runtime import make_default_worker
 
 from experiments.common.job_types import JobSpec
 from experiments.common.model_zoo import build_model
-from experiments.common.runner_core import run_training_loop, set_seed
+from experiments.common.runner_core import run_training_loop, set_seed, resolve_device_and_amp
 from experiments.common.io import ExperimentCsvWriters
-from experiments.single_job.single_job_configs import *
+from experiments.single_job.single_job_configs import experiment_registry, SingleJobExperimentBundle, SingleJobRunSpec
 
 
 LOGGER = logging.getLogger("batchflow.experiments.compare_single_job")
+
+def _effective_transform_name(config: Any, run_spec: SingleJobRunSpec) -> str:
+    return run_spec.transform_name or config.transform_name
 
 
 @dataclass(frozen=True)
@@ -103,14 +106,13 @@ def build_single_job_batchflow_runtime(
         )
     )
 
-    
     planner_service = PlannerService(
         store=store,
         batch_planner=batch_planner,
         scheduler=scheduler,
     )
     planner_service.register_dataset(manifest)
-
+    
     planner_server = serve_grpc(
         planner_service,
         host="127.0.0.1",
@@ -151,15 +153,18 @@ def build_single_job_batchflow_runtime(
     )
     return runtime, num_classes
 
-
 def run_pytorch_single_job(
     *,
     config: Any,
-    job_spec: JobSpec,
+    run_spec: Any,
     pytorch_num_workers: int = 0,
     pytorch_persistent_workers: bool = False,
 ) -> SingleJobRunResult:
     set_seed(config.seed)
+
+    device, use_amp = resolve_device_and_amp(config)
+    job_spec = run_spec.job_spec
+    transform_name = run_spec.transform_name or config.transform_name
 
     dataset = S3ImageFolderDataset(
         dataset_id=config.dataset_name,
@@ -167,7 +172,7 @@ def run_pytorch_single_job(
         prefix_uri=config.dataset_uri,
         split=config.split,
         region_name=config.region_name,
-        transform_name=config.transform_name,
+        transform_name=transform_name,
         use_cached_manifest=True,
         write_manifest_if_missing=True,
         simulated_processing_delay_ms=config.simulated_processing_delay_ms,
@@ -182,6 +187,7 @@ def run_pytorch_single_job(
         persistent_workers=(
             pytorch_persistent_workers if pytorch_num_workers > 0 else False
         ),
+        pin_memory=(device.type == "cuda"),
     )
 
     model_name = job_spec.model_name if job_spec.compute_mode == "real_model" else "tiny"
@@ -189,7 +195,8 @@ def run_pytorch_single_job(
         model_name,
         num_classes=num_classes,
         pretrained=job_spec.pretrained,
-    )
+    ).to(device)
+
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
     criterion = nn.CrossEntropyLoss()
 
@@ -208,12 +215,9 @@ def run_pytorch_single_job(
         "pytorch_num_workers": pytorch_num_workers,
         "pytorch_persistent_workers": int(pytorch_persistent_workers),
         "batchflow_worker_count": 0,
-        "transform_name": config.transform_name,
-        "simulated_processing_delay_ms": config.simulated_processing_delay_ms,
-        "planner_materializations": 0,
-        "planner_reusable_hits": 0,
-        "planner_transient_hits": 0,
-        "planner_pending_responses": 0,
+        "transform_name": transform_name,
+        "device": str(device),
+        "use_amp": int(use_amp),
     }
 
     step_rows, summary = run_training_loop(
@@ -226,24 +230,29 @@ def run_pytorch_single_job(
         warmup_steps=config.warmup_steps,
         simulated_compute_time_s=simulated_compute_time_s,
         extra_summary=extra,
+        device=device,
+        use_amp=use_amp,
     )
     return SingleJobRunResult(step_rows=step_rows, summary_row=summary)
-
 
 def run_batchflow_single_job(
     *,
     config: Any,
-    job_spec: JobSpec,
+    run_spec: Any,
     worker_count: int,
     num_classes: int,
 ) -> SingleJobRunResult:
+    device, use_amp = resolve_device_and_amp(config)
+    job_spec = run_spec.job_spec
+    transform_name = run_spec.transform_name or config.transform_name
+
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
             planner_addr=config.planner_addr,
             job_id="",
             dataset_id=config.dataset_name,
             dataset_version=config.dataset_version,
-            pipeline_id=f"imagefolder-{config.transform_name}",
+            pipeline_id=f"imagefolder-{transform_name}",
             pipeline_version="v1",
             epoch=0,
             rank=0,
@@ -266,7 +275,8 @@ def run_batchflow_single_job(
         model_name,
         num_classes=num_classes,
         pretrained=job_spec.pretrained,
-    )
+    ).to(device)
+
     optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
     criterion = nn.CrossEntropyLoss()
 
@@ -285,12 +295,9 @@ def run_batchflow_single_job(
         "pytorch_num_workers": 0,
         "pytorch_persistent_workers": 0,
         "batchflow_worker_count": worker_count,
-        "transform_name": config.transform_name,
-        # "simulated_processing_delay_ms": config.simulated_processing_delay_ms,
-        "planner_materializations": 0,
-        "planner_reusable_hits": 0,
-        "planner_transient_hits": 0,
-        "planner_pending_responses": 0,
+        "transform_name": transform_name,
+        "device": str(device),
+        "use_amp": int(use_amp),
     }
 
     step_rows, summary = run_training_loop(
@@ -303,9 +310,12 @@ def run_batchflow_single_job(
         warmup_steps=config.warmup_steps,
         simulated_compute_time_s=simulated_compute_time_s,
         extra_summary=extra,
+        device=device,
+        use_amp=use_amp,
     )
 
     return SingleJobRunResult(step_rows=step_rows, summary_row=summary)
+
 
 def _run_bundle(
     *,
@@ -323,6 +333,16 @@ def _run_bundle(
 
     for run_spec in bundle.run_specs:
         result = None
+        transform_name = _effective_transform_name(config, run_spec)
+
+        LOGGER.info(
+            "starting run: experiment=%s run=%s system=%s model=%s transform=%s",
+            bundle.name,
+            run_spec.run_name,
+            run_spec.job_spec.system,
+            run_spec.job_spec.model_name,
+            transform_name,
+        )
 
         if run_spec.job_spec.system == "pytorch":
             if "pytorch" not in config.selected_systems:
@@ -330,7 +350,7 @@ def _run_bundle(
 
             result = run_pytorch_single_job(
                 config=config,
-                job_spec=run_spec.job_spec,
+                run_spec=run_spec,
                 pytorch_num_workers=run_spec.pytorch_num_workers,
                 pytorch_persistent_workers=run_spec.pytorch_persistent_workers,
             )
@@ -342,11 +362,12 @@ def _run_bundle(
             runtime, num_classes = build_single_job_batchflow_runtime(
                 config,
                 worker_count=run_spec.batchflow_worker_count,
+                transform_name=transform_name,
             )
             try:
                 result = run_batchflow_single_job(
                     config=config,
-                    job_spec=run_spec.job_spec,
+                    run_spec=run_spec,
                     worker_count=run_spec.batchflow_worker_count,
                     num_classes=num_classes,
                 )
@@ -374,12 +395,16 @@ def _run_bundle(
 
         writers.log_step_rows(result.step_rows)
         writers.log_summary_row(summary)
+        writers.flush()
 
         LOGGER.info(
             "finished run: experiment=%s run=%s",
             bundle.name,
             run_spec.run_name,
         )
+
+    writers.flush()
+    LOGGER.info("finished single-job experiment=%s", bundle.name)
 
 
 def main() -> None:
@@ -391,8 +416,7 @@ def main() -> None:
     registry = experiment_registry()
 
     selected_experiments = [
-        # "single_job_baselines",
-        "single_job_batchflow_one_worker"
+        "pytorch_single_job_single_machine_worker_sweep",
     ]
 
     out_dir = Path("results") / "compare_single_job"

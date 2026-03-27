@@ -6,6 +6,31 @@ from pathlib import Path
 from experiments.common.job_types import JobSpec
 
 
+CEILING_MODEL_NAMES: tuple[str, ...] = (
+    "resnet18",
+    "resnet50",
+    "mobilenet_v3_small",
+    "mobilenet_v3_large",
+    "vgg16",
+)
+
+PYTORCH_WORKER_SWEEP: tuple[tuple[int, bool], ...] = (
+    (0, False),
+    (1, False),
+    (2, False),
+    (4, False),
+    (8, False),
+    (16, False),
+)
+
+MODEL_TRANSFORM_MAP: dict[str, str] = {
+    "resnet18": "imagenet_train",
+    "resnet50": "imagenet_train",
+    "mobilenet_v3_small": "imagenet_train",
+    "mobilenet_v3_large": "imagenet_train",
+    "vgg16": "imagenet_train",
+}
+
 @dataclass(frozen=True)
 class SingleJobExperimentConfig:
     dataset_name: str
@@ -43,18 +68,20 @@ class SingleJobExperimentConfig:
         "pytorch",
         "batchflow",
     )
+    device: str = "auto"          # "auto" | "cpu" | "cuda" | "cuda:0"
+    use_amp: bool | None = None   # None => enable automatically on CUDA
 
 
 @dataclass(frozen=True)
 class SingleJobRunSpec:
     """
     One run within a single-job experiment bundle.
-
-    Uses the shared JobSpec so compute mode / model selection stays consistent
-    with the multi-job experiments.
     """
     run_name: str
     job_spec: JobSpec
+
+    transform_name: str | None = None # if None, use the one from config.transform_name
+
     pytorch_num_workers: int = 0
     pytorch_persistent_workers: bool = False
     batchflow_worker_count: int = 1
@@ -247,13 +274,53 @@ def _single_job_batchflow_worker_sweep() -> SingleJobExperimentBundle:
             ),
         ),
     )
+def pytorch_single_job_single_machine_worker_sweep() -> SingleJobExperimentBundle:
+    cfg = replace(
+        _base_config(),
+        selected_systems=("pytorch",),
+        num_steps=500,
+        warmup_steps=10,
+        batch_size=128,
+    )
+
+    run_specs: list[SingleJobRunSpec] = []
+
+    for model_name in CEILING_MODEL_NAMES:
+        transform_name = MODEL_TRANSFORM_MAP[model_name]
+        for num_workers, persistent_workers in PYTORCH_WORKER_SWEEP:
+            persist_suffix = "_persist" if persistent_workers and num_workers > 0 else ""
+            run_name = f"pytorch_{model_name}_{transform_name}_nw{num_workers}{persist_suffix}"
+            run_specs.append(
+                SingleJobRunSpec(
+                    run_name=run_name,
+                    job_spec=JobSpec(
+                        job_name=run_name,
+                        system="pytorch",
+                        compute_mode="real_model",
+                        model_name=model_name,
+                    ),
+                    transform_name=transform_name,
+                    pytorch_num_workers=num_workers,
+                    pytorch_persistent_workers=(
+                        persistent_workers if num_workers > 0 else False
+                    ),
+                )
+            )
+
+    return SingleJobExperimentBundle(
+        name="pytorch_single_job_single_machine_worker_sweep",
+        config=cfg,
+        run_specs=tuple(run_specs),
+    )
+
 
 
 def experiment_registry() -> dict[str, SingleJobExperimentBundle]:
     bundles = [
-            _single_job_baselines(),
-            _single_job_pytorch_worker_sweep(),
-            _single_job_batchflow_worker_sweep(),
-             _single_job_batchflow_one_worker(),
+            pytorch_single_job_single_machine_worker_sweep(),
+            # _single_job_baselines(),
+            # _single_job_pytorch_worker_sweep(),
+            # _single_job_batchflow_worker_sweep(),
+            #  _single_job_batchflow_one_worker(),
     ]
     return {bundle.name: bundle for bundle in bundles}

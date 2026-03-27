@@ -17,10 +17,28 @@ from experiments.common.model_zoo import prepare_model_images
 
 LOGGER = logging.getLogger("batchflow.experiments.runner_core")
 
+def resolve_device_and_amp(config: Any) -> tuple[torch.device, bool]:
+    device_name = getattr(config, "device", "auto")
+
+    if device_name == "auto":
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    else:
+        device = torch.device(device_name)
+
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(f"CUDA requested but not available: {device}")
+
+    cfg_use_amp = getattr(config, "use_amp", None)
+    if cfg_use_amp is None:
+        use_amp = device.type == "cuda"
+    else:
+        use_amp = bool(cfg_use_amp) and device.type == "cuda"
+
+    return device, use_amp
+
 
 def set_seed(seed: int) -> None:
     torch.manual_seed(seed)
-
 def run_training_loop(
     *,
     mode: str,
@@ -32,6 +50,8 @@ def run_training_loop(
     warmup_steps: int,
     simulated_compute_time_s: float = 0.0,
     extra_summary: dict[str, Any] | None = None,
+    device: torch.device | None = None,
+    use_amp: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     data_time_meter = SmoothedMeter(window_size=20)
     compute_time_meter = SmoothedMeter(window_size=20)
@@ -40,6 +60,13 @@ def run_training_loop(
 
     resource_monitor = ResourceMonitor(sample_interval_seconds=0.25, logger=LOGGER)
     resource_monitor.start()
+
+    # AMP is only meaningful on CUDA.
+    amp_enabled = bool(use_amp and device is not None and device.type == "cuda")
+    scaler = torch.amp.GradScaler(
+        "cuda",
+        enabled=amp_enabled,
+    )
 
     rows: list[dict[str, Any]] = []
     model.train()
@@ -106,18 +133,38 @@ def run_training_loop(
             images = prepare_model_images(batch["image"])
             labels = batch["label"].long()
 
+            if device is not None:
+                non_blocking = device.type == "cuda"
+                images = images.to(device, non_blocking=non_blocking)
+                labels = labels.to(device, non_blocking=non_blocking)
+
             compute_start = time.perf_counter()
 
             if simulated_compute_time_s > 0:
                 time.sleep(simulated_compute_time_s)
                 loss_value = 0.0
             else:
-                logits = model(images)
-                loss = criterion(logits, labels)
-                optimizer.zero_grad()
-                loss.backward()
-                optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
+
+                with torch.amp.autocast(
+                    device_type=(device.type if device is not None else "cpu"),
+                    enabled=amp_enabled,
+                ):
+                    logits = model(images)
+                    loss = criterion(logits, labels)
+
+                if amp_enabled:
+                    scaler.scale(loss).backward()
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    loss.backward()
+                    optimizer.step()
+
                 loss_value = float(loss.item())
+
+                if device is not None and device.type == "cuda":
+                    torch.cuda.synchronize()
 
             compute_time_sec = time.perf_counter() - compute_start
             step_time_sec = time.perf_counter() - step_start
@@ -187,6 +234,8 @@ def run_training_loop(
                 "batchflow_planner_pending_polls": batchflow_planner_pending_polls,
                 "elapsed_time_sec": time.perf_counter() - start_time,
                 "simulated_compute_time_s": simulated_compute_time_s,
+                "device": str(device) if device is not None else "cpu",
+                "use_amp": int(amp_enabled),
             }
             if extra_summary:
                 row.update(extra_summary)
@@ -194,7 +243,7 @@ def run_training_loop(
             rows.append(row)
 
             LOGGER.info(
-                "[%s] step=%s batch_size=%s loss=%.4f data=%.4fs compute=%.4fs step=%.4fs sps=%.2f bottleneck=%.3f",
+                "[%s] step=%s batch_size=%s loss=%.4f data=%.4fs compute=%.4fs step=%.4fs sps=%.2f bottleneck=%.3f device=%s amp=%s",
                 mode,
                 step,
                 batch_size,
@@ -204,6 +253,8 @@ def run_training_loop(
                 step_time_sec,
                 samples_per_sec,
                 current_data_bottleneck_percent,
+                str(device) if device is not None else "cpu",
+                amp_enabled,
             )
 
             step += 1
@@ -247,7 +298,8 @@ def run_training_loop(
         "avg_batchflow_planner_sleep_time_sec": avg(valid_rows, "batchflow_planner_sleep_time_sec"),
         "avg_batchflow_planner_wait_total_time_sec": avg(valid_rows, "batchflow_planner_wait_total_time_sec"),
         "avg_batchflow_planner_pending_polls": avg(valid_rows, "batchflow_planner_pending_polls"),
-        
+        "device": str(device) if device is not None else "cpu",
+        "use_amp": int(amp_enabled),
         **resource_summary,
     }
     if extra_summary:
