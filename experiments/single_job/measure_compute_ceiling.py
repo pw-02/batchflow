@@ -1,0 +1,447 @@
+from __future__ import annotations
+
+import argparse
+import csv
+import statistics
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import torch
+from torch import nn
+from torchvision import models
+
+
+@dataclass(frozen=True)
+class CeilingResult:
+    mode: str
+    model_name: str
+    batch_size: int
+    image_size: int
+    num_classes: int
+    warmup_steps: int
+    measured_steps: int
+    total_time_sec: float
+    avg_step_time_sec: float
+    median_step_time_sec: float
+    p95_step_time_sec: float
+    samples_per_sec: float
+    batches_per_sec: float
+    device: str
+    use_amp: bool
+    run_id: str
+    run_timestamp: str
+
+
+def percentile(values: list[float], q: float) -> float:
+    if not values:
+        return 0.0
+    values = sorted(values)
+    idx = max(0, min(len(values) - 1, int(round((len(values) - 1) * q))))
+    return float(values[idx])
+
+
+def append_summary_csv(path: str | Path, rows: list[dict]) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    existing_rows: list[dict] = []
+    existing_fieldnames: list[str] = []
+
+    if path.exists():
+        with path.open("r", newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            existing_fieldnames = list(reader.fieldnames or [])
+            existing_rows = [dict(r) for r in reader]
+
+    new_fieldnames = list(existing_fieldnames)
+    for row in rows:
+        for key in row.keys():
+            if key not in new_fieldnames:
+                new_fieldnames.append(key)
+
+    all_rows = existing_rows + rows
+
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=new_fieldnames)
+        writer.writeheader()
+        for row in all_rows:
+            writer.writerow(row)
+
+
+def build_model(model_name: str, num_classes: int) -> nn.Module:
+    if model_name == "resnet18":
+        model = models.resnet18(weights=None)
+        model.fc = nn.Linear(model.fc.in_features, num_classes)
+        return model
+
+    if model_name == "resnet50":
+        model = models.resnet50(weights=None)
+        model.fc = nn.Linear(model.fc.in_features, num_classes)
+        return model
+
+    if model_name == "mobilenet_v3_small":
+        model = models.mobilenet_v3_small(weights=None)
+        if isinstance(model.classifier, nn.Sequential):
+            last = model.classifier[-1]
+            model.classifier[-1] = nn.Linear(last.in_features, num_classes)
+        else:
+            raise ValueError("unexpected classifier layout for mobilenet_v3_small")
+        return model
+
+    if model_name == "mobilenet_v3_large":
+        model = models.mobilenet_v3_large(weights=None)
+        if isinstance(model.classifier, nn.Sequential):
+            last = model.classifier[-1]
+            model.classifier[-1] = nn.Linear(last.in_features, num_classes)
+        else:
+            raise ValueError("unexpected classifier layout for mobilenet_v3_large")
+        return model
+
+    if model_name == "vgg16":
+        model = models.vgg16(weights=None)
+        if isinstance(model.classifier, nn.Sequential):
+            last = model.classifier[-1]
+            model.classifier[-1] = nn.Linear(last.in_features, num_classes)
+        else:
+            raise ValueError("unexpected classifier layout for vgg16")
+        return model
+
+    raise ValueError(f"unsupported model_name={model_name}")
+
+
+def make_host_batch(
+    *,
+    batch_size: int,
+    channels: int,
+    image_size: int,
+    num_classes: int,
+    pin_memory: bool,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    images = torch.randn(
+        batch_size,
+        channels,
+        image_size,
+        image_size,
+        dtype=torch.float32,
+    )
+    labels = torch.randint(
+        low=0,
+        high=num_classes,
+        size=(batch_size,),
+        dtype=torch.long,
+    )
+    if pin_memory:
+        images = images.pin_memory()
+        labels = labels.pin_memory()
+    return images, labels
+
+
+def run_device_ceiling(
+    *,
+    model_name: str,
+    batch_size: int,
+    image_size: int,
+    num_classes: int,
+    warmup_steps: int,
+    measured_steps: int,
+    lr: float,
+    device: torch.device,
+    use_amp: bool,
+    run_id: str,
+    run_timestamp: str,
+) -> CeilingResult:
+    model = build_model(model_name, num_classes).to(device)
+    optimizer = torch.optim.SGD(model.parameters(), lr=lr)
+    criterion = nn.CrossEntropyLoss()
+    scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
+
+    model.train()
+
+    images = torch.randn(
+        batch_size,
+        3,
+        image_size,
+        image_size,
+        device=device,
+        dtype=torch.float32,
+    )
+    labels = torch.randint(
+        low=0,
+        high=num_classes,
+        size=(batch_size,),
+        device=device,
+        dtype=torch.long,
+    )
+
+    for _ in range(warmup_steps):
+        optimizer.zero_grad(set_to_none=True)
+        with torch.cuda.amp.autocast(enabled=use_amp):
+            logits = model(images)
+            loss = criterion(logits, labels)
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
+
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+
+    step_times: list[float] = []
+    t0 = time.perf_counter()
+
+    for _ in range(measured_steps):
+        step_start = time.perf_counter()
+
+        optimizer.zero_grad(set_to_none=True)
+        with torch.cuda.amp.autocast(enabled=use_amp):
+            logits = model(images)
+            loss = criterion(logits, labels)
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
+
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+        step_times.append(time.perf_counter() - step_start)
+
+    total_time_sec = time.perf_counter() - t0
+
+    return CeilingResult(
+        mode="device_ceiling",
+        model_name=model_name,
+        batch_size=batch_size,
+        image_size=image_size,
+        num_classes=num_classes,
+        warmup_steps=warmup_steps,
+        measured_steps=measured_steps,
+        total_time_sec=total_time_sec,
+        avg_step_time_sec=statistics.mean(step_times),
+        median_step_time_sec=statistics.median(step_times),
+        p95_step_time_sec=percentile(step_times, 0.95),
+        samples_per_sec=(batch_size * measured_steps) / total_time_sec,
+        batches_per_sec=measured_steps / total_time_sec,
+        device=str(device),
+        use_amp=use_amp,
+        run_id=run_id,
+        run_timestamp=run_timestamp,
+    )
+
+
+def run_host_memory_ceiling(
+    *,
+    model_name: str,
+    batch_size: int,
+    image_size: int,
+    num_classes: int,
+    warmup_steps: int,
+    measured_steps: int,
+    lr: float,
+    device: torch.device,
+    use_amp: bool,
+    run_id: str,
+    run_timestamp: str,
+) -> CeilingResult:
+    model = build_model(model_name, num_classes).to(device)
+    optimizer = torch.optim.SGD(model.parameters(), lr=lr)
+    criterion = nn.CrossEntropyLoss()
+    scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
+
+    model.train()
+
+    host_images, host_labels = make_host_batch(
+        batch_size=batch_size,
+        channels=3,
+        image_size=image_size,
+        num_classes=num_classes,
+        pin_memory=(device.type == "cuda"),
+    )
+
+    for _ in range(warmup_steps):
+        images = host_images.to(device, non_blocking=(device.type == "cuda"))
+        labels = host_labels.to(device, non_blocking=(device.type == "cuda"))
+
+        optimizer.zero_grad(set_to_none=True)
+        with torch.cuda.amp.autocast(enabled=use_amp):
+            logits = model(images)
+            loss = criterion(logits, labels)
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
+
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+
+    step_times: list[float] = []
+    t0 = time.perf_counter()
+
+    for _ in range(measured_steps):
+        step_start = time.perf_counter()
+
+        images = host_images.to(device, non_blocking=(device.type == "cuda"))
+        labels = host_labels.to(device, non_blocking=(device.type == "cuda"))
+
+        optimizer.zero_grad(set_to_none=True)
+        with torch.cuda.amp.autocast(enabled=use_amp):
+            logits = model(images)
+            loss = criterion(logits, labels)
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
+
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+        step_times.append(time.perf_counter() - step_start)
+
+    total_time_sec = time.perf_counter() - t0
+
+    return CeilingResult(
+        mode="host_memory_ceiling",
+        model_name=model_name,
+        batch_size=batch_size,
+        image_size=image_size,
+        num_classes=num_classes,
+        warmup_steps=warmup_steps,
+        measured_steps=measured_steps,
+        total_time_sec=total_time_sec,
+        avg_step_time_sec=statistics.mean(step_times),
+        median_step_time_sec=statistics.median(step_times),
+        p95_step_time_sec=percentile(step_times, 0.95),
+        samples_per_sec=(batch_size * measured_steps) / total_time_sec,
+        batches_per_sec=measured_steps / total_time_sec,
+        device=str(device),
+        use_amp=use_amp,
+        run_id=run_id,
+        run_timestamp=run_timestamp,
+    )
+
+
+def print_result(result: CeilingResult) -> None:
+    print(f"\n=== {result.mode} ===")
+    print(f"model_name:           {result.model_name}")
+    print(f"batch_size:           {result.batch_size}")
+    print(f"image_size:           {result.image_size}")
+    print(f"warmup_steps:         {result.warmup_steps}")
+    print(f"measured_steps:       {result.measured_steps}")
+    print(f"total_time_sec:       {result.total_time_sec:.4f}")
+    print(f"avg_step_time_sec:    {result.avg_step_time_sec:.6f}")
+    print(f"median_step_time_sec: {result.median_step_time_sec:.6f}")
+    print(f"p95_step_time_sec:    {result.p95_step_time_sec:.6f}")
+    print(f"batches_per_sec:      {result.batches_per_sec:.3f}")
+    print(f"samples_per_sec:      {result.samples_per_sec:.3f}")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--model-name",
+        type=str,
+        default="resnet18",
+        choices=[
+            "resnet18",
+            "resnet50",
+            "mobilenet_v3_small",
+            "mobilenet_v3_large",
+            "vgg16",
+        ],
+    )
+    parser.add_argument("--batch-size", type=int, default=128)
+    parser.add_argument("--image-size", type=int, default=224)
+    parser.add_argument("--num-classes", type=int, default=1000)
+    parser.add_argument("--warmup-steps", type=int, default=10)
+    parser.add_argument("--measured-steps", type=int, default=500)
+    parser.add_argument("--lr", type=float, default=1e-2)
+    parser.add_argument(
+        "--device",
+        type=str,
+        default="cuda" if torch.cuda.is_available() else "cpu",
+    )
+    parser.add_argument("--no-amp", action="store_true", default=True, help="disable Automatic Mixed Precision (AMP) even if CUDA is available")
+    parser.add_argument(
+        "--summary-csv",
+        type=str,
+        default="results/compute_ceiling/all_summary_rows.csv",
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+
+    device = torch.device(args.device)
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested but not available")
+    
+    #AMP (Automatic Mixed Precision) can speed up training on supported hardware, but we want the option to disable it for testing / comparison purposes.
+
+    use_amp = not args.no_amp and device.type == "cuda"
+
+    run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}"
+    run_timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+
+    print(f"device:     {device}")
+    print(f"use_amp:    {use_amp}")
+    print(f"model_name: {args.model_name}")
+    print(f"batch_size: {args.batch_size}")
+
+    device_result = run_device_ceiling(
+        model_name=args.model_name,
+        batch_size=args.batch_size,
+        image_size=args.image_size,
+        num_classes=args.num_classes,
+        warmup_steps=args.warmup_steps,
+        measured_steps=args.measured_steps,
+        lr=args.lr,
+        device=device,
+        use_amp=use_amp,
+        run_id=run_id,
+        run_timestamp=run_timestamp,
+    )
+    print_result(device_result)
+
+    host_result = run_host_memory_ceiling(
+        model_name=args.model_name,
+        batch_size=args.batch_size,
+        image_size=args.image_size,
+        num_classes=args.num_classes,
+        warmup_steps=args.warmup_steps,
+        measured_steps=args.measured_steps,
+        lr=args.lr,
+        device=device,
+        use_amp=use_amp,
+        run_id=run_id,
+        run_timestamp=run_timestamp,
+    )
+    print_result(host_result)
+
+    rows = [asdict(device_result), asdict(host_result)]
+
+    device_sps = device_result.samples_per_sec
+    host_sps = host_result.samples_per_sec
+    rows.append(
+        {
+            "mode": "ceiling_ratio_summary",
+            "model_name": args.model_name,
+            "batch_size": args.batch_size,
+            "image_size": args.image_size,
+            "num_classes": args.num_classes,
+            "device": str(device),
+            "use_amp": use_amp,
+            "run_id": run_id,
+            "run_timestamp": run_timestamp,
+            "host_over_device_ratio": (
+                host_sps / device_sps if device_sps > 0 else 0.0
+            ),
+        }
+    )
+
+    append_summary_csv(args.summary_csv, rows)
+    print(f"\nsummary_csv: {args.summary_csv}")
+
+    if device_sps > 0:
+        print(f"host_memory / device ceiling ratio: {host_sps / device_sps:.3f}")
+
+
+if __name__ == "__main__":
+    main()
