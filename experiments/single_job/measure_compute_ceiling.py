@@ -389,7 +389,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--model-name",
         type=str,
-        default="resnet18",
+        default=None,
         choices=[
             "resnet18",
             "resnet50",
@@ -397,7 +397,16 @@ def parse_args() -> argparse.Namespace:
             "mobilenet_v3_large",
             "vgg16",
         ],
+        help="Single model name",
     )
+
+    parser.add_argument(
+        "--models",
+        type=str,
+        default="resnet18,mobilenet_v3_small,resnet50,mobilenet_v3_large,vgg16",
+        help="Comma-separated list of models. Example: --models resnet18,mobilenet_v3_small",
+    )   
+
     parser.add_argument("--batch-size", type=int, default=128)
     parser.add_argument("--image-size", type=int, default=224)
     parser.add_argument("--num-classes", type=int, default=1000)
@@ -417,13 +426,19 @@ def parse_args() -> argparse.Namespace:
     )
     return parser.parse_args()
 
-
 def main() -> None:
     args = parse_args()
 
     device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested but not available")
+
+    if args.models is not None:
+        model_names = [m.strip() for m in args.models.split(",") if m.strip()]
+    elif args.model_name is not None:
+        model_names = [args.model_name]
+    else:
+        model_names = ["resnet18"]
 
     use_amp = not args.no_amp and device.type == "cuda"
 
@@ -432,47 +447,55 @@ def main() -> None:
 
     print(f"device:     {device}")
     print(f"use_amp:    {use_amp}")
-    print(f"model_name: {args.model_name}")
     print(f"batch_size: {args.batch_size}")
+    print(f"models:     {', '.join(model_names)}")
 
-    device_result = run_device_ceiling(
-        model_name=args.model_name,
-        batch_size=args.batch_size,
-        image_size=args.image_size,
-        num_classes=args.num_classes,
-        warmup_steps=args.warmup_steps,
-        measured_steps=args.measured_steps,
-        lr=args.lr,
-        device=device,
-        use_amp=use_amp,
-        run_id=run_id,
-        run_timestamp=run_timestamp,
-    )
-    print_result(device_result)
+    all_rows: list[dict] = []
 
-    host_result = run_host_memory_ceiling(
-        model_name=args.model_name,
-        batch_size=args.batch_size,
-        image_size=args.image_size,
-        num_classes=args.num_classes,
-        warmup_steps=args.warmup_steps,
-        measured_steps=args.measured_steps,
-        lr=args.lr,
-        device=device,
-        use_amp=use_amp,
-        run_id=run_id,
-        run_timestamp=run_timestamp,
-    )
-    print_result(host_result)
+    for model_name in model_names:
+        print("\n" + "=" * 60)
+        print(f"Running model: {model_name}")
+        print("=" * 60)
 
-    rows = [asdict(device_result), asdict(host_result)]
+        device_result = run_device_ceiling(
+            model_name=model_name,
+            batch_size=args.batch_size,
+            image_size=args.image_size,
+            num_classes=args.num_classes,
+            warmup_steps=args.warmup_steps,
+            measured_steps=args.measured_steps,
+            lr=args.lr,
+            device=device,
+            use_amp=use_amp,
+            run_id=run_id,
+            run_timestamp=run_timestamp,
+        )
+        print_result(device_result)
 
-    device_sps = device_result.samples_per_sec
-    host_sps = host_result.samples_per_sec
-    rows.append(
-        {
+        host_result = run_host_memory_ceiling(
+            model_name=model_name,
+            batch_size=args.batch_size,
+            image_size=args.image_size,
+            num_classes=args.num_classes,
+            warmup_steps=args.warmup_steps,
+            measured_steps=args.measured_steps,
+            lr=args.lr,
+            device=device,
+            use_amp=use_amp,
+            run_id=run_id,
+            run_timestamp=run_timestamp,
+        )
+        print_result(host_result)
+
+        device_row = asdict(device_result)
+        host_row = asdict(host_result)
+
+        device_sps = device_result.samples_per_sec
+        host_sps = host_result.samples_per_sec
+
+        ratio_row = {
             "mode": "ceiling_ratio_summary",
-            "model_name": args.model_name,
+            "model_name": model_name,
             "batch_size": args.batch_size,
             "image_size": args.image_size,
             "num_classes": args.num_classes,
@@ -484,14 +507,14 @@ def main() -> None:
                 host_sps / device_sps if device_sps > 0 else 0.0
             ),
         }
-    )
 
-    append_summary_csv(args.summary_csv, rows)
+        all_rows.extend([device_row, host_row, ratio_row])
+
+        if device_sps > 0:
+            print(f"host_memory / device ceiling ratio: {host_sps / device_sps:.3f}")
+
+    append_summary_csv(args.summary_csv, all_rows)
     print(f"\nsummary_csv: {args.summary_csv}")
-
-    if device_sps > 0:
-        print(f"host_memory / device ceiling ratio: {host_sps / device_sps:.3f}")
-
 
 if __name__ == "__main__":
     main()
