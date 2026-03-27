@@ -397,10 +397,20 @@ def _run_bundle(
         writers.log_summary_row(summary)
         writers.flush()
 
+        #print summary in a human-readable way to console
+
         LOGGER.info(
             "finished run: experiment=%s run=%s",
             bundle.name,
             run_spec.run_name,
+        )
+
+        #print summary in a human-readable way to console
+        LOGGER.info(
+            "summary for experiment=%s run=%s: %s",
+            bundle.name,
+            run_spec.run_name,
+            ", ".join(f"{k}={v}" for k, v in summary.items() if k not in {"run_id", "run_timestamp", "experiment_name", "experiment_config_name", "selected_systems"}),
         )
 
     writers.flush()
