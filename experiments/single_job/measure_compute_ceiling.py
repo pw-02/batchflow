@@ -10,7 +10,13 @@ from pathlib import Path
 import torch
 from torch import nn
 from torchvision import models
-from tqdm import tqdm
+
+try:
+    from tqdm import tqdm
+except ImportError:
+    def tqdm(iterable, *args, **kwargs):
+        return iterable
+
 
 @dataclass(frozen=True)
 class CeilingResult:
@@ -154,7 +160,12 @@ def run_device_ceiling(
     model = build_model(model_name, num_classes).to(device)
     optimizer = torch.optim.SGD(model.parameters(), lr=lr)
     criterion = nn.CrossEntropyLoss()
-    scaler = torch.amp.GradScaler(device="cuda", enabled=use_amp)
+
+    scaler = torch.amp.GradScaler(
+        device="cuda",
+        enabled=use_amp,
+    )
+
     model.train()
 
     images = torch.randn(
@@ -173,26 +184,14 @@ def run_device_ceiling(
         dtype=torch.long,
     )
 
-    for _ in tqdm(range(warmup_steps), desc="warmup(device)", leave=False):
+    warmup_bar = tqdm(
+        range(warmup_steps),
+        desc="warmup(device)",
+        leave=False,
+    )
+    for _ in warmup_bar:
         optimizer.zero_grad(set_to_none=True)
-        with torch.amp.autocast(device_type="cuda", enabled=use_amp):            
-            logits = model(images)
-            loss = criterion(logits, labels)
-        scaler.scale(loss).backward()
-        scaler.step(optimizer)
-        scaler.update()
-
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-
-    step_times: list[float] = []
-    t0 = time.perf_counter()
-
-    for _ in tqdm(range(measured_steps), desc="measuring(device)", leave=False):
-        step_start = time.perf_counter()
-
-        optimizer.zero_grad(set_to_none=True)
-        with torch.amp.autocast(device_type="cuda", enabled=use_amp):
+        with torch.amp.autocast(device_type=device.type, enabled=use_amp):
             logits = model(images)
             loss = criterion(logits, labels)
         scaler.scale(loss).backward()
@@ -202,7 +201,38 @@ def run_device_ceiling(
         if device.type == "cuda":
             torch.cuda.synchronize()
 
-        step_times.append(time.perf_counter() - step_start)
+    step_times: list[float] = []
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+
+    t0 = time.perf_counter()
+
+    measure_bar = tqdm(
+        range(measured_steps),
+        desc="measure(device)",
+        leave=False,
+    )
+    for _ in measure_bar:
+        step_start = time.perf_counter()
+
+        optimizer.zero_grad(set_to_none=True)
+        with torch.amp.autocast(device_type=device.type, enabled=use_amp):
+            logits = model(images)
+            loss = criterion(logits, labels)
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
+
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+        step_time = time.perf_counter() - step_start
+        step_times.append(step_time)
+
+        measure_bar.set_postfix(
+            step_ms=f"{step_time * 1000.0:.1f}",
+            sps=f"{batch_size / max(step_time, 1e-12):.1f}",
+        )
 
     total_time_sec = time.perf_counter() - t0
 
@@ -244,7 +274,11 @@ def run_host_memory_ceiling(
     model = build_model(model_name, num_classes).to(device)
     optimizer = torch.optim.SGD(model.parameters(), lr=lr)
     criterion = nn.CrossEntropyLoss()
-    scaler = torch.amp.GradScaler(device="cuda", enabled=use_amp)
+
+    scaler = torch.amp.GradScaler(
+        device="cuda",
+        enabled=use_amp,
+    )
 
     model.train()
 
@@ -256,34 +290,17 @@ def run_host_memory_ceiling(
         pin_memory=(device.type == "cuda"),
     )
 
-    for _ in tqdm(range(warmup_steps), desc="warmup(host)", leave=False):
+    warmup_bar = tqdm(
+        range(warmup_steps),
+        desc="warmup(host)",
+        leave=False,
+    )
+    for _ in warmup_bar:
         images = host_images.to(device, non_blocking=(device.type == "cuda"))
         labels = host_labels.to(device, non_blocking=(device.type == "cuda"))
 
         optimizer.zero_grad(set_to_none=True)
-        with torch.amp.autocast(device_type="cuda", enabled=use_amp):
-            logits = model(images)
-            loss = criterion(logits, labels)
-        scaler.scale(loss).backward()
-        scaler.step(optimizer)
-        scaler.update()
-
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-
-    step_times: list[float] = []
-    t0 = time.perf_counter()
-
-
-
-    for _ in tqdm(range(measured_steps), desc="measuring(host)", leave=False):
-        step_start = time.perf_counter()
-
-        images = host_images.to(device, non_blocking=(device.type == "cuda"))
-        labels = host_labels.to(device, non_blocking=(device.type == "cuda"))
-
-        optimizer.zero_grad(set_to_none=True)
-        with torch.amp.autocast(device_type="cuda", enabled=use_amp):
+        with torch.amp.autocast(device_type=device.type, enabled=use_amp):
             logits = model(images)
             loss = criterion(logits, labels)
         scaler.scale(loss).backward()
@@ -293,7 +310,41 @@ def run_host_memory_ceiling(
         if device.type == "cuda":
             torch.cuda.synchronize()
 
-        step_times.append(time.perf_counter() - step_start)
+    step_times: list[float] = []
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+
+    t0 = time.perf_counter()
+
+    measure_bar = tqdm(
+        range(measured_steps),
+        desc="measure(host)",
+        leave=False,
+    )
+    for _ in measure_bar:
+        step_start = time.perf_counter()
+
+        images = host_images.to(device, non_blocking=(device.type == "cuda"))
+        labels = host_labels.to(device, non_blocking=(device.type == "cuda"))
+
+        optimizer.zero_grad(set_to_none=True)
+        with torch.amp.autocast(device_type=device.type, enabled=use_amp):
+            logits = model(images)
+            loss = criterion(logits, labels)
+        scaler.scale(loss).backward()
+        scaler.step(optimizer)
+        scaler.update()
+
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+        step_time = time.perf_counter() - step_start
+        step_times.append(step_time)
+
+        measure_bar.set_postfix(
+            step_ms=f"{step_time * 1000.0:.1f}",
+            sps=f"{batch_size / max(step_time, 1e-12):.1f}",
+        )
 
     total_time_sec = time.perf_counter() - t0
 
@@ -347,18 +398,18 @@ def parse_args() -> argparse.Namespace:
             "vgg16",
         ],
     )
-    parser.add_argument("--batch-size", type=int, default=128)
+    parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--image-size", type=int, default=224)
     parser.add_argument("--num-classes", type=int, default=1000)
     parser.add_argument("--warmup-steps", type=int, default=10)
-    parser.add_argument("--measured-steps", type=int, default=500)
+    parser.add_argument("--measured-steps", type=int, default=50)
     parser.add_argument("--lr", type=float, default=1e-2)
     parser.add_argument(
         "--device",
         type=str,
         default="cuda" if torch.cuda.is_available() else "cpu",
     )
-    parser.add_argument("--no-amp", action="store_true", default=True, help="disable Automatic Mixed Precision (AMP) even if CUDA is available")
+    parser.add_argument("--no-amp", action="store_true")
     parser.add_argument(
         "--summary-csv",
         type=str,
@@ -373,10 +424,6 @@ def main() -> None:
     device = torch.device(args.device)
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("CUDA requested but not available")
-
-    print(f"Using device: {device}")
-    
-    #AMP (Automatic Mixed Precision) can speed up training on supported hardware, but we want the option to disable it for testing / comparison purposes.
 
     use_amp = not args.no_amp and device.type == "cuda"
 
