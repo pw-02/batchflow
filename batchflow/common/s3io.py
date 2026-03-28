@@ -7,6 +7,7 @@ from typing import Any, Iterator, Optional
 from urllib.parse import urlparse
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 
@@ -31,13 +32,18 @@ def parse_s3_uri(uri: str) -> S3Location:
 
 
 @lru_cache(maxsize=8)
-def get_s3_client(region_name: Optional[str] = None):
+def get_s3_client(
+    region_name: Optional[str] = None,
+    max_pool_connections: int = 100
+):
     """
     Reuse boto3 clients. Credentials resolve through the standard AWS provider chain.
     """
+    config = Config(max_pool_connections=max_pool_connections)
+
     if region_name:
-        return boto3.client("s3", region_name=region_name)
-    return boto3.client("s3")
+        return boto3.client("s3", region_name=region_name, config=config)
+    return boto3.client("s3", config=config)
 
 
 def read_s3_bytes(uri: str, *, region_name: Optional[str] = None) -> bytes:
