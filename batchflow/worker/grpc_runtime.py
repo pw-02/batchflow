@@ -296,15 +296,15 @@ class WorkerRuntime:
                 spec = task.batch_spec
                 task_id = task.task_id
 
-                LOGGER.info(
-                    "worker_id=%s materializing task_id=%s batch_id=%s job_id=%s batch_index=%s storage_class=%s",
-                    self.config.worker_id,
-                    task.task_id,
-                    spec.batch_id,
-                    spec.job_id,
-                    spec.batch_index,
-                    task.storage_class,
-                )
+                # LOGGER.info(
+                #     "worker_id=%s materializing task_id=%s batch_id=%s job_id=%s batch_index=%s storage_class=%s",
+                #     self.config.worker_id,
+                #     task.task_id,
+                #     spec.batch_id,
+                #     spec.job_id,
+                #     spec.batch_index,
+                #     task.storage_class,
+                # )
 
                 payload, payload_format = self._materialize_payload(spec)
 

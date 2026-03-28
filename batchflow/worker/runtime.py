@@ -102,15 +102,15 @@ class WorkerRuntime:
                 task = task_state.task
                 spec = task.batch_spec
 
-                LOGGER.info(
-                    "worker_id=%s materializing task_id=%s batch_id=%s job_id=%s batch_index=%s storage_class=%s",
-                    self.config.worker_id,
-                    task.task_id,
-                    spec.batch_id,
-                    spec.job_id,
-                    spec.batch_index,
-                    task.storage_class.value,
-                )
+                # LOGGER.info(
+                #     "worker_id=%s materializing task_id=%s batch_id=%s job_id=%s batch_index=%s storage_class=%s",
+                #     self.config.worker_id,
+                #     task.task_id,
+                #     spec.batch_id,
+                #     spec.job_id,
+                #     spec.batch_index,
+                #     task.storage_class.value,
+                # )
 
                 payload = self._materialize_payload(spec)
 
@@ -151,13 +151,13 @@ class WorkerRuntime:
                     )
                 )
 
-                LOGGER.info(
-                    "worker_id=%s completed task_id=%s batch_id=%s location=%s",
-                    self.config.worker_id,
-                    task.task_id,
-                    spec.batch_id,
-                    location,
-                )
+                # LOGGER.info(
+                #     "worker_id=%s completed task_id=%s batch_id=%s location=%s",
+                #     self.config.worker_id,
+                #     task.task_id,
+                #     spec.batch_id,
+                #     location,
+                # )
 
                 self.cache_store.cleanup_expired_transient()
 
