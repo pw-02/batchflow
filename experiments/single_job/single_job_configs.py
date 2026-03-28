@@ -273,6 +273,42 @@ def _single_job_batchflow_worker_sweep() -> SingleJobExperimentBundle:
             ),
         ),
     )
+
+def batchflow_single_job_single_machine_worker_sweep() -> SingleJobExperimentBundle:
+    cfg = replace(
+        _base_config(),
+        selected_systems=("batchflow",),
+        num_steps=500,
+        warmup_steps=10,
+        batch_size=128,
+    )
+
+    run_specs: list[SingleJobRunSpec] = []
+
+    for model_name in CEILING_MODEL_NAMES:
+        transform_name = MODEL_TRANSFORM_MAP[model_name]
+        for worker_count in (4 ,8, 16, 32, 48):
+            run_name = f"batchflow_{model_name}_{transform_name}_w{worker_count}"
+            run_specs.append(
+                SingleJobRunSpec(
+                    run_name=run_name,
+                    job_spec=JobSpec(
+                        job_name=run_name,
+                        system="batchflow",
+                        compute_mode="real_model",
+                        model_name=model_name,
+                    ),
+                    transform_name=transform_name,
+                    batchflow_worker_count=worker_count,
+                )
+            )
+
+    return SingleJobExperimentBundle(
+        name="batchflow_single_job_single_machine_worker_sweep",
+        config=cfg,
+        run_specs=tuple(run_specs),
+    )
+
 def pytorch_single_job_single_machine_worker_sweep() -> SingleJobExperimentBundle:
     cfg = replace(
         _base_config(),
