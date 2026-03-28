@@ -362,7 +362,6 @@ def _run_bundle(
             runtime, num_classes = build_single_job_batchflow_runtime(
                 config,
                 worker_count=run_spec.batchflow_worker_count,
-                transform_name=transform_name,
             )
             try:
                 result = run_batchflow_single_job(
