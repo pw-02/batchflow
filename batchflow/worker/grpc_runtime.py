@@ -361,14 +361,14 @@ class WorkerRuntime:
                     },
                 )
 
-                LOGGER.info(
-                    "worker_id=%s completed task_id=%s batch_id=%s fetch_key=%s payload_format=%s",
-                    self.config.worker_id,
-                    task.task_id,
-                    spec.batch_id,
-                    fetch_key,
-                    payload_format,
-                )
+                # LOGGER.info(
+                #     "worker_id=%s completed task_id=%s batch_id=%s fetch_key=%s payload_format=%s",
+                #     self.config.worker_id,
+                #     task.task_id,
+                #     spec.batch_id,
+                #     fetch_key,
+                #     payload_format,
+                # )
 
                 self.cache_store.cleanup_expired_transient()
 
