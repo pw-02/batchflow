@@ -353,6 +353,7 @@ def pytorch_single_job_single_machine_worker_sweep() -> SingleJobExperimentBundl
 def experiment_registry() -> dict[str, SingleJobExperimentBundle]:
     bundles = [
             pytorch_single_job_single_machine_worker_sweep(),
+            batchflow_single_job_single_machine_worker_sweep()
             # _single_job_baselines(),
             # _single_job_pytorch_worker_sweep(),
             # _single_job_batchflow_worker_sweep(),
