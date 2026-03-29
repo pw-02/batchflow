@@ -30,7 +30,8 @@ def _base_workload(*,
                    transform_name: str, 
                    dataset_name: str = "cifar10-s3", 
                    dataset_uri: str = "s3://sdl-cifar10", 
-                   split: str = "train") -> WorkloadConfig:
+                   split: str = "train",
+                   num_steps: int = 500) -> WorkloadConfig:
     
     return WorkloadConfig(
         dataset_name=dataset_name,
@@ -41,7 +42,7 @@ def _base_workload(*,
         model_name=model_name,
         transform_name=transform_name,
         batch_size=128,
-        num_steps=500,
+        num_steps=num_steps,
         warmup_steps=10,
         learning_rate=1e-3,
         seed=123,
@@ -126,7 +127,8 @@ def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRu
         transform_name=transform_name,
         dataset_name=dataset_name,
         dataset_uri=dataset_uri,
-        split=split
+        split=split,
+        num_steps=200,
     )
     execution = _base_execution()
     worker_sweep = [32]
@@ -148,7 +150,7 @@ def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRu
                 ),
             )
         )
-        
+
         runs.append(
             SingleJobRunSpec(
                 run_name=pytorch_run_name,
