@@ -318,7 +318,7 @@ def main() -> None:
                 model_name="resnet18",
             ),
             transform_name="imagenet_train",
-            batchflow_worker_count=4,
+            batchflow_worker_count=48,
             # scheduler_mode="trainer_feedback",
             trainer_feedback_weight=100.0,
         ),
