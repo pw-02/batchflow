@@ -43,7 +43,7 @@ class BatchflowOnlyRunSpec:
     transform_name: str | None = None
     batchflow_worker_count: int = 1
     scheduler_mode: str = "planner_adaptive"   # "fifo_static" | "planner_adaptive" | "trainer_feedback"
-    trainer_feedback_weight: float = 100.0
+
 
 
 @dataclass(frozen=True)
@@ -115,7 +115,6 @@ def build_batchflow_only_runtime_mp(
     worker_count: int,
     transform_name: str,
     scheduler_mode: str,
-    trainer_feedback_weight: float,
 ) -> tuple[BatchflowOnlyRuntime, int]:
     cache_root = config.tmp_dir / f"batchflow_only_cache_{time.strftime('%Y%m%d_%H%M%S')}"
     if cache_root.exists():
@@ -146,7 +145,6 @@ def build_batchflow_only_runtime_mp(
             reusable_cost_threshold=8.0,
             ready_ahead_target=getattr(config, "scheduler_ready_ahead_target", 8),
             scheduling_mode=scheduler_mode,
-            # trainer_feedback_weight=trainer_feedback_weight,
         )
     )
     planner_service = PlannerService(
@@ -279,7 +277,7 @@ def run_batchflow_only_single_job(
         "batchflow_worker_count": run_spec.batchflow_worker_count,
         "transform_name": transform_name,
         "scheduler_mode": run_spec.scheduler_mode,
-        "trainer_feedback_weight": run_spec.trainer_feedback_weight,
+        "trainer_feedback_weight": 100.0,   # run_spec.trainer_feedback_weight,
         "device": str(device),
         "use_amp": int(use_amp),
         "worker_launch_mode": "multiprocessing",
@@ -358,9 +356,9 @@ def main() -> None:
                 model_name="resnet18",
             ),
             transform_name="imagenet_train",
-            batchflow_worker_count=4,
+            batchflow_worker_count=32,
             scheduler_mode="planner_adaptive",
-            trainer_feedback_weight=100.0,
+
         )
     ]
 
@@ -393,7 +391,7 @@ def main() -> None:
             worker_count=run_spec.batchflow_worker_count,
             transform_name=transform_name,
             scheduler_mode=run_spec.scheduler_mode,
-            trainer_feedback_weight=run_spec.trainer_feedback_weight,
+
         )
         try:
             result = run_batchflow_only_single_job(
