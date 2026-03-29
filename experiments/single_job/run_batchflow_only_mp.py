@@ -146,7 +146,7 @@ def build_batchflow_only_runtime_mp(
             reusable_cost_threshold=8.0,
             ready_ahead_target=getattr(config, "scheduler_ready_ahead_target", 8),
             scheduling_mode=scheduler_mode,
-            trainer_feedback_weight=trainer_feedback_weight,
+            # trainer_feedback_weight=trainer_feedback_weight,
         )
     )
     planner_service = PlannerService(
