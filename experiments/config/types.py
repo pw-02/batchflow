@@ -57,8 +57,13 @@ class PytorchSystemConfig:
 
 @dataclass(frozen=True)
 class BatchflowSystemConfig:
+    
+    planner_host: str = "127.0.0.1"
+    planner_port: int = 50051
     planner_grpc_max_workers: int = 8
     planner_lookahead_default: int = 64
+
+    # Scheduler parameters
     scheduler_mode: str = "planner_adaptive"
     scheduler_lookahead_candidate_window: int = 64
     scheduler_reusable_reuse_threshold: float = 1.0
@@ -66,6 +71,7 @@ class BatchflowSystemConfig:
     scheduler_ready_ahead_target: int = 8
     scheduling_trainer_feedback_weight: float = 0.5
 
+    # Torch Dataset parameters
     torch_dataset_prefetch_batches: int = 8
     torch_dataset_request_poll_interval_seconds: float = 0.05
     torch_dataset_fetch_timeout_seconds: float = 30.0
@@ -73,9 +79,9 @@ class BatchflowSystemConfig:
     torch_dataset_queue_get_timeout_seconds: float = 0.5
     torch_dataset_pin_memory: bool = True if torch.cuda.is_available() else False
 
-    planner_host: str = "127.0.0.1"
-    planner_port: int = 50051
 
+
+    #worker parameters
     worker_count: int = 1
     worker_launch_mode: str = "process"
     worker_fetch_ports_start: int = 60061
