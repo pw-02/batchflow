@@ -135,7 +135,7 @@ def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRu
 
     for worker_count in worker_sweep:
         batchflow_run_name = f"batchflow_{model_name}_w{worker_count}_process"
-        pytorch_run_name = f"pytorch_{model_name}_nw{worker_count}"
+        pytorch_run_name = f"pytorch_{model_name}_nw{worker_count}_process"
 
         runs.append(
             SingleJobRunSpec(
