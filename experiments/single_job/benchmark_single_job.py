@@ -579,6 +579,7 @@ def main() -> None:
     registry = experiment_registry()
 
     selected_experiments = [
+        "pytorch_single_job_single_48_workers",
         "batchflow_single_job_single_48_workers",
     ]
 
