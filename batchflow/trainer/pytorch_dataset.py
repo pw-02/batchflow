@@ -89,7 +89,7 @@ class BatchFlowTorchConfig:
     queue_get_timeout_seconds: float = 0.5
 
     # NEW: pin tensors in CPU memory before returning batch
-    pin_memory: bool =  False
+    pin_memory: bool =  True
 
 
 class PlannerGrpcClient:

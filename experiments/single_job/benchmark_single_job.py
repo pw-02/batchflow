@@ -597,9 +597,6 @@ def main() -> None:
     for experiment_name in selected_experiments:
         bundle = registry[experiment_name]
 
-        # Optional: force worker launch mode here for scratch testing.
-        # bundle = replace(bundle, config=replace(bundle.config, worker_launch_mode="process"))
-
         _run_bundle(
             bundle=bundle,
             writers=writers,
