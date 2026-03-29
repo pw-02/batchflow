@@ -1,16 +1,18 @@
 from __future__ import annotations
+
 import logging
+import multiprocessing as mp
 import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from unittest import loader
+
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
-from batchflow.baselines.pytorch_s3_dataset import S3ImageFolderDataset
 
+from batchflow.baselines.pytorch_s3_dataset import S3ImageFolderDataset
 from batchflow.planner.batch_planner import RollingBatchPlanner
 from batchflow.planner.grpc_service import serve_grpc
 from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
@@ -20,14 +22,18 @@ from batchflow.planner.store import PlannerStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
 from batchflow.worker.grpc_runtime import make_default_worker
 
+from experiments.common.io import ExperimentCsvWriters
 from experiments.common.job_types import JobSpec
 from experiments.common.model_zoo import build_model
 from experiments.common.runner_core import run_training_loop, set_seed, resolve_device_and_amp
-from experiments.common.io import ExperimentCsvWriters
-from experiments.single_job.single_job_configs import experiment_registry, SingleJobExperimentBundle, SingleJobRunSpec
-
+from experiments.single_job.single_job_configs import (
+    experiment_registry,
+    SingleJobExperimentBundle,
+    SingleJobRunSpec,
+)
 
 LOGGER = logging.getLogger("batchflow.experiments.compare_single_job")
+
 
 def _effective_transform_name(config: Any, run_spec: SingleJobRunSpec) -> str:
     return run_spec.transform_name or config.transform_name
@@ -39,39 +45,130 @@ class SingleJobRunResult:
     summary_row: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class WorkerProcessConfig:
+    planner_addr: str
+    cache_root: str
+    worker_id: str
+    fetch_host: str
+    fetch_port: int
+    transform_name: str
+    simulated_processing_delay_ms: float
+    enable_simulated_delay: bool
+    records_per_second: float
+    s3_threads: int
+    decode_transform_threads: int
+    poll_interval_seconds: float
+    transient_storage_backend: str
+
+
+@dataclass
+class WorkerProcessHandle:
+    process: mp.Process
+    stop_event: Any
+    worker_id: str
+    fetch_port: int
+
+
 @dataclass
 class SingleJobBatchFlowRuntime:
     planner_service: PlannerService
     planner_server: Any
     workers: list[Any]
+    worker_processes: list[WorkerProcessHandle]
     store: PlannerStore
     cache_root: Path
+    worker_launch_mode: str
 
     def shutdown(self) -> None:
-        for worker in self.workers:
-            try:
-                worker.stop()
-            except Exception:
-                pass
+        if self.worker_launch_mode == "process":
+            for handle in self.worker_processes:
+                try:
+                    handle.stop_event.set()
+                except Exception:
+                    LOGGER.exception("failed to signal worker stop worker_id=%s", handle.worker_id)
+
+            for handle in self.worker_processes:
+                try:
+                    handle.process.join(timeout=10.0)
+                    if handle.process.is_alive():
+                        LOGGER.warning(
+                            "terminating worker process worker_id=%s pid=%s",
+                            handle.worker_id,
+                            handle.process.pid,
+                        )
+                        handle.process.terminate()
+                        handle.process.join(timeout=5.0)
+                except Exception:
+                    LOGGER.exception("failed to stop worker process worker_id=%s", handle.worker_id)
+        else:
+            for worker in self.workers:
+                try:
+                    worker.stop()
+                except Exception:
+                    LOGGER.exception("failed to stop in-process worker")
 
         try:
             self.planner_service.shutdown()
         except Exception:
-            pass
+            LOGGER.exception("failed to shutdown planner service")
 
         try:
             self.planner_server.stop(0)
         except Exception:
-            pass
+            LOGGER.exception("failed to stop planner server")
 
         if self.cache_root.exists():
             shutil.rmtree(self.cache_root, ignore_errors=True)
+
+
+def worker_process_main(
+    cfg: WorkerProcessConfig,
+    stop_event: Any,
+) -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
+
+    worker = make_default_worker(
+        planner_addr=cfg.planner_addr,
+        cache_root=cfg.cache_root,
+        worker_id=cfg.worker_id,
+        fetch_host=cfg.fetch_host,
+        fetch_port=cfg.fetch_port,
+        transform_name=cfg.transform_name,
+        simulated_processing_delay_ms=cfg.simulated_processing_delay_ms,
+        enable_simulated_delay=cfg.enable_simulated_delay,
+        records_per_second=cfg.records_per_second,
+        s3_threads=cfg.s3_threads,
+        decode_transform_threads=cfg.decode_transform_threads,
+        poll_interval_seconds=cfg.poll_interval_seconds,
+        transient_storage_backend=cfg.transient_storage_backend,
+    )
+
+    LOGGER.info(
+        "starting worker process worker_id=%s fetch_port=%s",
+        cfg.worker_id,
+        cfg.fetch_port,
+    )
+
+    try:
+        worker.start()
+        while not stop_event.is_set():
+            time.sleep(0.25)
+    finally:
+        try:
+            worker.stop()
+        except Exception:
+            LOGGER.exception("failed to stop worker process worker_id=%s", cfg.worker_id)
 
 
 def build_single_job_batchflow_runtime(
     config: Any,
     *,
     worker_count: int,
+    transform_name: str,
 ) -> tuple[SingleJobBatchFlowRuntime, int]:
     cache_root = config.tmp_dir / f"single_job_cache_{time.strftime('%Y%m%d_%H%M%S')}"
     if cache_root.exists():
@@ -85,7 +182,7 @@ def build_single_job_batchflow_runtime(
         split=config.split,
         region_name=config.region_name,
         extra_sample_metadata={
-            "transform_name": config.transform_name,
+            "transform_name": transform_name,
             "simulated_processing_delay_ms": str(config.simulated_processing_delay_ms),
         },
     )
@@ -102,8 +199,8 @@ def build_single_job_batchflow_runtime(
             reusable_reuse_threshold=1.0,
             reusable_cost_threshold=8.0,
             ready_ahead_target=getattr(config, "scheduler_ready_ahead_target", 8),
-            scheduling_mode="fifo_static",  # "fifo_static" | "planner_adaptive" | "trainer_feedback"
-            trainer_feedback_weight=100.0,
+            scheduling_mode=getattr(config, "scheduler_mode", "fifo_static"),
+            trainer_feedback_weight=getattr(config, "trainer_feedback_weight", 100.0),
         )
     )
 
@@ -113,7 +210,7 @@ def build_single_job_batchflow_runtime(
         scheduler=scheduler,
     )
     planner_service.register_dataset(manifest)
-    
+
     planner_server = serve_grpc(
         planner_service,
         host="127.0.0.1",
@@ -121,38 +218,86 @@ def build_single_job_batchflow_runtime(
         max_workers=8,
     )
 
-    workers = []
-    for i in range(worker_count):
-        worker = make_default_worker(
-            planner_addr=config.planner_addr,
-            cache_root=str(cache_root),
-            worker_id=f"single-worker-{i}",
-            fetch_host="127.0.0.1",
-            fetch_port=config.batchflow_worker_fetch_ports_start + i,
-            transform_name=config.transform_name,
-            simulated_processing_delay_ms=config.simulated_processing_delay_ms,
-            enable_simulated_delay=False,
-            records_per_second=0.0,
-            s3_threads=config.batchflow_s3_threads,
-            decode_transform_threads=config.batchflow_decode_transform_threads,
-            poll_interval_seconds=config.batchflow_worker_poll_interval_seconds,
-            transient_storage_backend=config.transient_storage_backend,
-        )
-        workers.append(worker)
+    worker_launch_mode = getattr(config, "worker_launch_mode", "thread")
 
-    for worker in workers:
-        worker.start()
+    workers: list[Any] = []
+    worker_processes: list[WorkerProcessHandle] = []
 
-    time.sleep(0.5)
+    if worker_launch_mode == "process":
+        ctx = mp.get_context("spawn")
+
+        for i in range(worker_count):
+            worker_id = f"single-worker-{i}"
+            fetch_port = config.batchflow_worker_fetch_ports_start + i
+            stop_event = ctx.Event()
+
+            proc_cfg = WorkerProcessConfig(
+                planner_addr=config.planner_addr,
+                cache_root=str(cache_root),
+                worker_id=worker_id,
+                fetch_host="127.0.0.1",
+                fetch_port=fetch_port,
+                transform_name=transform_name,
+                simulated_processing_delay_ms=config.simulated_processing_delay_ms,
+                enable_simulated_delay=False,
+                records_per_second=0.0,
+                s3_threads=config.batchflow_s3_threads,
+                decode_transform_threads=config.batchflow_decode_transform_threads,
+                poll_interval_seconds=config.batchflow_worker_poll_interval_seconds,
+                transient_storage_backend=config.transient_storage_backend,
+            )
+
+            proc = ctx.Process(
+                target=worker_process_main,
+                args=(proc_cfg, stop_event),
+                daemon=False,
+                name=worker_id,
+            )
+            proc.start()
+
+            worker_processes.append(
+                WorkerProcessHandle(
+                    process=proc,
+                    stop_event=stop_event,
+                    worker_id=worker_id,
+                    fetch_port=fetch_port,
+                )
+            )
+    else:
+        for i in range(worker_count):
+            worker = make_default_worker(
+                planner_addr=config.planner_addr,
+                cache_root=str(cache_root),
+                worker_id=f"single-worker-{i}",
+                fetch_host="127.0.0.1",
+                fetch_port=config.batchflow_worker_fetch_ports_start + i,
+                transform_name=transform_name,
+                simulated_processing_delay_ms=config.simulated_processing_delay_ms,
+                enable_simulated_delay=False,
+                records_per_second=0.0,
+                s3_threads=config.batchflow_s3_threads,
+                decode_transform_threads=config.batchflow_decode_transform_threads,
+                poll_interval_seconds=config.batchflow_worker_poll_interval_seconds,
+                transient_storage_backend=config.transient_storage_backend,
+            )
+            workers.append(worker)
+
+        for worker in workers:
+            worker.start()
+
+    time.sleep(1.0 if worker_launch_mode == "process" else 0.5)
 
     runtime = SingleJobBatchFlowRuntime(
         planner_service=planner_service,
         planner_server=planner_server,
         workers=workers,
+        worker_processes=worker_processes,
         store=store,
         cache_root=cache_root,
+        worker_launch_mode=worker_launch_mode,
     )
     return runtime, num_classes
+
 
 def run_pytorch_single_job(
     *,
@@ -233,8 +378,11 @@ def run_pytorch_single_job(
         extra_summary=extra,
         device=device,
         use_amp=use_amp,
+        show_progress=True,
+        progress_desc=job_spec.job_name,
     )
     return SingleJobRunResult(step_rows=step_rows, summary_row=summary)
+
 
 def run_batchflow_single_job(
     *,
@@ -299,15 +447,8 @@ def run_batchflow_single_job(
         "transform_name": transform_name,
         "device": str(device),
         "use_amp": int(use_amp),
+        "worker_launch_mode": getattr(config, "worker_launch_mode", "process"),
     }
-
-    # loader = DataLoader(
-    #     dataset,
-    #     batch_size=None,
-    #     num_workers=extra["pytorch_num_workers"],
-    #     pin_memory=(device.type == "cuda"),
-    # )
-
 
     step_rows, summary = run_training_loop(
         mode=job_spec.job_name,
@@ -321,6 +462,8 @@ def run_batchflow_single_job(
         extra_summary=extra,
         device=device,
         use_amp=use_amp,
+        show_progress=True,
+        progress_desc=job_spec.job_name,
     )
 
     return SingleJobRunResult(step_rows=step_rows, summary_row=summary)
@@ -335,10 +478,7 @@ def _run_bundle(
 ) -> None:
     config = bundle.config
 
-    LOGGER.info(
-        "starting single-job experiment=%s",
-        bundle.name,
-    )
+    LOGGER.info("starting single-job experiment=%s", bundle.name)
 
     for run_spec in bundle.run_specs:
         result = None
@@ -371,6 +511,7 @@ def _run_bundle(
             runtime, num_classes = build_single_job_batchflow_runtime(
                 config,
                 worker_count=run_spec.batchflow_worker_count,
+                transform_name=transform_name,
             )
             try:
                 result = run_batchflow_single_job(
@@ -405,20 +546,22 @@ def _run_bundle(
         writers.log_summary_row(summary)
         writers.flush()
 
-        #print summary in a human-readable way to console
-
-        LOGGER.info(
-            "finished run: experiment=%s run=%s",
-            bundle.name,
-            run_spec.run_name,
-        )
-
-        #print summary in a human-readable way to console
+        LOGGER.info("finished run: experiment=%s run=%s", bundle.name, run_spec.run_name)
         LOGGER.info(
             "summary for experiment=%s run=%s: %s",
             bundle.name,
             run_spec.run_name,
-            ", ".join(f"{k}={v}" for k, v in summary.items() if k not in {"run_id", "run_timestamp", "experiment_name", "experiment_config_name", "selected_systems"}),
+            ", ".join(
+                f"{k}={v}"
+                for k, v in summary.items()
+                if k not in {
+                    "run_id",
+                    "run_timestamp",
+                    "experiment_name",
+                    "experiment_config_name",
+                    "selected_systems",
+                }
+            ),
         )
 
     writers.flush()
@@ -426,6 +569,8 @@ def _run_bundle(
 
 
 def main() -> None:
+    mp.freeze_support()
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
@@ -434,8 +579,6 @@ def main() -> None:
     registry = experiment_registry()
 
     selected_experiments = [
-        # "pytorch_single_job_single_machine_worker_sweep",
-        # "batchflow_single_job_single_machine_worker_sweep"
         "batchflow_single_job_single_48_workers",
     ]
 
@@ -453,6 +596,10 @@ def main() -> None:
 
     for experiment_name in selected_experiments:
         bundle = registry[experiment_name]
+
+        # Optional: force worker launch mode here for scratch testing.
+        # bundle = replace(bundle, config=replace(bundle.config, worker_launch_mode="process"))
+
         _run_bundle(
             bundle=bundle,
             writers=writers,

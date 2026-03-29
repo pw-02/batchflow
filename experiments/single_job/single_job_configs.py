@@ -120,6 +120,7 @@ def _base_config() -> SingleJobExperimentConfig:
         transient_storage_backend="memory",
         scheduler_ready_ahead_target=8,
         selected_systems=("pytorch", "batchflow"),
+        worker_launch_mode="process",
     )
 
 
@@ -356,6 +357,8 @@ def batchflow_single_job_single_48_workers()-> SingleJobExperimentBundle:
         num_steps=200,
         warmup_steps=10,
         batch_size=128,
+        worker_launch_mode="process",
+
     )
 
     run_name = f"batchflow_resnet18_light_aug_w48"
