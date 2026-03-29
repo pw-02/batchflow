@@ -50,8 +50,8 @@ class BatchflowSystemConfig:
     trainer_feedback_weight: float = 0.5
 
     batchflow_worker_fetch_ports_start: int = 60061
-    batchflow_s3_threads: int = 2
-    batchflow_decode_transform_threads: int = 2
+    batchflow_s3_threads: int = 4
+    batchflow_decode_transform_threads: int = 4
     batchflow_worker_poll_interval_seconds: float = 0.02
     transient_storage_backend: str = "memory"
 
