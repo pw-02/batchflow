@@ -200,7 +200,6 @@ def build_single_job_batchflow_runtime(
             reusable_cost_threshold=8.0,
             ready_ahead_target=getattr(config, "scheduler_ready_ahead_target", 8),
             scheduling_mode=getattr(config, "scheduler_mode", "fifo_static"),
-            trainer_feedback_weight=getattr(config, "trainer_feedback_weight", 100.0),
         )
     )
 
