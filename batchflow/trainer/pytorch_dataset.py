@@ -18,6 +18,7 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.trainer.pytorch")
 
+
 @dataclass
 class TrainerRuntimeFeedbackState:
     data_bottleneck_percent: float = 0.0
@@ -58,7 +59,8 @@ class ThreadSafeTrainerRuntimeFeedback:
                 avg_compute_time_sec=self._state.avg_compute_time_sec,
                 avg_planner_wait_total_time_sec=self._state.avg_planner_wait_total_time_sec,
                 avg_planner_pending_polls=self._state.avg_planner_pending_polls,
-            )   
+            )
+
 
 @dataclass
 class BatchFlowTorchConfig:
@@ -85,6 +87,9 @@ class BatchFlowTorchConfig:
     planner_timeout_seconds: Optional[float] = None
     prefetch_batches: int = 4
     queue_get_timeout_seconds: float = 0.5
+
+    # NEW: pin tensors in CPU memory before returning batch
+    pin_memory: bool =  True
 
 
 class PlannerGrpcClient:
@@ -304,6 +309,18 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def pin_memory_batch(obj: Any) -> Any:
+    if torch.is_tensor(obj):
+        return obj.pin_memory()
+    if isinstance(obj, dict):
+        return {k: pin_memory_batch(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [pin_memory_batch(v) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(pin_memory_batch(v) for v in obj)
+    return obj
+
+
 @dataclass
 class _BatchItem:
     batch: dict[str, Any]
@@ -317,6 +334,7 @@ class _ErrorItem:
 @dataclass
 class _EndItem:
     pass
+
 
 class _PrefetchWorker:
     def __init__(
@@ -440,7 +458,7 @@ class _PrefetchWorker:
                         runtime_feedback=feedback_snapshot,
                         timeout_seconds=cfg.planner_timeout_seconds,
                     )
-                    
+
                     planner_rpc_time_sec_total += time.perf_counter() - planner_rpc_start
 
                     if next_resp.done:
@@ -499,6 +517,9 @@ class _PrefetchWorker:
                 fetch_time_sec = time.perf_counter() - fetch_start
 
                 batch = self._decode_payload(payload, payload_format)
+
+                if cfg.pin_memory:
+                    batch = pin_memory_batch(batch)
 
                 batch_index = next_resp.batch_index if next_resp.has_batch_index else -1
                 batch["batch_id"] = handle.batch_id
