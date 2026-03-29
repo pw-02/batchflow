@@ -388,7 +388,7 @@ def pytorch_single_job_single_48_workers()-> SingleJobExperimentBundle:
         num_steps=200,
         warmup_steps=10,
         batch_size=128,
-        worker_launch_mode="process",
+        worker_launch_mode="thread",
     )
 
     run_name = f"pytorch_resnet18_light_aug_nw48_persist"
