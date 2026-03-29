@@ -116,8 +116,8 @@ def batchflow_single_job_single_machine_worker_sweep(
 def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
     runs: list[SingleJobRunSpec] = []
 
-    dataset_name = "imagenet-s3"
-    dataset_uri = "s3://imagenet1k-sdl"
+    # dataset_name = "imagenet-s3"
+    # dataset_uri = "s3://imagenet1k-sdl"
     split = "train"
     model_name = "resnet18"
     transform_name = MODEL_TRANSFORM_MAP[model_name]
@@ -125,8 +125,8 @@ def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRu
     workload = _base_workload(
         model_name=model_name, 
         transform_name=transform_name,
-        dataset_name=dataset_name,
-        dataset_uri=dataset_uri,
+        # dataset_name=dataset_name,
+        # dataset_uri=dataset_uri,
         split=split,
         num_steps=200,
     )
