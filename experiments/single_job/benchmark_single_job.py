@@ -292,7 +292,7 @@ def run_batchflow_single_job(
         "job_name": job_spec.job_name,
         "compute_mode": job_spec.compute_mode,
         "model_name": job_spec.model_name,
-        "pytorch_num_workers": 0,
+        "pytorch_num_workers": 1,
         "pytorch_persistent_workers": 0,
         "batchflow_worker_count": worker_count,
         "transform_name": transform_name,
@@ -300,9 +300,21 @@ def run_batchflow_single_job(
         "use_amp": int(use_amp),
     }
 
+    loader = DataLoader(
+        dataset,
+        batch_size=config.batch_size,
+        shuffle=True,
+        num_workers=extra["pytorch_num_workers"],
+        persistent_workers=(
+            extra["pytorch_persistent_workers"] if extra["pytorch_num_workers"] > 0 else False
+        ),
+        pin_memory=(device.type == "cuda"),
+    )
+
+
     step_rows, summary = run_training_loop(
         mode=job_spec.job_name,
-        batch_iter=dataset,
+        batch_iter=loader,
         model=model,
         optimizer=optimizer,
         criterion=criterion,
