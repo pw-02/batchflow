@@ -284,7 +284,8 @@ def build_single_job_batchflow_runtime(
         for worker in workers:
             worker.start()
 
-    time.sleep(1.0 if worker_launch_mode == "process" else 0.5)
+    print(f"launched {worker_count} workers with launch mode={worker_launch_mode}, waiting for them to be ready...")
+    time.sleep(30 if worker_launch_mode == "process" else 2)
 
     runtime = SingleJobBatchFlowRuntime(
         planner_service=planner_service,
@@ -578,7 +579,8 @@ def main() -> None:
     registry = experiment_registry()
 
     selected_experiments = [
-        "batchflow_single_job_single_48_workers",
+        "pytorch_single_job_single",
+        # "batchflow_single_job_single_48_workers",
     ]
 
     out_dir = Path("results") / "compare_single_job"
