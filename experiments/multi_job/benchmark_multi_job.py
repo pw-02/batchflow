@@ -8,9 +8,8 @@ from pathlib import Path
 from experiments.common.io import ExperimentCsvWriters
 from experiments.multi_job.configs import (
     batchflow_multi_job_fast_slow_pair,
-    batchflow_multi_job_mixed_models_sweep,
     pytorch_multi_job_fast_slow_pair,
-    pytorch_multi_job_mixed_models_sweep,
+    pytorch_multi_job_four_gpu_example,
 )
 from experiments.runners.batchflow_multi_job_runner import run_batchflow_multi_job
 from experiments.runners.pytorch_multi_job_runner import run_pytorch_multi_job
@@ -28,14 +27,21 @@ def main() -> None:
 
     run_specs = [
         *pytorch_multi_job_fast_slow_pair(),
-        *batchflow_multi_job_fast_slow_pair(worker_launch_mode="thread", scheduler_mode="fifo_static"),
-        *batchflow_multi_job_fast_slow_pair(worker_launch_mode="thread", scheduler_mode="planner_adaptive"),
-        *batchflow_multi_job_fast_slow_pair(worker_launch_mode="thread", scheduler_mode="trainer_feedback"),
+        *batchflow_multi_job_fast_slow_pair(
+            worker_launch_mode="thread",
+            scheduler_mode="fifo_static",
+        ),
+        *batchflow_multi_job_fast_slow_pair(
+            worker_launch_mode="thread",
+            scheduler_mode="planner_adaptive",
+        ),
+        *batchflow_multi_job_fast_slow_pair(
+            worker_launch_mode="thread",
+            scheduler_mode="trainer_feedback",
+        ),
 
-        # Optional larger sweep:
-        # *pytorch_multi_job_mixed_models_sweep(),
-        # *batchflow_multi_job_mixed_models_sweep(worker_launch_mode="thread"),
-        # *batchflow_multi_job_mixed_models_sweep(worker_launch_mode="process"),
+        # Example 4-GPU PyTorch placement run
+        # *pytorch_multi_job_four_gpu_example(),
     ]
 
     out_dir = Path("results") / "benchmark_multi_job"
@@ -55,14 +61,14 @@ def main() -> None:
 
         if spec.system_name == "pytorch":
             result = run_pytorch_multi_job(
-                workloads=spec.workloads,
+                job_specs=spec.job_specs,
                 execution=spec.execution,
                 system=spec.system,
                 run_name=spec.run_name,
             )
         elif spec.system_name == "batchflow":
             result = run_batchflow_multi_job(
-                workloads=spec.workloads,
+                job_specs=spec.job_specs,
                 execution=spec.execution,
                 system=spec.system,
                 run_name=spec.run_name,
@@ -88,9 +94,10 @@ def main() -> None:
             writers.flush()
 
             LOGGER.info(
-                "finished job=%s samples_per_sec=%s",
+                "finished job=%s samples_per_sec=%s assigned_device=%s",
                 job_name,
                 summary.get("samples_per_sec"),
+                summary.get("assigned_device"),
             )
 
     writers.close()

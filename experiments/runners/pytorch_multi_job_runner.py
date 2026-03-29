@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import torch
@@ -48,16 +48,23 @@ class JobThread(threading.Thread):
 
 def _run_one_pytorch_job(
     *,
-    workload,
+    job_spec,
     execution,
     system,
     run_name: str,
     job_idx: int,
     pretrained: bool = False,
 ) -> JobRunResult:
-    set_seed(workload.seed)
+    workload = job_spec.workload
 
-    device, use_amp = resolve_device_and_amp(execution)
+    job_execution = replace(
+        execution,
+        device=(job_spec.device if job_spec.device is not None else execution.device),
+        use_amp=(job_spec.use_amp if job_spec.use_amp is not None else execution.use_amp),
+    )
+
+    set_seed(workload.seed)
+    device, use_amp = resolve_device_and_amp(job_execution)
 
     dataset = S3ImageFolderDataset(
         dataset_id=workload.dataset_name,
@@ -108,6 +115,8 @@ def _run_one_pytorch_job(
             "pytorch_num_workers": system.num_workers,
             "pytorch_persistent_workers": int(system.persistent_workers),
             "batchflow_worker_count": 0,
+            "assigned_device": str(device),
+            "assigned_use_amp": int(use_amp),
         },
         device=device,
         use_amp=use_amp,
@@ -119,20 +128,22 @@ def _run_one_pytorch_job(
 
 def run_pytorch_multi_job(
     *,
-    workloads: tuple[Any, ...],
+    job_specs: tuple[Any, ...],
     execution: Any,
     system: Any,
     run_name: str,
 ) -> MultiJobRunResult:
     threads: list[JobThread] = []
 
-    for job_idx, workload in enumerate(workloads):
+    for job_idx, job_spec in enumerate(job_specs):
+        workload = job_spec.workload
         job_run_name = f"{run_name}_job{job_idx}_{workload.model_name}"
+
         th = JobThread(
             name=job_run_name,
             target=_run_one_pytorch_job,
             kwargs={
-                "workload": workload,
+                "job_spec": job_spec,
                 "execution": execution,
                 "system": system,
                 "run_name": job_run_name,

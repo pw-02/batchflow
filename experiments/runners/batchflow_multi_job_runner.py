@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import torch
@@ -47,9 +47,40 @@ class JobThread(threading.Thread):
             self.error = exc
 
 
+def _validate_shared_batchflow_runtime_assumptions(job_specs: tuple[Any, ...]) -> None:
+    if not job_specs:
+        return
+
+    first = job_specs[0].workload
+    shared_transform = first.transform_name
+    shared_dataset_name = first.dataset_name
+    shared_dataset_version = first.dataset_version
+    shared_dataset_uri = first.dataset_uri
+    shared_split = first.split
+    shared_region = first.region_name
+
+    for idx, js in enumerate(job_specs[1:], start=1):
+        w = js.workload
+        if w.transform_name != shared_transform:
+            raise ValueError(
+                f"current batchflow_multi_job_runner expects one shared transform per run; "
+                f"job 0 transform={shared_transform}, job {idx} transform={w.transform_name}"
+            )
+        if (
+            w.dataset_name != shared_dataset_name
+            or w.dataset_version != shared_dataset_version
+            or w.dataset_uri != shared_dataset_uri
+            or w.split != shared_split
+            or w.region_name != shared_region
+        ):
+            raise ValueError(
+                "current batchflow_multi_job_runner expects one shared dataset source per run"
+            )
+
+
 def _run_one_batchflow_job(
     *,
-    workload,
+    job_spec,
     execution,
     system,
     run_name: str,
@@ -57,9 +88,16 @@ def _run_one_batchflow_job(
     num_classes: int,
     planner_addr: str,
 ) -> JobRunResult:
-    set_seed(workload.seed)
+    workload = job_spec.workload
 
-    device, use_amp = resolve_device_and_amp(execution)
+    job_execution = replace(
+        execution,
+        device=(job_spec.device if job_spec.device is not None else execution.device),
+        use_amp=(job_spec.use_amp if job_spec.use_amp is not None else execution.use_amp),
+    )
+
+    set_seed(workload.seed)
+    device, use_amp = resolve_device_and_amp(job_execution)
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
@@ -113,6 +151,8 @@ def _run_one_batchflow_job(
             "scheduler_mode": system.scheduler_mode,
             "trainer_feedback_weight": system.trainer_feedback_weight,
             "worker_launch_mode": system.worker_launch_mode,
+            "assigned_device": str(device),
+            "assigned_use_amp": int(use_amp),
         },
         device=device,
         use_amp=use_amp,
@@ -124,15 +164,17 @@ def _run_one_batchflow_job(
 
 def run_batchflow_multi_job(
     *,
-    workloads: tuple[Any, ...],
+    job_specs: tuple[Any, ...],
     execution: Any,
     system: Any,
     run_name: str,
 ) -> MultiJobRunResult:
-    # Launch one shared BatchFlow runtime for all jobs.
-    # Use the first workload to build the manifest; assumes shared dataset family.
+    _validate_shared_batchflow_runtime_assumptions(job_specs)
+
+    shared_workload = job_specs[0].workload
+
     runtime, num_classes = launch_batchflow_runtime(
-        workload=workloads[0],
+        workload=shared_workload,
         execution=execution,
         system=system,
     )
@@ -140,13 +182,15 @@ def run_batchflow_multi_job(
     try:
         threads: list[JobThread] = []
 
-        for job_idx, workload in enumerate(workloads):
+        for job_idx, job_spec in enumerate(job_specs):
+            workload = job_spec.workload
             job_run_name = f"{run_name}_job{job_idx}_{workload.model_name}"
+
             th = JobThread(
                 name=job_run_name,
                 target=_run_one_batchflow_job,
                 kwargs={
-                    "workload": workload,
+                    "job_spec": job_spec,
                     "execution": execution,
                     "system": system,
                     "run_name": job_run_name,
