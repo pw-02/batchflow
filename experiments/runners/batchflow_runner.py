@@ -260,7 +260,6 @@ def run_batchflow_experiment(
         dataset_version=workload.dataset_version,
         split=workload.split,
         region_name=workload.region_name,
-        tr
     )
 
     runtime = start_batchflow_runtime(
