@@ -20,6 +20,49 @@ LOGGER = logging.getLogger("batchflow.trainer.pytorch")
 
 
 @dataclass
+class TrainerRuntimeFeedbackState:
+    data_bottleneck_percent: float = 0.0
+    avg_data_time_sec: float = 0.0
+    avg_compute_time_sec: float = 0.0
+    avg_planner_wait_total_time_sec: float = 0.0
+    avg_planner_pending_polls: float = 0.0
+
+
+class ThreadSafeTrainerRuntimeFeedback:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._state = TrainerRuntimeFeedbackState()
+
+    def update(
+        self,
+        *,
+        data_bottleneck_percent: float,
+        avg_data_time_sec: float,
+        avg_compute_time_sec: float,
+        avg_planner_wait_total_time_sec: float,
+        avg_planner_pending_polls: float,
+    ) -> None:
+        with self._lock:
+            self._state = TrainerRuntimeFeedbackState(
+                data_bottleneck_percent=float(data_bottleneck_percent),
+                avg_data_time_sec=float(avg_data_time_sec),
+                avg_compute_time_sec=float(avg_compute_time_sec),
+                avg_planner_wait_total_time_sec=float(avg_planner_wait_total_time_sec),
+                avg_planner_pending_polls=float(avg_planner_pending_polls),
+            )
+
+    def snapshot(self) -> TrainerRuntimeFeedbackState:
+        with self._lock:
+            return TrainerRuntimeFeedbackState(
+                data_bottleneck_percent=self._state.data_bottleneck_percent,
+                avg_data_time_sec=self._state.avg_data_time_sec,
+                avg_compute_time_sec=self._state.avg_compute_time_sec,
+                avg_planner_wait_total_time_sec=self._state.avg_planner_wait_total_time_sec,
+                avg_planner_pending_polls=self._state.avg_planner_pending_polls,
+            )
+
+
+@dataclass
 class BatchFlowTorchConfig:
     planner_addr: str = "127.0.0.1:50051"
 
@@ -44,6 +87,9 @@ class BatchFlowTorchConfig:
     planner_timeout_seconds: Optional[float] = None
     prefetch_batches: int = 4
     queue_get_timeout_seconds: float = 0.5
+
+    # NEW: pin tensors in CPU memory before returning batch
+    pin_memory: bool = False
 
 
 class PlannerGrpcClient:
@@ -96,10 +142,20 @@ class PlannerGrpcClient:
         self,
         job_id: str,
         *,
+        runtime_feedback: TrainerRuntimeFeedbackState | None = None,
         timeout_seconds: Optional[float] = None,
     ) -> batchflow_pb2.GetNextBatchResponse:
+        req = batchflow_pb2.GetNextBatchRequest(job_id=job_id)
+
+        if runtime_feedback is not None:
+            req.runtime_feedback.data_bottleneck_percent = runtime_feedback.data_bottleneck_percent
+            req.runtime_feedback.avg_data_time_sec = runtime_feedback.avg_data_time_sec
+            req.runtime_feedback.avg_compute_time_sec = runtime_feedback.avg_compute_time_sec
+            req.runtime_feedback.avg_planner_wait_total_time_sec = runtime_feedback.avg_planner_wait_total_time_sec
+            req.runtime_feedback.avg_planner_pending_polls = runtime_feedback.avg_planner_pending_polls
+
         return self._require_stub().GetNextBatch(
-            batchflow_pb2.GetNextBatchRequest(job_id=job_id),
+            req,
             timeout=timeout_seconds,
         )
 
@@ -202,7 +258,7 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         images = images.permute(0, 3, 1, 2).contiguous()
         labels = torch.tensor([int(r["label"]) for r in rows], dtype=torch.long)
 
-        return {
+        out = {
             "image": images,
             "label": labels,
             "sample_id": [str(r.get("sample_id", "")) for r in rows],
@@ -228,6 +284,13 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "rank": int(first.get("rank", 0)),
         }
 
+        if "worker_stack_time_sec" in first:
+            out["worker_stack_time_sec"] = float(first["worker_stack_time_sec"])
+        if "worker_serialize_time_sec" in first:
+            out["worker_serialize_time_sec"] = float(first["worker_serialize_time_sec"])
+
+        return out
+
     x = torch.tensor([int(r["x"]) for r in rows], dtype=torch.long)
     x2 = torch.tensor([int(r["x2"]) for r in rows], dtype=torch.long)
     label = torch.tensor([int(r["label"]) for r in rows], dtype=torch.long)
@@ -244,6 +307,18 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "epoch": int(first.get("epoch", 0)),
         "rank": int(first.get("rank", 0)),
     }
+
+
+def pin_memory_batch(obj: Any) -> Any:
+    if torch.is_tensor(obj):
+        return obj.pin_memory()
+    if isinstance(obj, dict):
+        return {k: pin_memory_batch(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [pin_memory_batch(v) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(pin_memory_batch(v) for v in obj)
+    return obj
 
 
 @dataclass
@@ -267,8 +342,11 @@ class _PrefetchWorker:
         config: BatchFlowTorchConfig,
         *,
         prefetch_batches: int = 4,
+        runtime_feedback: ThreadSafeTrainerRuntimeFeedback | None = None,
     ) -> None:
         self.config = config
+        self.runtime_feedback = runtime_feedback
+
         self._queue: queue.Queue[_BatchItem | _ErrorItem | _EndItem] = queue.Queue(
             maxsize=max(1, prefetch_batches)
         )
@@ -309,7 +387,31 @@ class _PrefetchWorker:
             return tensorize_rows(decoded)
 
         raise ValueError(f"unknown payload_format={payload_format}")
-    
+
+    def _resolve_storage_class_from_handle(self, handle) -> int:
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
+            return batchflow_pb2.STORAGE_CLASS_REUSABLE
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
+            return batchflow_pb2.STORAGE_CLASS_TRANSIENT
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
+            raise RuntimeError(f"planner returned failed batch handle: {handle}")
+        if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
+            raise RuntimeError(
+                "internal error: pending handle reached final dispatch path; "
+                f"handle={handle}"
+            )
+
+        mode_name = str(handle.delivery_mode)
+        try:
+            mode_name = batchflow_pb2.DeliveryMode.Name(handle.delivery_mode)
+        except Exception:
+            pass
+
+        raise RuntimeError(
+            "unexpected delivery mode returned by planner: "
+            f"value={handle.delivery_mode} name={mode_name} handle={handle}"
+        )
+
     def _run(self) -> None:
         planner_client = PlannerGrpcClient(self.config.planner_addr)
         worker_fetch_client = WorkerFetchClient()
@@ -339,12 +441,24 @@ class _PrefetchWorker:
                 next_resp = None
                 handle = None
 
-                while not self._stop_event.is_set():
+                while True:
+                    if self._stop_event.is_set():
+                        return
+
                     planner_rpc_start = time.perf_counter()
+
+                    feedback_snapshot = (
+                        self.runtime_feedback.snapshot()
+                        if self.runtime_feedback is not None
+                        else None
+                    )
+
                     next_resp = planner_client.get_next_batch(
                         job_id,
+                        runtime_feedback=feedback_snapshot,
                         timeout_seconds=cfg.planner_timeout_seconds,
                     )
+
                     planner_rpc_time_sec_total += time.perf_counter() - planner_rpc_start
 
                     if next_resp.done:
@@ -354,19 +468,23 @@ class _PrefetchWorker:
 
                     handle = next_resp.batch_handle
 
-                    if handle.delivery_mode != batchflow_pb2.DELIVERY_MODE_PENDING:
-                        break
+                    if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
+                        pending_polls += 1
+                        if pending_polls >= max_pending_polls:
+                            raise TimeoutError(
+                                f"batch remained pending too long for job_id={job_id}; "
+                                f"last handle={handle}"
+                            )
 
-                    pending_polls += 1
-                    if pending_polls >= max_pending_polls:
-                        raise TimeoutError(
-                            f"batch remained pending too long for job_id={job_id}; "
-                            f"last handle={handle}"
-                        )
+                        sleep_start = time.perf_counter()
+                        time.sleep(cfg.request_poll_interval_seconds)
+                        planner_sleep_time_sec_total += time.perf_counter() - sleep_start
+                        continue
 
-                    sleep_start = time.perf_counter()
-                    time.sleep(cfg.request_poll_interval_seconds)
-                    planner_sleep_time_sec_total += time.perf_counter() - sleep_start
+                    break
+
+                if self._stop_event.is_set():
+                    return
 
                 if next_resp is None or handle is None:
                     raise RuntimeError("planner loop exited without a batch response")
@@ -375,32 +493,7 @@ class _PrefetchWorker:
                     time.perf_counter() - planner_wait_total_start
                 )
 
-                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
-                    raise RuntimeError(
-                        f"planner returned failed batch handle for job_id={job_id}: {handle}"
-                    )
-
-                # Defensive handling in case proto enum values / names shifted.
-                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
-                    storage_class = batchflow_pb2.STORAGE_CLASS_REUSABLE
-                elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
-                    storage_class = batchflow_pb2.STORAGE_CLASS_TRANSIENT
-                elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
-                    raise RuntimeError(
-                        "planner returned PENDING after pending-poll loop completed; "
-                        f"job_id={job_id} handle={handle}"
-                    )
-                else:
-                    mode_name = str(handle.delivery_mode)
-                    try:
-                        mode_name = batchflow_pb2.DeliveryMode.Name(handle.delivery_mode)
-                    except Exception:
-                        pass
-
-                    raise RuntimeError(
-                        "unexpected delivery mode returned by planner: "
-                        f"value={handle.delivery_mode} name={mode_name} handle={handle}"
-                    )
+                storage_class = self._resolve_storage_class_from_handle(handle)
 
                 metadata = {kv.key: kv.value for kv in handle.metadata}
                 host = metadata.get("fetch_host")
@@ -425,6 +518,9 @@ class _PrefetchWorker:
 
                 batch = self._decode_payload(payload, payload_format)
 
+                if cfg.pin_memory:
+                    batch = pin_memory_batch(batch)
+
                 batch_index = next_resp.batch_index if next_resp.has_batch_index else -1
                 batch["batch_id"] = handle.batch_id
                 batch["batch_index"] = batch_index
@@ -434,7 +530,6 @@ class _PrefetchWorker:
                 batch["batch_size"] = int(batch.get("batch_size", 0))
                 batch["fetch_time_sec"] = float(fetch_time_sec)
 
-                # New planner metrics
                 batch["planner_rpc_time_sec"] = float(planner_rpc_time_sec_total)
                 batch["planner_sleep_time_sec"] = float(planner_sleep_time_sec_total)
                 batch["planner_wait_total_time_sec"] = float(planner_wait_total_time_sec)
@@ -450,8 +545,9 @@ class _PrefetchWorker:
                 self._put_item(_BatchItem(batch=batch))
 
         except BaseException as exc:
-            LOGGER.exception("BatchFlow prefetch worker failed")
-            self._put_item(_ErrorItem(error=exc))
+            if not self._stop_event.is_set():
+                LOGGER.exception("BatchFlow prefetch worker failed")
+                self._put_item(_ErrorItem(error=exc))
         finally:
             try:
                 if job_id:
@@ -479,12 +575,31 @@ class _PrefetchWorker:
 class BatchFlowIterator:
     def __init__(self, config: BatchFlowTorchConfig) -> None:
         self.config = config
+        self.runtime_feedback = ThreadSafeTrainerRuntimeFeedback()
         self.prefetcher = _PrefetchWorker(
             config,
             prefetch_batches=config.prefetch_batches,
+            runtime_feedback=self.runtime_feedback,
         )
         self._closed = False
         self.prefetcher.start()
+
+    def update_runtime_feedback(
+        self,
+        *,
+        data_bottleneck_percent: float,
+        avg_data_time_sec: float,
+        avg_compute_time_sec: float,
+        avg_planner_wait_total_time_sec: float,
+        avg_planner_pending_polls: float,
+    ) -> None:
+        self.runtime_feedback.update(
+            data_bottleneck_percent=data_bottleneck_percent,
+            avg_data_time_sec=avg_data_time_sec,
+            avg_compute_time_sec=avg_compute_time_sec,
+            avg_planner_wait_total_time_sec=avg_planner_wait_total_time_sec,
+            avg_planner_pending_polls=avg_planner_pending_polls,
+        )
 
     def __iter__(self) -> "BatchFlowIterator":
         return self

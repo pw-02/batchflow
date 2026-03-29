@@ -349,11 +349,39 @@ def pytorch_single_job_single_machine_worker_sweep() -> SingleJobExperimentBundl
     )
 
 
+def batchflow_single_job_single_48_workers()-> SingleJobExperimentBundle:
+    cfg = replace(
+        _base_config(),
+        selected_systems=("batchflow",),
+        num_steps=200,
+        warmup_steps=10,
+        batch_size=128,
+    )
+
+    run_name = f"batchflow_resnet18_light_aug_w48"
+    run_spec = SingleJobRunSpec(
+                    run_name=run_name,
+                    job_spec=JobSpec(
+                        job_name=run_name,
+                        system="batchflow",
+                        compute_mode="real_model",
+                        model_name="resnet18",
+                    ),
+                    transform_name="light_aug",
+                    batchflow_worker_count=48,
+                )
+
+    return SingleJobExperimentBundle(
+        name="batchflow_single_job_single_48_workers",
+        config=cfg,
+        run_specs=(run_spec,),
+    )
 
 def experiment_registry() -> dict[str, SingleJobExperimentBundle]:
     bundles = [
             pytorch_single_job_single_machine_worker_sweep(),
-            batchflow_single_job_single_machine_worker_sweep()
+            batchflow_single_job_single_machine_worker_sweep(),
+            batchflow_single_job_single_48_workers(),
             # _single_job_baselines(),
             # _single_job_pytorch_worker_sweep(),
             # _single_job_batchflow_worker_sweep(),
