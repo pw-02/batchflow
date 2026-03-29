@@ -260,8 +260,8 @@ def launch_batchflow_runtime(
         for worker in workers:
             worker.start()
 
-    LOGGER.info(f"Launched batchflow runtime with {len(workers)} in-process workers and {len(worker_processes)} worker processes")
-    time.sleep(25.0)
+    LOGGER.info(f"Launched batchflow runtime with {len(workers)} in-process workers and {len(worker_processes)} worker processes, waiting for workers to be ready...")
+    time.sleep(30 if system.worker_launch_mode == "process" else 2)
 
     runtime = BatchflowRuntime(
         planner_service=planner_service,

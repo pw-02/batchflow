@@ -46,9 +46,9 @@ def get_s3_client(
     return boto3.client("s3", config=config)
 
 
-def read_s3_bytes(uri: str, *, region_name: Optional[str] = None) -> bytes:
+def read_s3_bytes(uri: str, *, region_name: Optional[str] = None, s3_client: Optional[boto3.client] = None) -> bytes:
     loc = parse_s3_uri(uri)
-    s3 = get_s3_client(region_name)
+    s3 = s3_client or get_s3_client(region_name)
     resp = s3.get_object(Bucket=loc.bucket, Key=loc.key)
     return resp["Body"].read()
 

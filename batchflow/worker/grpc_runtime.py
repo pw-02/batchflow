@@ -18,7 +18,7 @@ from PIL import Image
 
 from batchflow.cache.local_store import LocalCacheStore
 from batchflow.common.models import StorageClass
-from batchflow.common.s3io import read_s3_bytes
+from batchflow.common.s3io import read_s3_bytes, get_s3_client
 from batchflow.common.transforms import build_image_transform
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
@@ -210,6 +210,8 @@ class WorkerRuntime:
 
         self._data_server: Optional[grpc.Server] = None
 
+        self.s3_client = None
+
     def start(self) -> None:
         self._start_data_plane_server()
 
@@ -233,6 +235,7 @@ class WorkerRuntime:
                 "transient_storage_backend": self.config.transient_storage_backend,
             },
         )
+        self.s3_client = get_s3_client()
 
         self._thread = threading.Thread(
             target=self._run_loop,
@@ -456,7 +459,7 @@ class WorkerRuntime:
         region_name: str | None = None,
     ) -> tuple[batchflow_pb2.SampleRef, bytes, float]:
         io_start = time.perf_counter()
-        raw = read_s3_bytes(sample.source_uri, region_name=region_name)
+        raw = read_s3_bytes(sample.source_uri, region_name=region_name, s3_client = self.s3_client)
         worker_io_time_sec = time.perf_counter() - io_start
         return sample, raw, worker_io_time_sec
 
