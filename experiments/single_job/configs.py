@@ -25,12 +25,18 @@ class SingleJobRunSpec:
     system: object
 
 
-def _base_workload(*, model_name: str, transform_name: str) -> WorkloadConfig:
+def _base_workload(*, 
+                   model_name: str, 
+                   transform_name: str, 
+                   dataset_name: str = "cifar10-s3", 
+                   dataset_uri: str = "s3://sdl-cifar10", 
+                   split: str = "train") -> WorkloadConfig:
+    
     return WorkloadConfig(
-        dataset_name="cifar10-s3",
+        dataset_name=dataset_name,
         dataset_version="v1",
-        dataset_uri="s3://sdl-cifar10",
-        split="train",
+        dataset_uri=dataset_uri,
+        split=split,
         region_name="us-west-2",
         model_name=model_name,
         transform_name=transform_name,
@@ -109,18 +115,29 @@ def batchflow_single_job_single_machine_worker_sweep(
 def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
     runs: list[SingleJobRunSpec] = []
 
+    dataset_name = "imagenet-s3"
+    dataset_uri = "s3://imagenet1k-sdl"
+    split = "train"
     model_name = "resnet18"
     transform_name = MODEL_TRANSFORM_MAP[model_name]
-    workload = _base_workload(model_name=model_name, transform_name=transform_name)
+
+    workload = _base_workload(
+        model_name=model_name, 
+        transform_name=transform_name,
+        dataset_name=dataset_name,
+        dataset_uri=dataset_uri,
+        split=split
+    )
     execution = _base_execution()
     worker_sweep = [32]
 
     for worker_count in worker_sweep:
-        run_name = f"batchflow_{model_name}_w{worker_count}_process"
+        batchflow_run_name = f"batchflow_{model_name}_w{worker_count}_process"
+        pytorch_run_name = f"pytorch_{model_name}_nw{worker_count}"
 
         runs.append(
             SingleJobRunSpec(
-                run_name=run_name,
+                run_name=batchflow_run_name,
                 system_name="batchflow",
                 workload=workload,
                 execution=execution,
@@ -131,18 +148,15 @@ def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRu
                 ),
             )
         )
-    
-    for num_workers in worker_sweep:
-        run_name = f"pytorch_{model_name}_nw{num_workers}"
-
+        
         runs.append(
             SingleJobRunSpec(
-                run_name=run_name,
+                run_name=pytorch_run_name,
                 system_name="pytorch",
                 workload=workload,
                 execution=execution,
                 system=PytorchSystemConfig(
-                    num_workers=num_workers,
+                    num_workers=worker_count,
                 ),
             )
         )

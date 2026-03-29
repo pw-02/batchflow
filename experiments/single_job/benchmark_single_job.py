@@ -14,6 +14,7 @@ from experiments.runners.pytorch_runner import run_pytorch_single_job
 from experiments.single_job.configs import (
     batchflow_single_job_single_machine_worker_sweep,
     pytorch_single_job_single_machine_worker_sweep,
+    resnet18_batchflow_v_pyorch_single_job_single_machine,
 )
 
 LOGGER = logging.getLogger("experiments.single_job.benchmark_single_job")
@@ -28,8 +29,9 @@ def main() -> None:
     )
 
     run_specs = [
-        *pytorch_single_job_single_machine_worker_sweep(),
-        *batchflow_single_job_single_machine_worker_sweep(),
+        # *pytorch_single_job_single_machine_worker_sweep(),
+        # *batchflow_single_job_single_machine_worker_sweep(),
+        * resnet18_batchflow_v_pyorch_single_job_single_machine(),
         # *batchflow_single_job_single_machine_worker_sweep(worker_launch_mode="process"),
     ]
 
