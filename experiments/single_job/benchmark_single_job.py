@@ -302,12 +302,8 @@ def run_batchflow_single_job(
 
     loader = DataLoader(
         dataset,
-        batch_size=config.batch_size,
-        shuffle=True,
+        batch_size=None,
         num_workers=extra["pytorch_num_workers"],
-        persistent_workers=(
-            extra["pytorch_persistent_workers"] if extra["pytorch_num_workers"] > 0 else False
-        ),
         pin_memory=(device.type == "cuda"),
     )
 
