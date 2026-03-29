@@ -132,9 +132,10 @@ def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRu
     )
     execution = _base_execution()
     worker_sweep = [32]
+    worker_launch_mode = "thread" # "thread" or "process"
 
     for worker_count in worker_sweep:
-        batchflow_run_name = f"batchflow_{model_name}_w{worker_count}_process"
+        batchflow_run_name = f"batchflow_{model_name}_w{worker_count}_{worker_launch_mode}"
         pytorch_run_name = f"pytorch_{model_name}_nw{worker_count}_process"
 
         runs.append(
@@ -145,7 +146,7 @@ def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRu
                 execution=execution,
                 system=BatchflowSystemConfig(
                     batchflow_worker_count=worker_count,
-                    worker_launch_mode="process",
+                    worker_launch_mode=worker_launch_mode,
                     scheduler_mode="planner_adaptive",
                 ),
             )
