@@ -42,7 +42,7 @@ class BatchflowSystemConfig:
     scheduler_mode: str = "planner_adaptive"    # "fifo_static" | "planner_adaptive" | "trainer_feedback"
 
     batchflow_worker_count: int = 1
-    worker_launch_mode: str = "thread"          # "thread" | "process"
+    worker_launch_mode: str = "process"          # "thread" | "process"
 
     batchflow_lookahead_batches: int = 64
     batchflow_prefetch_batches: int = 8

@@ -148,6 +148,11 @@ def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRu
                     batchflow_worker_count=worker_count,
                     worker_launch_mode=worker_launch_mode,
                     scheduler_mode="planner_adaptive",
+                    batchflow_lookahead_batches=64,
+                    batchflow_prefetch_batches=8,
+                    scheduler_ready_ahead_target=16,
+                    batchflow_s3_threads=4,
+                    batchflow_decode_transform_threads=4,
                 ),
             )
         )
