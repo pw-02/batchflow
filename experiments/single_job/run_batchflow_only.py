@@ -319,7 +319,7 @@ def main() -> None:
             transform_name="imagenet_train",
             batchflow_worker_count=4,
             # scheduler_mode="trainer_feedback",
-            # trainer_feedback_weight=100.0,
+            trainer_feedback_weight=100.0,
         ),
         # Add more scratch runs here as needed.
     ]
