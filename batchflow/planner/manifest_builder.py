@@ -128,12 +128,13 @@ def build_s3_imagefolder_manifest(
     split: str = "train",
     region_name: str | None = None,
     extensions: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".JPEG"),
+    transform_name: str | None = None,
     manifest_uri: str | None = None,
     use_cached_manifest: bool = True,
     write_manifest_if_missing: bool = True,
     force_rebuild: bool = False,
-    extra_sample_metadata: dict[str, str] | None = None,
 ) -> DatasetManifest:
+    
     base = prefix_uri.rstrip("/")
     split_prefix = f"{base}/{split}/"
     manifest_uri = manifest_uri or _default_manifest_uri(
@@ -194,7 +195,7 @@ def build_s3_imagefolder_manifest(
                     "split": split,
                     "class_name": class_name,
                     "label": str(class_to_idx[class_name]),
-                    **(extra_sample_metadata or {}),
+                    "transform": transform_name or "",
                 },
             )
         )

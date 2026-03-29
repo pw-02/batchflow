@@ -255,11 +255,12 @@ def run_batchflow_experiment(
     cache_root.mkdir(parents=True, exist_ok=True)
 
     manifest = build_s3_imagefolder_manifest(
-        prefix_uri=workload.dataset_uri,
-        dataset_name=workload.dataset_name,
+        dataset_id=workload.dataset_name,
+        dataset_uri=workload.dataset_uri,
         dataset_version=workload.dataset_version,
         split=workload.split,
         region_name=workload.region_name,
+        tr
     )
 
     runtime = start_batchflow_runtime(
