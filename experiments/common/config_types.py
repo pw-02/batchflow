@@ -45,7 +45,7 @@ class BatchflowSystemConfig:
     worker_launch_mode: str = "thread"          # "thread" | "process"
 
     batchflow_lookahead_batches: int = 64
-    batchflow_prefetch_batches: int = 8
+    batchflow_prefetch_batches: int = 2
     scheduler_ready_ahead_target: int = 32
     trainer_feedback_weight: float = 0.5
 
