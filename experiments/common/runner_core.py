@@ -18,11 +18,7 @@ from experiments.common.model_zoo import prepare_model_images
 
 LOGGER = logging.getLogger("batchflow.experiments.runner_core")
 
-from __future__ import annotations
 
-from typing import Any
-
-import torch
 
 
 def resolve_device_and_amp(
@@ -53,8 +49,6 @@ def resolve_device_and_amp(
         resolved_use_amp = bool(use_amp_value) and device.type == "cuda"
 
     return device, resolved_use_amp
-
-
 
 def set_seed(seed: int) -> None:
     if seed is not None:
