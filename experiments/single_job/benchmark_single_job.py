@@ -89,6 +89,8 @@ def main() -> None:
         summary["run_timestamp"] = run_timestamp
         summary["experiment_name"] = "benchmark_single_job"
         summary["experiment_config_name"] = "benchmark_single_job"
+        
+
 
         writers.log_step_rows(result.step_rows)
         writers.log_summary_row(summary)

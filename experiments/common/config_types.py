@@ -34,6 +34,11 @@ class ExecutionConfig:
 @dataclass(frozen=True)
 class PytorchSystemConfig:
     num_workers: int = 0
+    @property
+    def to_dict(self) -> dict:
+        return {
+            "num_workers": self.num_workers,
+        }
 
 
 
@@ -62,4 +67,22 @@ class BatchflowSystemConfig:
     @property
     def planner_addr(self) -> str:
         return f"{self.planner_host}:{self.planner_port}"
+    @property
+    def to_dict(self) -> dict:
+        return {
+            "scheduler_mode": self.scheduler_mode,
+            "batchflow_worker_count": self.batchflow_worker_count,
+            "worker_launch_mode": self.worker_launch_mode,
+            "batchflow_lookahead_batches": self.batchflow_lookahead_batches,
+            "batchflow_prefetch_batches": self.batchflow_prefetch_batches,
+            "scheduler_ready_ahead_target": self.scheduler_ready_ahead_target,
+            "trainer_feedback_weight": self.trainer_feedback_weight,
+            "batchflow_worker_fetch_ports_start": self.batchflow_worker_fetch_ports_start,
+            "batchflow_s3_threads": self.batchflow_s3_threads,
+            "batchflow_decode_transform_threads": self.batchflow_decode_transform_threads,
+            "batchflow_worker_poll_interval_seconds": self.batchflow_worker_poll_interval_seconds,
+            "transient_storage_backend": self.transient_storage_backend,
+            "planner_host": self.planner_host,
+            "planner_port": self.planner_port,
+        }
     

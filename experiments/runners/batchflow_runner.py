@@ -306,7 +306,7 @@ def run_batchflow_single_job(
             lookahead_batches=system.batchflow_lookahead_batches,
             request_poll_interval_seconds=0.05,
             fetch_timeout_seconds=30.0,
-            planner_timeout_seconds=5.0,
+            planner_timeout_seconds=50.0,
             prefetch_batches=system.batchflow_prefetch_batches,
             queue_get_timeout_seconds=0.5,
         )
