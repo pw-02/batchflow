@@ -141,13 +141,15 @@ def build_s3_imagefolder_manifest(
     )
 
     if use_cached_manifest and not force_rebuild:
+        print(f"checking for existing manifest at {manifest_uri}...")
         cached = _load_manifest_from_s3(
             manifest_uri=manifest_uri,
             region_name=region_name,
         )
         if cached is not None:
             return cached
-
+        
+    print(f"building manifest from S3 prefix {split_prefix}...")
     normalized_exts = tuple(ext.lower() for ext in extensions)
 
     uris: list[tuple[str, str]] = []
@@ -209,6 +211,7 @@ def build_s3_imagefolder_manifest(
     )
 
     if write_manifest_if_missing:
+        print(f"saving manifest to {manifest_uri}...")
         try:
             _save_manifest_to_s3(
                 manifest=manifest,
