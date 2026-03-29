@@ -88,6 +88,7 @@ def build_batchflow_only_runtime(
     worker_count: int,
     transform_name: str,
     scheduler_mode: str,
+    trainer_feedback_weight: float,
 ) -> tuple[BatchflowOnlyRuntime, int]:
     
     cache_root = config.tmp_dir / f"batchflow_only_cache_{time.strftime('%Y%m%d_%H%M%S')}"
