@@ -155,7 +155,6 @@ class PlannerService:
             drop_last=req.drop_last,
             shuffle=req.shuffle,
             seed=req.seed,
-            lookahead_batches=req.lookahead_batches,
             metadata=req.metadata or {},
         )
 

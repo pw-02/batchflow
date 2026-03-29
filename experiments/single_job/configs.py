@@ -1,32 +1,31 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Union
+from pathlib import Path
+from typing import Literal, Union
 
+from experiments.common.workload_utils import MODEL_NAMES, MODEL_TRANSFORM_MAP
 from experiments.config.types import (
     BatchflowSystemConfig,
     ExecutionConfig,
     PytorchSystemConfig,
     WorkloadConfig,
 )
-from experiments.common.workload_utils import (
-    BATCHFLOW_WORKER_SWEEP,
-    MODEL_NAMES,
-    MODEL_TRANSFORM_MAP,
-    PYTORCH_WORKER_SWEEP,
-)
-
 
 SystemConfig = Union[PytorchSystemConfig, BatchflowSystemConfig]
+SystemName = Literal["pytorch", "batchflow"]
 
 
 @dataclass(frozen=True)
 class SingleJobRunSpec:
     run_name: str
-    system_name: str          # "pytorch" | "batchflow"
+    system_name: SystemName
     workload: WorkloadConfig
     execution: ExecutionConfig
     system: SystemConfig
+    experiment_name: str = "benchmark_single_job"
+    experiment_config_name: str = "default"
+    results_root: Path = Path("results")
 
 
 def _base_workload(
@@ -56,46 +55,64 @@ def _base_workload(
     )
 
 
-def _base_execution() -> ExecutionConfig:
+def _base_execution(*, device: str = "auto") -> ExecutionConfig:
     return ExecutionConfig(
-        device="auto",
+        device=device,
         use_amp=None,
+        results_dir=Path("results"),
     )
 
 
-def pytorch_single_job_single_machine_worker_sweep() -> tuple[SingleJobRunSpec, ...]:
-    runs: list[SingleJobRunSpec] = []
+def _make_spec(
+    *,
+    run_name: str,
+    system_name: SystemName,
+    workload: WorkloadConfig,
+    execution: ExecutionConfig,
+    system: SystemConfig,
+    experiment_name: str = "benchmark_single_job",
+    experiment_config_name: str = "default",
+    results_root: Path = Path("results"),
+) -> SingleJobRunSpec:
+    return SingleJobRunSpec(
+        run_name=run_name,
+        system_name=system_name,
+        workload=workload,
+        execution=execution,
+        system=system,
+        experiment_name=experiment_name,
+        experiment_config_name=experiment_config_name,
+        results_root=results_root,
+    )
 
-    for model_name in MODEL_NAMES:
-        transform_name = MODEL_TRANSFORM_MAP[model_name]
-        workload = _base_workload(
-            model_name=model_name,
-            transform_name=transform_name,
-        )
-        execution = _base_execution()
 
-        for num_workers in PYTORCH_WORKER_SWEEP:
-            run_name = f"pytorch_{model_name}_nw{num_workers}"
+def batchflow_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
+    workload = _base_workload(
+        model_name="resnet18",
+        transform_name="imagenet_train",
+        num_steps=100,
+    )
+    execution = _base_execution(device="cpu")
 
-            runs.append(
-                SingleJobRunSpec(
-                    run_name=run_name,
-                    system_name="pytorch",
-                    workload=workload,
-                    execution=execution,
-                    system=PytorchSystemConfig(
-                        num_workers=num_workers,
-                        persistent_workers=(num_workers > 0),
-                    ),
-                )
-            )
-
-    return tuple(runs)
+    return (
+        _make_spec(
+            run_name="batchflow_resnet18",
+            system_name="batchflow",
+            workload=workload,
+            execution=execution,
+            system=BatchflowSystemConfig(
+                worker_count=1,
+            ),
+            experiment_name="benchmark_single_job",
+            experiment_config_name="batchflow_single_machine",
+        ),
+    )
 
 
 def batchflow_single_job_single_machine_worker_sweep(
     *,
     worker_launch_mode: str = "thread",
+    worker_counts: tuple[int, ...] = (1,),
 ) -> tuple[SingleJobRunSpec, ...]:
     runs: list[SingleJobRunSpec] = []
 
@@ -107,12 +124,10 @@ def batchflow_single_job_single_machine_worker_sweep(
         )
         execution = _base_execution()
 
-        for worker_count in BATCHFLOW_WORKER_SWEEP:
-            run_name = f"batchflow_{model_name}_w{worker_count}_{worker_launch_mode}"
-
+        for worker_count in worker_counts:
             runs.append(
-                SingleJobRunSpec(
-                    run_name=run_name,
+                _make_spec(
+                    run_name=f"batchflow_{model_name}_w{worker_count}_{worker_launch_mode}",
                     system_name="batchflow",
                     workload=workload,
                     execution=execution,
@@ -121,6 +136,8 @@ def batchflow_single_job_single_machine_worker_sweep(
                         worker_launch_mode=worker_launch_mode,
                         scheduler_mode="planner_adaptive",
                     ),
+                    experiment_name="benchmark_single_job",
+                    experiment_config_name="batchflow_worker_sweep",
                 )
             )
 
@@ -130,32 +147,24 @@ def batchflow_single_job_single_machine_worker_sweep(
 def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
     runs: list[SingleJobRunSpec] = []
 
-    # dataset_name = "imagenet-s3"
-    # dataset_uri = "s3://imagenet1k-sdl"
-    split = "train"
     model_name = "resnet18"
     transform_name = MODEL_TRANSFORM_MAP[model_name]
 
     workload = _base_workload(
         model_name=model_name,
         transform_name=transform_name,
-        # dataset_name=dataset_name,
-        # dataset_uri=dataset_uri,
-        split=split,
+        split="train",
         num_steps=200,
     )
     execution = _base_execution()
 
-    worker_sweep = [32]
-    worker_launch_mode = "process"   # "thread" or "process"
+    worker_counts = (32,)
+    worker_launch_mode = "process"
 
-    for worker_count in worker_sweep:
-        batchflow_run_name = f"batchflow_{model_name}_w{worker_count}_{worker_launch_mode}"
-        pytorch_run_name = f"pytorch_{model_name}_nw{worker_count}_{worker_launch_mode}"
-
+    for worker_count in worker_counts:
         runs.append(
-            SingleJobRunSpec(
-                run_name=batchflow_run_name,
+            _make_spec(
+                run_name=f"batchflow_{model_name}_w{worker_count}_{worker_launch_mode}",
                 system_name="batchflow",
                 workload=workload,
                 execution=execution,
@@ -169,12 +178,14 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
                     s3_threads=2,
                     decode_transform_threads=2,
                 ),
+                experiment_name="benchmark_single_job",
+                experiment_config_name="resnet18_batchflow_vs_pytorch",
             )
         )
 
         runs.append(
-            SingleJobRunSpec(
-                run_name=pytorch_run_name,
+            _make_spec(
+                run_name=f"pytorch_{model_name}_nw{worker_count}",
                 system_name="pytorch",
                 workload=workload,
                 execution=execution,
@@ -182,6 +193,8 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
                     num_workers=worker_count,
                     persistent_workers=(worker_count > 0),
                 ),
+                experiment_name="benchmark_single_job",
+                experiment_config_name="resnet18_batchflow_vs_pytorch",
             )
         )
 

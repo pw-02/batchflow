@@ -69,7 +69,7 @@ class BatchFlowTorchConfig:
     job_id: str = ""
     dataset_id: str = "demo-dataset"
     dataset_version: str = "v1"
-    pipeline_id: str = "demo-pipeline"
+    pipeline_id: str = "default-pipeline"
     pipeline_version: str = "v1"
 
     epoch: int = 0
@@ -83,13 +83,10 @@ class BatchFlowTorchConfig:
 
     request_poll_interval_seconds: float = 0.2
     fetch_timeout_seconds: Optional[float] = None
-
     planner_timeout_seconds: Optional[float] = None
     prefetch_batches: int = 4
     queue_get_timeout_seconds: float = 0.5
-
-    # NEW: pin tensors in CPU memory before returning batch
-    pin_memory: bool =  True
+    pin_memory: bool = True
 
 
 class PlannerGrpcClient:
@@ -134,7 +131,6 @@ class PlannerGrpcClient:
                 drop_last=config.drop_last,
                 shuffle=config.shuffle,
                 seed=config.seed,
-                lookahead_batches=config.lookahead_batches,
             )
         )
 

@@ -4,15 +4,16 @@ import json
 import logging
 import multiprocessing as mp
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from experiments.common.io import ExperimentCsvWriters
 from experiments.runners.batchflow_runner import run_batchflow_experiment
 from experiments.runners.pytorch_runner import run_pytorch_experiment
 from experiments.single_job.configs import (
+    batchflow_single_job_single_machine,
     batchflow_single_job_single_machine_worker_sweep,
-    pytorch_single_job_single_machine_worker_sweep,
-    resnet18_batchflow_v_pytorch_single_job_single_machine,
+    # resnet18_batchflow_v_pytorch_single_job_single_machine,
 )
 
 LOGGER = logging.getLogger("experiments.single_job.benchmark_single_job")
@@ -27,89 +28,106 @@ def main() -> None:
     )
 
     run_specs = [
-        # *pytorch_single_job_single_machine_worker_sweep(),
+        *batchflow_single_job_single_machine(),
         # *batchflow_single_job_single_machine_worker_sweep(),
-        *resnet18_batchflow_v_pytorch_single_job_single_machine(),
+        # *resnet18_batchflow_v_pytorch_single_job_single_machine(),
         # *batchflow_single_job_single_machine_worker_sweep(worker_launch_mode="process"),
     ]
 
-    out_dir = Path("results") / "benchmark_single_job"
+    if not run_specs:
+        raise ValueError("no run specs configured")
+
+    run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}"
+    run_timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+
+    experiment_name = run_specs[0].experiment_name
+    out_dir = run_specs[0].results_root / experiment_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     writers = ExperimentCsvWriters(
         out_dir,
         append_existing_all_summary_rows=True,
         append_existing_all_aggregate_summary_rows=True,
     )
 
-    run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}"
-    run_timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-
     LOGGER.info("starting run_id=%s timestamp=%s", run_id, run_timestamp)
 
-    for spec in run_specs:
-        LOGGER.info("starting run=%s system=%s", spec.run_name, spec.system_name)
+    try:
+        for spec in run_specs:
+            run_results_dir = spec.results_root / spec.experiment_name / run_id / spec.run_name
+            run_results_dir.mkdir(parents=True, exist_ok=True)
 
-        if spec.system_name == "pytorch":
-            result = run_pytorch_experiment(
-                workload=spec.workload,
-                execution=spec.execution,
-                system=spec.system,
-                run_name=spec.run_name,
+            execution = replace(
+                spec.execution,
+                results_dir=run_results_dir,
             )
 
-        elif spec.system_name == "batchflow":
-            result = run_batchflow_experiment(
-                workload=spec.workload,
-                execution=spec.execution,
-                system=spec.system,
+            LOGGER.info(
+                "starting run=%s system=%s results_dir=%s",
+                spec.run_name,
+                spec.system_name,
+                execution.results_dir,
             )
 
-        else:
-            raise ValueError(f"unsupported system_name={spec.system_name}")
+            if spec.system_name == "pytorch":
+                result = run_pytorch_experiment(
+                    workload=spec.workload,
+                    execution=execution,
+                    system=spec.system,
+                    run_name=spec.run_name,
+                )
 
-        # ---------------------------------------
-        # Extract normalized outputs
-        # ---------------------------------------
-        metrics = result["metrics"]
-        step_rows = metrics["step_rows"]
-        summary_row = dict(metrics["summary_row"])
+            elif spec.system_name == "batchflow":
+                result = run_batchflow_experiment(
+                    workload_config=spec.workload,
+                    execution_config=execution,
+                    batchflow_config=spec.system,
+                    run_name=spec.run_name,
+                )
 
-        # ---------------------------------------
-        # Add metadata to step rows
-        # ---------------------------------------
-        for row in step_rows:
-            row["run_id"] = run_id
-            row["run_timestamp"] = run_timestamp
-            row["experiment_name"] = "benchmark_single_job"
+            else:
+                raise ValueError(f"unsupported system_name={spec.system_name}")
 
-        # ---------------------------------------
-        # Build summary row
-        # ---------------------------------------
-        summary_row.update({
-            "run_id": run_id,
-            "run_timestamp": run_timestamp,
-            "experiment_name": "benchmark_single_job",
-            "experiment_config_name": "benchmark_single_job",
+            metrics = result["metrics"]
+            step_rows = metrics["step_rows"]
+            summary_row = dict(metrics["summary_row"])
 
-            # unified system info
-            "runner": result["runner"],
-            "system_config": json.dumps(result["system"]), 
-            
-        })
+            for row in step_rows:
+                row["run_id"] = run_id
+                row["run_timestamp"] = run_timestamp
+                row["experiment_name"] = spec.experiment_name
+                row["experiment_config_name"] = spec.experiment_config_name
+                row["run_name"] = spec.run_name
+                row["runner"] = result["runner"]
+                row["results_dir"] = str(execution.results_dir)
 
-        # ---------------------------------------
-        # Write outputs
-        # ---------------------------------------
-        writers.log_step_rows(step_rows)
-        writers.log_summary_row(summary_row)
-        writers.flush()
+            summary_row.update(
+                {
+                    "run_id": run_id,
+                    "run_timestamp": run_timestamp,
+                    "experiment_name": spec.experiment_name,
+                    "experiment_config_name": spec.experiment_config_name,
+                    "run_name": spec.run_name,
+                    "runner": result["runner"],
+                    "results_dir": str(execution.results_dir),
+                    "system_config": json.dumps(result["system"], sort_keys=True),
+                    "workload_config": json.dumps(result["workload"], sort_keys=True),
+                    "execution_config": json.dumps(result["execution"], sort_keys=True),
+                }
+            )
 
-        LOGGER.info(
-            "finished run=%s samples_per_sec=%s",
-            spec.run_name,
-            summary_row.get("samples_per_sec"),
-        )
+            writers.log_step_rows(step_rows)
+            writers.log_summary_row(summary_row)
+            writers.flush()
 
-    writers.close()
+            LOGGER.info(
+                "finished run=%s samples_per_sec=%s",
+                spec.run_name,
+                summary_row.get("samples_per_sec"),
+            )
+    finally:
+        writers.close()
+
     LOGGER.info("all experiments complete. results in %s", out_dir.resolve())
 
 

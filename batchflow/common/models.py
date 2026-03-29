@@ -78,6 +78,8 @@ class DatasetManifest:
     dataset_version: str
     samples: List[SampleRef]
     metadata: Dict[str, Any] = field(default_factory=dict)
+    num_classes: Optional[int] = None
+    num_samples: Optional[int] = None
 
     def sample_count(self) -> int:
         return len(self.samples)

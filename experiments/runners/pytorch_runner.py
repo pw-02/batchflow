@@ -81,6 +81,8 @@ def run_pytorch_experiment(
         execution.use_amp,
     )
 
+    execution.results_dir.mkdir(parents=True, exist_ok=True)
+
     dataset = build_pytorch_dataset(
         workload=workload,
     )
@@ -136,6 +138,6 @@ def run_pytorch_experiment(
         "runner": "pytorch",
         "workload": workload.__dict__,
         "system": system.to_dict,
-        "execution": execution.__dict__,
+        "execution": execution.to_dict,
         "metrics": metrics,
     }

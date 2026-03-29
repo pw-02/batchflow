@@ -41,9 +41,6 @@ class WorkerConfig:
 
     transient_ttl_seconds: int = 60
 
-    transform_name: str = "resize_224_uint8"
-    simulated_processing_delay_ms: float = 0.0
-
     s3_threads: int = 4
     decode_transform_threads: int = 4
 
@@ -224,18 +221,12 @@ class WorkerRuntime:
             metadata={
                 "fetch_host": self.config.fetch_host,
                 "fetch_port": str(self.config.fetch_port),
-                "transform_name": self.config.transform_name,
-                "simulated_processing_delay_ms": str(
-                    self.config.simulated_processing_delay_ms
-                ),
                 "s3_threads": str(self.config.s3_threads),
-                "decode_transform_threads": str(
-                    self.config.decode_transform_threads
-                ),
+                "decode_transform_threads": str(self.config.decode_transform_threads),
                 "transient_storage_backend": self.config.transient_storage_backend,
             },
         )
-        self.s3_client = get_s3_client()
+        # self.s3_client = get_s3_client()
 
         self._thread = threading.Thread(
             target=self._run_loop,
@@ -425,41 +416,15 @@ class WorkerRuntime:
 
         if all_image_s3:
             return self._materialize_image_batch_binary(spec, sample_metas), "torch_image_batch_v1"
-
-        rows: list[Dict[str, Any]] = []
-        for sample in spec.ordered_samples:
-            try:
-                shard_num = int(sample.shard_id.split("-")[-1])
-            except Exception:
-                shard_num = 0
-
-            x = int(sample.offset) + shard_num * 1000
-            rows.append(
-                {
-                    "sample_id": sample.sample_id,
-                    "shard_id": sample.shard_id,
-                    "offset": int(sample.offset),
-                    "x": x,
-                    "x2": x * 2,
-                    "label": x % 3,
-                    "batch_id": spec.batch_id,
-                    "batch_index": int(spec.batch_index),
-                    "job_id": spec.job_id,
-                    "epoch": int(spec.epoch),
-                    "rank": int(spec.rank),
-                }
-            )
-
-        return json.dumps(rows, separators=(",", ":")).encode("utf-8"), "json_rows_v1"
+        else:
+            raise NotImplementedError("only image batches from S3 are supported in this worker")
 
     def _fetch_one_sample(
         self,
         sample: batchflow_pb2.SampleRef,
-        *,
-        region_name: str | None = None,
     ) -> tuple[batchflow_pb2.SampleRef, bytes, float]:
         io_start = time.perf_counter()
-        raw = read_s3_bytes(sample.source_uri, region_name=region_name, s3_client = self.s3_client)
+        raw = read_s3_bytes(sample.source_uri, s3_client = self.s3_client)
         worker_io_time_sec = time.perf_counter() - io_start
         return sample, raw, worker_io_time_sec
 
@@ -498,17 +463,8 @@ class WorkerRuntime:
         spec: batchflow_pb2.BatchSpec,
         sample_metas: list[Dict[str, str]],
     ) -> bytes:
-        transform_name = sample_metas[0].get(
-            "transform_name",
-            self.config.transform_name,
-        )
-        delay_ms = float(
-            sample_metas[0].get(
-                "simulated_processing_delay_ms",
-                str(self.config.simulated_processing_delay_ms),
-            )
-        )
-        transform = build_image_transform(transform_name, delay_ms=delay_ms)
+        transform_name = sample_metas[0].get("transform") 
+        transform = build_image_transform(transform_name)
 
         # Stage 1: fetch S3 bytes
         if self.config.s3_threads <= 1:
@@ -640,10 +596,6 @@ def make_default_worker(
     worker_id: Optional[str] = None,
     fetch_host: str = "127.0.0.1",
     fetch_port: int = 60061,
-    transform_name: str = "resize_224_uint8",
-    simulated_processing_delay_ms: float = 0.0,
-    enable_simulated_delay: bool = False,
-    records_per_second: float = 0.0,
     s3_threads: int = 4,
     decode_transform_threads: int = 4,
     poll_interval_seconds: float = 0.02,
@@ -661,10 +613,6 @@ def make_default_worker(
         planner_addr=planner_addr,
         fetch_host=fetch_host,
         fetch_port=fetch_port,
-        transform_name=transform_name,
-        simulated_processing_delay_ms=simulated_processing_delay_ms,
-        enable_simulated_delay=enable_simulated_delay,
-        records_per_second=records_per_second,
         s3_threads=s3_threads,
         decode_transform_threads=decode_transform_threads,
         poll_interval_seconds=poll_interval_seconds,

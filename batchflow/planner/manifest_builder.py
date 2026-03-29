@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import logging
-from typing import List
+from typing import Any, List
 
-from batchflow.common.s3io import iter_s3_prefix, read_s3_json, write_s3_json
 from batchflow.common.models import DatasetManifest, SampleRef
+from batchflow.common.s3io import iter_s3_prefix, read_s3_json, write_s3_json
 
 LOGGER = logging.getLogger("batchflow.planner.manifest_builder")
 
@@ -36,6 +36,8 @@ def build_demo_manifest(
         dataset_id=dataset_id,
         dataset_version=dataset_version,
         samples=samples,
+        num_classes=None,
+        num_samples=len(samples),
         metadata={
             "num_shards": num_shards,
             "records_per_shard": records_per_shard,
@@ -53,11 +55,128 @@ def _default_manifest_uri(
     return f"{base}/_batchflow/manifests/{dataset_id}/{dataset_version}/{split}.manifest.json"
 
 
-def _manifest_to_payload(manifest: DatasetManifest) -> dict:
-    return {
+def _as_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _infer_num_classes(samples: list[SampleRef]) -> int | None:
+    labels: set[int] = set()
+    class_names: set[str] = set()
+
+    for sample in samples:
+        label = sample.metadata.get("label")
+        if label is not None:
+            try:
+                labels.add(int(label))
+            except (TypeError, ValueError):
+                pass
+
+        class_name = sample.metadata.get("class_name")
+        if class_name:
+            class_names.add(str(class_name))
+
+    if class_names:
+        return len(class_names)
+    if labels:
+        return len(labels)
+    return None
+
+
+def _manifest_from_payload(payload: dict[str, Any]) -> DatasetManifest:
+    metadata = dict(payload.get("metadata", {}))
+
+    sample_payloads = payload.get("samples", [])
+    samples = [
+        SampleRef(
+            sample_id=item["sample_id"],
+            shard_id=item["shard_id"],
+            offset=int(item["offset"]),
+            source_uri=item["source_uri"],
+            metadata=dict(item.get("metadata", {})),
+        )
+        for item in sample_payloads
+    ]
+
+    num_samples = _as_int(payload.get("num_samples"))
+    if num_samples is None:
+        num_samples = _as_int(metadata.get("num_samples"))
+    if num_samples is None:
+        num_samples = len(samples)
+
+    num_classes = _as_int(payload.get("num_classes"))
+    if num_classes is None:
+        num_classes = _as_int(metadata.get("num_classes"))
+    if num_classes is None:
+        class_to_idx = metadata.get("class_to_idx")
+        if isinstance(class_to_idx, dict):
+            num_classes = len(class_to_idx)
+    if num_classes is None:
+        class_names = metadata.get("class_names")
+        if isinstance(class_names, list):
+            num_classes = len(class_names)
+    if num_classes is None:
+        num_classes = _infer_num_classes(samples)
+
+    # keep normalized values in metadata too for compatibility
+    metadata["num_samples"] = num_samples
+    if num_classes is not None:
+        metadata["num_classes"] = num_classes
+
+    return DatasetManifest(
+        dataset_id=payload["dataset_id"],
+        dataset_version=payload["dataset_version"],
+        samples=samples,
+        num_classes=num_classes,
+        num_samples=num_samples,
+        metadata=metadata,
+    )
+
+
+def _load_manifest_from_s3(
+    *,
+    manifest_uri: str,
+) -> DatasetManifest | None:
+    try:
+        payload = read_s3_json(manifest_uri)
+    except Exception:
+        LOGGER.exception("failed reading manifest from %s", manifest_uri)
+        return None
+
+    if not isinstance(payload, dict):
+        LOGGER.warning("manifest at %s is not a JSON object", manifest_uri)
+        return None
+
+    try:
+        manifest = _manifest_from_payload(payload)
+    except Exception:
+        LOGGER.exception("failed parsing manifest payload from %s", manifest_uri)
+        return None
+
+    LOGGER.info(
+        "loaded cached manifest from %s num_samples=%s num_classes=%s",
+        manifest_uri,
+        manifest.num_samples,
+        manifest.num_classes,
+    )
+    return manifest
+
+
+def _save_manifest_to_s3(
+    *,
+    manifest: DatasetManifest,
+    manifest_uri: str,
+) -> None:
+    payload = {
         "dataset_id": manifest.dataset_id,
         "dataset_version": manifest.dataset_version,
         "metadata": dict(manifest.metadata),
+        "num_classes": manifest.num_classes,
+        "num_samples": manifest.num_samples,
         "samples": [
             {
                 "sample_id": s.sample_id,
@@ -69,55 +188,7 @@ def _manifest_to_payload(manifest: DatasetManifest) -> dict:
             for s in manifest.samples
         ],
     }
-
-
-def _manifest_from_payload(payload: dict) -> DatasetManifest:
-    samples = [
-        SampleRef(
-            sample_id=item["sample_id"],
-            shard_id=item["shard_id"],
-            offset=int(item["offset"]),
-            source_uri=item["source_uri"],
-            metadata=dict(item.get("metadata", {})),
-        )
-        for item in payload["samples"]
-    ]
-
-    return DatasetManifest(
-        dataset_id=payload["dataset_id"],
-        dataset_version=payload["dataset_version"],
-        samples=samples,
-        metadata=dict(payload.get("metadata", {})),
-    )
-
-
-def _load_manifest_from_s3(
-    *,
-    manifest_uri: str,
-    region_name: str | None = None,
-) -> DatasetManifest | None:
-    try:
-        payload = read_s3_json(manifest_uri, region_name=region_name)
-    except Exception:
-        return None
-
-    if not isinstance(payload, dict):
-        return None
-
-    return _manifest_from_payload(payload)
-
-
-def _save_manifest_to_s3(
-    *,
-    manifest: DatasetManifest,
-    manifest_uri: str,
-    region_name: str | None = None,
-) -> None:
-    write_s3_json(
-        manifest_uri,
-        _manifest_to_payload(manifest),
-        region_name=region_name,
-    )
+    write_s3_json(manifest_uri, payload)
 
 
 def build_s3_imagefolder_manifest(
@@ -126,7 +197,6 @@ def build_s3_imagefolder_manifest(
     dataset_version: str,
     prefix_uri: str,
     split: str = "train",
-    region_name: str | None = None,
     extensions: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".JPEG"),
     transform_name: str | None = None,
     manifest_uri: str | None = None,
@@ -134,7 +204,6 @@ def build_s3_imagefolder_manifest(
     write_manifest_if_missing: bool = True,
     force_rebuild: bool = False,
 ) -> DatasetManifest:
-    
     base = prefix_uri.rstrip("/")
     split_prefix = f"{base}/{split}/"
     manifest_uri = manifest_uri or _default_manifest_uri(
@@ -145,21 +214,20 @@ def build_s3_imagefolder_manifest(
     )
 
     if use_cached_manifest and not force_rebuild:
-        LOGGER.info(f"checking for existing manifest at {manifest_uri}...")
+        LOGGER.info("checking for existing manifest at %s...", manifest_uri)
         cached = _load_manifest_from_s3(
             manifest_uri=manifest_uri,
-            region_name=region_name,
         )
         if cached is not None:
             return cached
-        
-    LOGGER.info(f"building manifest from S3 prefix {split_prefix}...")
+
+    LOGGER.info("building manifest from S3 prefix %s...", split_prefix)
     normalized_exts = tuple(ext.lower() for ext in extensions)
 
     uris: list[tuple[str, str]] = []
     class_names: set[str] = set()
 
-    for uri in iter_s3_prefix(split_prefix, region_name=region_name):
+    for uri in iter_s3_prefix(split_prefix):
         if not uri.lower().endswith(normalized_exts):
             continue
 
@@ -179,7 +247,8 @@ def build_s3_imagefolder_manifest(
         class_names.add(class_name)
         uris.append((uri, class_name))
 
-    class_to_idx = {name: idx for idx, name in enumerate(sorted(class_names))}
+    sorted_class_names = sorted(class_names)
+    class_to_idx = {name: idx for idx, name in enumerate(sorted_class_names)}
 
     samples: List[SampleRef] = []
     for i, (uri, class_name) in enumerate(uris):
@@ -204,25 +273,28 @@ def build_s3_imagefolder_manifest(
         dataset_id=dataset_id,
         dataset_version=dataset_version,
         samples=samples,
+        num_classes=len(class_to_idx),
+        num_samples=len(samples),
         metadata={
             "source": "s3-imagefolder",
             "prefix_uri": prefix_uri,
             "split": split,
-            "region_name": region_name or "",
+            "num_samples": len(samples),
             "num_classes": len(class_to_idx),
+            "class_names": sorted_class_names,
+            "class_to_idx": class_to_idx,
             "manifest_uri": manifest_uri,
         },
     )
 
     if write_manifest_if_missing:
-        LOGGER.info(f"saving manifest to {manifest_uri}...")
+        LOGGER.info("saving manifest to %s...", manifest_uri)
         try:
             _save_manifest_to_s3(
                 manifest=manifest,
                 manifest_uri=manifest_uri,
-                region_name=region_name,
             )
         except Exception:
-            LOGGER.exception(f"failed to save manifest to {manifest_uri}")
+            LOGGER.exception("failed to save manifest to %s", manifest_uri)
 
     return manifest
