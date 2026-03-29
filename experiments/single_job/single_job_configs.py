@@ -69,6 +69,7 @@ class SingleJobExperimentConfig:
     )
     device: str = "auto"          # "auto" | "cpu" | "cuda" | "cuda:0"
     use_amp: bool | None = None   # None => enable automatically on CUDA
+    worker_launch_mode: str = "thread"   # "thread" | "process"
 
 
 @dataclass(frozen=True)
