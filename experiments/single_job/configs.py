@@ -54,14 +54,12 @@ def _base_workload(
         drop_last=False,
     )
 
-
 def _base_execution(*, device: str = "auto") -> ExecutionConfig:
     return ExecutionConfig(
         device=device,
         use_amp=None,
         results_dir=Path("results"),
     )
-
 
 def _make_spec(
     *,
@@ -90,9 +88,9 @@ def batchflow_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
     workload = _base_workload(
         model_name="resnet18",
         transform_name="imagenet_train",
-        num_steps=100,
+        num_steps=15,
     )
-    execution = _base_execution(device="cpu")
+    execution = _base_execution(device="cuda")
 
     return (
         _make_spec(
@@ -122,7 +120,7 @@ def batchflow_single_job_single_machine_worker_sweep(
             model_name=model_name,
             transform_name=transform_name,
         )
-        execution = _base_execution()
+        execution = _base_execution(device="gpu")
 
         for worker_count in worker_counts:
             runs.append(
