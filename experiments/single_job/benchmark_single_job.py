@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import multiprocessing as mp
 import time
@@ -91,7 +92,8 @@ def main() -> None:
 
             # unified system info
             "runner": result["runner"],
-            "system_config": result["system"], 
+            "system_config": json.dumps(result["system"]), 
+            
         })
 
         # ---------------------------------------
