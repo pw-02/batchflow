@@ -166,9 +166,11 @@ def launch_batchflow_runtime(
     num_classes = int(manifest.metadata.get("num_classes", 1000))
 
     store = PlannerStore()
+
     batch_planner = RollingBatchPlanner(
         lookahead_default=system.batchflow_lookahead_batches
     )
+
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=8,
@@ -179,6 +181,7 @@ def launch_batchflow_runtime(
             trainer_feedback_weight=system.trainer_feedback_weight,
         )
     )
+
     planner_service = PlannerService(
         store=store,
         batch_planner=batch_planner,
@@ -257,7 +260,8 @@ def launch_batchflow_runtime(
         for worker in workers:
             worker.start()
 
-    time.sleep(1.0)
+    LOGGER.info(f"Launched batchflow runtime with {len(workers)} in-process workers and {len(worker_processes)} worker processes")
+    time.sleep(25.0)
 
     runtime = BatchflowRuntime(
         planner_service=planner_service,
