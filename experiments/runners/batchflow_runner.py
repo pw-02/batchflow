@@ -256,10 +256,11 @@ def run_batchflow_experiment(
 
     manifest = build_s3_imagefolder_manifest(
         dataset_id=workload.dataset_name,
-        dataset_uri=workload.dataset_uri,
         dataset_version=workload.dataset_version,
+        prefix_uri=workload.dataset_uri,
         split=workload.split,
         region_name=workload.region_name,
+        transform_name=workload.transform_name,
     )
 
     runtime = start_batchflow_runtime(
