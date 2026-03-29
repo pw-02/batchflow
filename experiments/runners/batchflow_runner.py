@@ -26,149 +26,144 @@ from experiments.common.runner_core import (
     run_training_loop,
     set_seed,
 )
+from experiments.config.types import (
+    BatchflowDatasetRuntimeConfig,
+    BatchflowSystemConfig,
+    ExecutionConfig,
+    WorkloadConfig,
+)
 
 LOGGER = logging.getLogger("experiments.runners.batchflow_runner")
 
 
-@dataclass(frozen=True)
-class RunResult:
-    step_rows: list[dict[str, Any]]
-    summary_row: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class WorkerProcessConfig:
-    planner_addr: str
-    cache_root: str
-    worker_id: str
-    fetch_host: str
-    fetch_port: int
-    transform_name: str
-    simulated_processing_delay_ms: float
-    enable_simulated_delay: bool
-    records_per_second: float
-    s3_threads: int
-    decode_transform_threads: int
-    poll_interval_seconds: float
-    transient_storage_backend: str
-
-
-@dataclass
-class WorkerProcessHandle:
-    process: Any
-    stop_event: Any
-    worker_id: str
-    fetch_port: int
-
-
 @dataclass
 class BatchflowRuntime:
-    planner_service: PlannerService
+    planner_service: Any
     planner_server: Any
+    workers: list[Any]
+    worker_processes: list[mp.Process]
     store: PlannerStore
     cache_root: Path
     worker_launch_mode: str
-    workers: list[Any]
-    worker_processes: list[WorkerProcessHandle]
 
-    def shutdown(self) -> None:
+    def stop(self) -> None:
         if self.worker_launch_mode == "process":
-            for handle in self.worker_processes:
-                try:
-                    handle.stop_event.set()
-                except Exception:
-                    LOGGER.exception("failed to signal worker process stop")
-
-            for handle in self.worker_processes:
-                try:
-                    handle.process.join(timeout=10.0)
-                    if handle.process.is_alive():
-                        handle.process.terminate()
-                        handle.process.join(timeout=5.0)
-                except Exception:
-                    LOGGER.exception("failed to stop worker process")
+            for proc in self.worker_processes:
+                if proc.is_alive():
+                    proc.terminate()
+            for proc in self.worker_processes:
+                proc.join(timeout=5.0)
         else:
             for worker in self.workers:
                 try:
                     worker.stop()
                 except Exception:
-                    LOGGER.exception("failed to stop in-process worker")
+                    LOGGER.exception("failed to stop worker cleanly")
 
-        try:
-            self.planner_service.shutdown()
-        except Exception:
-            LOGGER.exception("failed to shutdown planner service")
-
-        try:
+        if self.planner_server is not None:
             self.planner_server.stop(0)
-        except Exception:
-            LOGGER.exception("failed to stop planner server")
-
-        if self.cache_root.exists():
-            shutil.rmtree(self.cache_root, ignore_errors=True)
 
 
-def _worker_process_main(cfg: WorkerProcessConfig, stop_event: Any) -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
-
-    worker = make_default_worker(
-        planner_addr=cfg.planner_addr,
-        cache_root=cfg.cache_root,
-        worker_id=cfg.worker_id,
-        fetch_host=cfg.fetch_host,
-        fetch_port=cfg.fetch_port,
-        transform_name=cfg.transform_name,
-        simulated_processing_delay_ms=cfg.simulated_processing_delay_ms,
-        enable_simulated_delay=cfg.enable_simulated_delay,
-        records_per_second=cfg.records_per_second,
-        s3_threads=cfg.s3_threads,
-        decode_transform_threads=cfg.decode_transform_threads,
-        poll_interval_seconds=cfg.poll_interval_seconds,
-        transient_storage_backend=cfg.transient_storage_backend,
-    )
-
-    try:
-        worker.start()
-        while not stop_event.is_set():
-            time.sleep(0.25)
-    finally:
-        try:
-            worker.stop()
-        except Exception:
-            LOGGER.exception("failed to stop worker process cleanly")
-
-
-def launch_batchflow_runtime(
+def build_batchflow_torch_config(
     *,
-    workload,
-    execution,
-    system,
-) -> tuple[BatchflowRuntime, int]:
-    cache_root = execution.tmp_dir / f"batchflow_cache_{time.strftime('%Y%m%d_%H%M%S')}"
-    if cache_root.exists():
-        shutil.rmtree(cache_root)
-    cache_root.mkdir(parents=True, exist_ok=True)
-
-    manifest = build_s3_imagefolder_manifest(
+    system: BatchflowSystemConfig,
+    workload: WorkloadConfig,
+    runtime: BatchflowDatasetRuntimeConfig,
+) -> BatchFlowTorchConfig:
+    return BatchFlowTorchConfig(
+        planner_addr=system.planner_addr,
+        job_id=runtime.job_id,
         dataset_id=workload.dataset_name,
         dataset_version=workload.dataset_version,
-        prefix_uri=workload.dataset_uri,
-        split=workload.split,
-        region_name=workload.region_name,
-        extra_sample_metadata={
-            "transform_name": workload.transform_name,
-            "simulated_processing_delay_ms": str(workload.simulated_processing_delay_ms),
-        },
+        pipeline_id=f"imagefolder-{workload.transform_name}",
+        pipeline_version="v1",
+        epoch=runtime.epoch,
+        rank=runtime.rank,
+        world_size=runtime.world_size,
+        batch_size=workload.batch_size,
+        drop_last=workload.drop_last,
+        shuffle=workload.shuffle,
+        seed=workload.seed,
+        lookahead_batches=system.lookahead_batches,
+        request_poll_interval_seconds=system.request_poll_interval_seconds,
+        fetch_timeout_seconds=system.fetch_timeout_seconds,
+        planner_timeout_seconds=system.planner_timeout_seconds,
+        prefetch_batches=system.prefetch_batches,
+        queue_get_timeout_seconds=system.queue_get_timeout_seconds,
     )
-    num_classes = int(manifest.metadata.get("num_classes", 1000))
+
+
+def build_batchflow_dataset(
+    *,
+    system: BatchflowSystemConfig,
+    workload: WorkloadConfig,
+    runtime: BatchflowDatasetRuntimeConfig,
+) -> BatchFlowIterableDataset:
+    return BatchFlowIterableDataset(
+        build_batchflow_torch_config(
+            system=system,
+            workload=workload,
+            runtime=runtime,
+        )
+    )
+
+
+def _make_worker(
+    *,
+    worker_index: int,
+    system: BatchflowSystemConfig,
+    workload: WorkloadConfig,
+    cache_root: Path,
+):
+    return make_default_worker(
+        planner_addr=system.planner_addr,
+        cache_root=str(cache_root),
+        worker_id=f"single-worker-{worker_index}",
+        fetch_host="127.0.0.1",
+        fetch_port=system.worker_fetch_ports_start + worker_index,
+        transform_name=workload.transform_name,
+        simulated_processing_delay_ms=workload.simulated_processing_delay_ms,
+        enable_simulated_delay=False,
+        records_per_second=0.0,
+        s3_threads=system.s3_threads,
+        decode_transform_threads=system.decode_transform_threads,
+        poll_interval_seconds=system.worker_poll_interval_seconds,
+        transient_storage_backend=system.transient_storage_backend,
+    )
+
+
+def _worker_process_main(
+    worker_index: int,
+    system: BatchflowSystemConfig,
+    workload: WorkloadConfig,
+    cache_root: str,
+) -> None:
+    worker = _make_worker(
+        worker_index=worker_index,
+        system=system,
+        workload=workload,
+        cache_root=Path(cache_root),
+    )
+    worker.start()
+    try:
+        while True:
+            time.sleep(3600)
+    finally:
+        worker.stop()
+
+
+def start_batchflow_runtime(
+    *,
+    system: BatchflowSystemConfig,
+    workload: WorkloadConfig,
+    manifest,
+    cache_root: Path,
+) -> BatchflowRuntime:
+    cache_root.mkdir(parents=True, exist_ok=True)
 
     store = PlannerStore()
-
     batch_planner = RollingBatchPlanner(
-        lookahead_default=system.batchflow_lookahead_batches
+        lookahead_default=system.lookahead_batches,
     )
 
     scheduler = BatchflowScheduler(
@@ -197,152 +192,126 @@ def launch_batchflow_runtime(
     )
 
     workers: list[Any] = []
-    worker_processes: list[WorkerProcessHandle] = []
+    worker_processes: list[mp.Process] = []
 
-    if system.worker_launch_mode == "process":
-        ctx = mp.get_context("spawn")
-        for i in range(system.batchflow_worker_count):
-            worker_id = f"batchflow-worker-{i}"
-            fetch_port = system.batchflow_worker_fetch_ports_start + i
-            stop_event = ctx.Event()
-
-            proc_cfg = WorkerProcessConfig(
-                planner_addr=system.planner_addr,
-                cache_root=str(cache_root),
-                worker_id=worker_id,
-                fetch_host="127.0.0.1",
-                fetch_port=fetch_port,
-                transform_name=workload.transform_name,
-                simulated_processing_delay_ms=workload.simulated_processing_delay_ms,
-                enable_simulated_delay=False,
-                records_per_second=0.0,
-                s3_threads=system.batchflow_s3_threads,
-                decode_transform_threads=system.batchflow_decode_transform_threads,
-                poll_interval_seconds=system.batchflow_worker_poll_interval_seconds,
-                transient_storage_backend=system.transient_storage_backend,
-            )
-
-            proc = ctx.Process(
-                target=_worker_process_main,
-                args=(proc_cfg, stop_event),
-                daemon=False,
-                name=worker_id,
-            )
-            proc.start()
-
-            worker_processes.append(
-                WorkerProcessHandle(
-                    process=proc,
-                    stop_event=stop_event,
-                    worker_id=worker_id,
-                    fetch_port=fetch_port,
-                )
-            )
-    else:
-        for i in range(system.batchflow_worker_count):
-            worker = make_default_worker(
-                planner_addr=system.planner_addr,
-                cache_root=str(cache_root),
-                worker_id=f"batchflow-worker-{i}",
-                fetch_host="127.0.0.1",
-                fetch_port=system.batchflow_worker_fetch_ports_start + i,
-                transform_name=workload.transform_name,
-                simulated_processing_delay_ms=workload.simulated_processing_delay_ms,
-                enable_simulated_delay=False,
-                records_per_second=0.0,
-                s3_threads=system.batchflow_s3_threads,
-                decode_transform_threads=system.batchflow_decode_transform_threads,
-                poll_interval_seconds=system.batchflow_worker_poll_interval_seconds,
-                transient_storage_backend=system.transient_storage_backend,
+    if system.worker_launch_mode == "thread":
+        for i in range(system.worker_count):
+            worker = _make_worker(
+                worker_index=i,
+                system=system,
+                workload=workload,
+                cache_root=cache_root,
             )
             workers.append(worker)
 
         for worker in workers:
             worker.start()
 
-    LOGGER.info(f"Launched batchflow runtime with {len(workers)} in-process workers and {len(worker_processes)} worker processes, waiting for workers to be ready...")
-    time.sleep(30 if system.worker_launch_mode == "process" else 2)
+    elif system.worker_launch_mode == "process":
+        ctx = mp.get_context("spawn")
+        for i in range(system.worker_count):
+            proc = ctx.Process(
+                target=_worker_process_main,
+                args=(i, system, workload, str(cache_root)),
+                name=f"batchflow-worker-{i}",
+                daemon=True,
+            )
+            proc.start()
+            worker_processes.append(proc)
+    else:
+        raise ValueError(
+            f"Unknown worker_launch_mode={system.worker_launch_mode!r}"
+        )
 
-    runtime = BatchflowRuntime(
+    time.sleep(0.5)
+
+    return BatchflowRuntime(
         planner_service=planner_service,
         planner_server=planner_server,
+        workers=workers,
+        worker_processes=worker_processes,
         store=store,
         cache_root=cache_root,
         worker_launch_mode=system.worker_launch_mode,
-        workers=workers,
-        worker_processes=worker_processes,
     )
-    return runtime, num_classes
 
 
-def run_batchflow_single_job(
+def run_batchflow_experiment(
     *,
-    workload,
-    execution,
-    system,
-    run_name: str,
-    num_classes: int,
-    pretrained: bool = False,
-) -> RunResult:
+    workload: WorkloadConfig,
+    system: BatchflowSystemConfig,
+    execution: ExecutionConfig,
+) -> dict[str, Any]:
     set_seed(workload.seed)
 
-    device, use_amp = resolve_device_and_amp(execution)
+    device, use_amp = resolve_device_and_amp(
+        execution.device,
+        execution.use_amp,
+    )
 
-    dataset = BatchFlowIterableDataset(
-        BatchFlowTorchConfig(
-            planner_addr=system.planner_addr,
-            job_id="",
-            dataset_id=workload.dataset_name,
-            dataset_version=workload.dataset_version,
-            pipeline_id=f"imagefolder-{workload.transform_name}",
-            pipeline_version="v1",
-            epoch=0,
-            rank=0,
-            world_size=1,
-            batch_size=workload.batch_size,
-            drop_last=False,
-            shuffle=True,
-            seed=workload.seed,
-            lookahead_batches=system.batchflow_lookahead_batches,
-            request_poll_interval_seconds=0.05,
-            fetch_timeout_seconds=30.0,
-            planner_timeout_seconds=50.0,
-            prefetch_batches=system.batchflow_prefetch_batches,
-            queue_get_timeout_seconds=0.5,
-        )
+    cache_root = execution.tmp_dir / "batchflow_cache"
+    if cache_root.exists():
+        shutil.rmtree(cache_root)
+    cache_root.mkdir(parents=True, exist_ok=True)
+
+    manifest = build_s3_imagefolder_manifest(
+        dataset_uri=workload.dataset_uri,
+        dataset_name=workload.dataset_name,
+        dataset_version=workload.dataset_version,
+        split=workload.split,
+        region_name=workload.region_name,
+    )
+
+    runtime = start_batchflow_runtime(
+        system=system,
+        workload=workload,
+        manifest=manifest,
+        cache_root=cache_root,
+    )
+
+    dataset_runtime = BatchflowDatasetRuntimeConfig(
+        job_id="",
+        epoch=0,
+        rank=0,
+        world_size=1,
+    )
+
+    dataset = build_batchflow_dataset(
+        system=system,
+        workload=workload,
+        runtime=dataset_runtime,
     )
 
     model = build_model(
-        workload.model_name,
-        num_classes=num_classes,
-        pretrained=pretrained,
+        model_name=workload.model_name,
+        num_classes=getattr(manifest, "num_classes", None),
     ).to(device)
 
-    optimizer = torch.optim.Adam(model.parameters(), lr=workload.learning_rate)
-    criterion = nn.CrossEntropyLoss()
-
-    step_rows, summary = run_training_loop(
-        mode=run_name,
-        batch_iter=dataset,
-        model=model,
-        optimizer=optimizer,
-        criterion=criterion,
-        num_steps=workload.num_steps,
-        warmup_steps=workload.warmup_steps,
-        extra_summary={
-            "system": "batchflow",
-            "run_name": run_name,
-            "model_name": workload.model_name,
-            "transform_name": workload.transform_name,
-            "batchflow_worker_count": system.batchflow_worker_count,
-            "scheduler_mode": system.scheduler_mode,
-            "trainer_feedback_weight": system.trainer_feedback_weight,
-            "worker_launch_mode": system.worker_launch_mode,
-        },
-        device=device,
-        use_amp=use_amp,
-        show_progress=True,
-        progress_desc=run_name,
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=workload.learning_rate,
     )
 
-    return RunResult(step_rows=step_rows, summary_row=summary)
+    loss_fn = nn.CrossEntropyLoss()
+
+    try:
+        metrics = run_training_loop(
+            model=model,
+            dataset=dataset,
+            optimizer=optimizer,
+            loss_fn=loss_fn,
+            device=device,
+            use_amp=use_amp,
+            num_steps=workload.num_steps,
+            warmup_steps=workload.warmup_steps,
+        )
+    finally:
+        runtime.stop()
+
+    return {
+        "runner": "batchflow",
+        "workload": workload.__dict__,
+        "system": system.to_dict,
+        "execution": execution.__dict__,
+        "metrics": metrics,
+    }

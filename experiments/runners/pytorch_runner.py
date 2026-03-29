@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 import torch
@@ -14,27 +13,18 @@ from experiments.common.runner_core import (
     run_training_loop,
     set_seed,
 )
+from experiments.config.types import (
+    ExecutionConfig,
+    PytorchSystemConfig,
+    WorkloadConfig,
+)
 
 
-@dataclass(frozen=True)
-class RunResult:
-    step_rows: list[dict[str, Any]]
-    summary_row: dict[str, Any]
-
-
-def run_pytorch_single_job(
+def build_pytorch_dataset(
     *,
-    workload,
-    execution,
-    system,
-    run_name: str,
-    pretrained: bool = False,
-) -> RunResult:
-    set_seed(workload.seed)
-
-    device, use_amp = resolve_device_and_amp(execution)
-
-    dataset = S3ImageFolderDataset(
+    workload: WorkloadConfig,
+) -> S3ImageFolderDataset:
+    return S3ImageFolderDataset(
         dataset_id=workload.dataset_name,
         dataset_version=workload.dataset_version,
         prefix_uri=workload.dataset_uri,
@@ -45,15 +35,62 @@ def run_pytorch_single_job(
         write_manifest_if_missing=True,
         simulated_processing_delay_ms=workload.simulated_processing_delay_ms,
     )
-    num_classes = len(dataset.class_to_idx)
 
-    loader = DataLoader(
+
+def build_pytorch_dataloader(
+    *,
+    dataset: S3ImageFolderDataset,
+    workload: WorkloadConfig,
+    system: PytorchSystemConfig,
+    execution: ExecutionConfig,
+) -> DataLoader:
+    device, _ = resolve_device_and_amp(
+        execution.device,
+        execution.use_amp,
+    )
+
+    persistent_workers = (
+        system.persistent_workers
+        if system.persistent_workers is not None
+        else system.num_workers > 0
+    )
+
+    return DataLoader(
         dataset,
         batch_size=workload.batch_size,
-        shuffle=True,
+        shuffle=workload.shuffle,
+        drop_last=workload.drop_last,
         num_workers=system.num_workers,
-        persistent_workers= False,
+        persistent_workers=persistent_workers if system.num_workers > 0 else False,
         pin_memory=(device.type == "cuda"),
+    )
+
+
+def run_pytorch_experiment(
+    *,
+    workload: WorkloadConfig,
+    execution: ExecutionConfig,
+    system: PytorchSystemConfig,
+    run_name: str,
+    pretrained: bool = False,
+) -> dict[str, Any]:
+    set_seed(workload.seed)
+
+    device, use_amp = resolve_device_and_amp(
+        execution.device,
+        execution.use_amp,
+    )
+
+    dataset = build_pytorch_dataset(
+        workload=workload,
+    )
+    num_classes = len(dataset.class_to_idx)
+
+    loader = build_pytorch_dataloader(
+        dataset=dataset,
+        workload=workload,
+        system=system,
+        execution=execution,
     )
 
     model = build_model(
@@ -62,10 +99,13 @@ def run_pytorch_single_job(
         pretrained=pretrained,
     ).to(device)
 
-    optimizer = torch.optim.Adam(model.parameters(), lr=workload.learning_rate)
+    optimizer = torch.optim.Adam(
+        model.parameters(),
+        lr=workload.learning_rate,
+    )
     criterion = nn.CrossEntropyLoss()
 
-    step_rows, summary = run_training_loop(
+    step_rows, summary_row = run_training_loop(
         mode=run_name,
         batch_iter=loader,
         model=model,
@@ -87,4 +127,15 @@ def run_pytorch_single_job(
         progress_desc=run_name,
     )
 
-    return RunResult(step_rows=step_rows, summary_row=summary)
+    metrics = {
+        "step_rows": step_rows,
+        "summary_row": summary_row,
+    }
+
+    return {
+        "runner": "pytorch",
+        "workload": workload.__dict__,
+        "system": system.to_dict,
+        "execution": execution.__dict__,
+        "metrics": metrics,
+    }

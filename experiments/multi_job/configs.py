@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from experiments.common.config_types import (
+from experiments.config.types import (
     BatchflowSystemConfig,
     ExecutionConfig,
     PytorchSystemConfig,
