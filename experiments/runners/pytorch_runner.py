@@ -52,7 +52,7 @@ def run_pytorch_single_job(
         batch_size=workload.batch_size,
         shuffle=True,
         num_workers=system.num_workers,
-        persistent_workers=(system.persistent_workers if system.num_workers > 0 else False),
+        persistent_workers= False,
         pin_memory=(device.type == "cuda"),
     )
 
@@ -79,7 +79,6 @@ def run_pytorch_single_job(
             "model_name": workload.model_name,
             "transform_name": workload.transform_name,
             "pytorch_num_workers": system.num_workers,
-            "pytorch_persistent_workers": int(system.persistent_workers),
             "batchflow_worker_count": 0,
         },
         device=device,

@@ -34,7 +34,7 @@ class ExecutionConfig:
 @dataclass(frozen=True)
 class PytorchSystemConfig:
     num_workers: int = 0
-    persistent_workers: bool = False
+
 
 
 @dataclass(frozen=True)

@@ -57,9 +57,8 @@ def pytorch_single_job_single_machine_worker_sweep() -> tuple[SingleJobRunSpec, 
         workload = _base_workload(model_name=model_name, transform_name=transform_name)
         execution = _base_execution()
 
-        for num_workers, persistent_workers in PYTORCH_WORKER_SWEEP:
-            suffix = "_persist" if persistent_workers and num_workers > 0 else ""
-            run_name = f"pytorch_{model_name}_nw{num_workers}{suffix}"
+        for num_workers in PYTORCH_WORKER_SWEEP:
+            run_name = f"pytorch_{model_name}_nw{num_workers}"
 
             runs.append(
                 SingleJobRunSpec(
@@ -69,7 +68,6 @@ def pytorch_single_job_single_machine_worker_sweep() -> tuple[SingleJobRunSpec, 
                     execution=execution,
                     system=PytorchSystemConfig(
                         num_workers=num_workers,
-                        persistent_workers=persistent_workers,
                     ),
                 )
             )
@@ -104,5 +102,49 @@ def batchflow_single_job_single_machine_worker_sweep(
                     ),
                 )
             )
+
+    return tuple(runs)
+
+
+def resnet18_batchflow_v_pyorch_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
+    runs: list[SingleJobRunSpec] = []
+
+    model_name = "resnet18"
+    transform_name = MODEL_TRANSFORM_MAP[model_name]
+    workload = _base_workload(model_name=model_name, transform_name=transform_name)
+    execution = _base_execution()
+    worker_sweep = [32]
+
+    for worker_count in worker_sweep:
+        run_name = f"batchflow_{model_name}_w{worker_count}_process"
+
+        runs.append(
+            SingleJobRunSpec(
+                run_name=run_name,
+                system_name="batchflow",
+                workload=workload,
+                execution=execution,
+                system=BatchflowSystemConfig(
+                    batchflow_worker_count=worker_count,
+                    worker_launch_mode="process",
+                    scheduler_mode="planner_adaptive",
+                ),
+            )
+        )
+    
+    for num_workers in worker_sweep:
+        run_name = f"pytorch_{model_name}_nw{num_workers}"
+
+        runs.append(
+            SingleJobRunSpec(
+                run_name=run_name,
+                system_name="pytorch",
+                workload=workload,
+                execution=execution,
+                system=PytorchSystemConfig(
+                    num_workers=num_workers,
+                ),
+            )
+        )
 
     return tuple(runs)
