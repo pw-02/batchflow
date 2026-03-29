@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from unittest import loader
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
@@ -292,7 +293,7 @@ def run_batchflow_single_job(
         "job_name": job_spec.job_name,
         "compute_mode": job_spec.compute_mode,
         "model_name": job_spec.model_name,
-        "pytorch_num_workers": 1,
+        "pytorch_num_workers": 0,
         "pytorch_persistent_workers": 0,
         "batchflow_worker_count": worker_count,
         "transform_name": transform_name,
@@ -300,17 +301,17 @@ def run_batchflow_single_job(
         "use_amp": int(use_amp),
     }
 
-    loader = DataLoader(
-        dataset,
-        batch_size=None,
-        num_workers=extra["pytorch_num_workers"],
-        pin_memory=(device.type == "cuda"),
-    )
+    # loader = DataLoader(
+    #     dataset,
+    #     batch_size=None,
+    #     num_workers=extra["pytorch_num_workers"],
+    #     pin_memory=(device.type == "cuda"),
+    # )
 
 
     step_rows, summary = run_training_loop(
         mode=job_spec.job_name,
-        batch_iter=loader,
+        batch_iter=dataset,
         model=model,
         optimizer=optimizer,
         criterion=criterion,

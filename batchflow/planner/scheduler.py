@@ -41,8 +41,6 @@ class SchedulerConfig:
     # - planner_adaptive: existing planner/store-signal-driven behavior
     # - trainer_feedback: planner_adaptive + trainer runtime feedback
     scheduling_mode: str = "planner_adaptive"
-    trainer_feedback_weight: float = 100.0
-
 
 class BatchflowScheduler:
     def __init__(self, config: SchedulerConfig | None = None) -> None:
