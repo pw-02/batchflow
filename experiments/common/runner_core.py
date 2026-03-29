@@ -18,24 +18,42 @@ from experiments.common.model_zoo import prepare_model_images
 
 LOGGER = logging.getLogger("batchflow.experiments.runner_core")
 
-def resolve_device_and_amp(config: Any) -> tuple[torch.device, bool]:
-    device_name = getattr(config, "device", "auto")
+from __future__ import annotations
 
-    if device_name == "auto":
+from typing import Any
+
+import torch
+
+
+def resolve_device_and_amp(
+    execution_or_device: Any = "auto",
+    use_amp: bool | None = None,
+):
+    """
+    Supports either:
+        resolve_device_and_amp(execution_config)
+    or:
+        resolve_device_and_amp(device, use_amp)
+    """
+    if hasattr(execution_or_device, "device") and hasattr(execution_or_device, "use_amp"):
+        device_str = execution_or_device.device
+        use_amp_value = execution_or_device.use_amp
+    else:
+        device_str = execution_or_device
+        use_amp_value = use_amp
+
+    if device_str == "auto":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     else:
-        device = torch.device(device_name)
+        device = torch.device(device_str)
 
-    if device.type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError(f"CUDA requested but not available: {device}")
-
-    cfg_use_amp = getattr(config, "use_amp", None)
-    if cfg_use_amp is None:
-        use_amp = device.type == "cuda"
+    if use_amp_value is None:
+        resolved_use_amp = device.type == "cuda"
     else:
-        use_amp = bool(cfg_use_amp) and device.type == "cuda"
+        resolved_use_amp = bool(use_amp_value) and device.type == "cuda"
 
-    return device, use_amp
+    return device, resolved_use_amp
+
 
 
 def set_seed(seed: int) -> None:
