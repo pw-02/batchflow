@@ -47,6 +47,7 @@ class BatchflowSystemConfig:
     batchflow_lookahead_batches: int = 64
     batchflow_prefetch_batches: int = 8
     scheduler_ready_ahead_target: int = 8
+    trainer_feedback_weight: float = 0.5
 
     batchflow_worker_fetch_ports_start: int = 60061
     batchflow_s3_threads: int = 4
@@ -56,6 +57,7 @@ class BatchflowSystemConfig:
 
     planner_host: str = "127.0.0.1"
     planner_port: int = 50051
+    
 
     @property
     def planner_addr(self) -> str:
