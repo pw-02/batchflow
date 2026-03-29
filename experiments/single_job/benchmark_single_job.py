@@ -579,8 +579,7 @@ def main() -> None:
     registry = experiment_registry()
 
     selected_experiments = [
-        "pytorch_single_job_single",
-        # "batchflow_single_job_single_48_workers",
+        "batchflow_single_job_single_48_workers",
     ]
 
     out_dir = Path("results") / "compare_single_job"
