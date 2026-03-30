@@ -42,8 +42,7 @@ def main() -> None:
 
     experiment_name = run_specs[0].experiment_name
     out_dir = run_specs[0].results_root / experiment_name
-    out_dir.mkdir(parents=True, exist_ok=True)
-
+    
     writers = ExperimentCsvWriters(
         out_dir,
         append_existing_all_summary_rows=True,
@@ -54,25 +53,18 @@ def main() -> None:
 
     try:
         for spec in run_specs:
-            run_results_dir = spec.results_root / spec.experiment_name / run_id / spec.run_name
-            run_results_dir.mkdir(parents=True, exist_ok=True)
-
-            execution = replace(
-                spec.execution,
-                results_dir=run_results_dir,
-            )
-
+           
             LOGGER.info(
                 "starting run=%s system=%s results_dir=%s",
                 spec.run_name,
                 spec.system_name,
-                execution.results_dir,
+                spec.execution.results_dir,
             )
 
             if spec.system_name == "pytorch":
                 result = run_pytorch_experiment(
                     workload=spec.workload,
-                    execution=execution,
+                    execution=spec.execution,
                     system=spec.system,
                     run_name=spec.run_name,
                 )
@@ -80,7 +72,7 @@ def main() -> None:
             elif spec.system_name == "batchflow":
                 result = run_batchflow_experiment(
                     workload_config=spec.workload,
-                    execution_config=execution,
+                    execution_config=spec.execution,
                     batchflow_config=spec.system,
                     run_name=spec.run_name,
                 )
@@ -99,7 +91,7 @@ def main() -> None:
                 row["experiment_config_name"] = spec.experiment_config_name
                 row["run_name"] = spec.run_name
                 row["runner"] = result["runner"]
-                row["results_dir"] = str(execution.results_dir)
+                row["results_dir"] = str(spec.execution.results_dir)
 
             summary_row.update(
                 {
@@ -109,7 +101,7 @@ def main() -> None:
                     "experiment_config_name": spec.experiment_config_name,
                     "run_name": spec.run_name,
                     "runner": result["runner"],
-                    "results_dir": str(execution.results_dir),
+                    "results_dir": str(spec.execution.results_dir),
                     "system_config": json.dumps(result["system"], sort_keys=True),
                     "workload_config": json.dumps(result["workload"], sort_keys=True),
                     "execution_config": json.dumps(result["execution"], sort_keys=True),

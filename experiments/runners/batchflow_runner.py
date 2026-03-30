@@ -124,7 +124,7 @@ def _worker_process_main(
         worker_index=worker_index,
         batchflow_config=batchflow_config,
         workload_config=workload_config,
-        cache_root=Path(cache_root),
+        cache_root=Path(cache_root) if batchflow_config.worker_transient_storage_backend == "disk" else Path(cache_root) / f"worker-{worker_index}",
     )
     worker.start()
     try:
@@ -139,10 +139,9 @@ def start_batchflow_runtime(
     batchflow_config: BatchflowSystemConfig,
     workload_config: WorkloadConfig,
     manifest,
-    cache_root: Path,
+    cache_root: Path = Path("batchflow_cache"),
 ) -> BatchflowRuntime:
-    cache_root.mkdir(parents=True, exist_ok=True)
-
+    
     store = PlannerStore()
 
     batch_planner = RollingBatchPlanner(
@@ -183,7 +182,7 @@ def start_batchflow_runtime(
                 worker_index=i,
                 batchflow_config=batchflow_config,
                 workload_config=workload_config,
-                cache_root=cache_root,
+                cache_root=cache_root if batchflow_config.worker_transient_storage_backend == "disk" else cache_root / f"worker-{i}",
             )
             workers.append(worker)
 
@@ -232,13 +231,6 @@ def run_batchflow_experiment(
         execution_config.use_amp,
     )
 
-    execution_config.results_dir.mkdir(parents=True, exist_ok=True)
-
-    cache_root = execution_config.results_dir / batchflow_config.worker_cache_root_dir
-    if cache_root.exists():
-        shutil.rmtree(cache_root)
-    cache_root.mkdir(parents=True, exist_ok=True)
-
     manifest = build_s3_imagefolder_manifest(
         dataset_id=workload_config.dataset_name,
         dataset_version=workload_config.dataset_version,
@@ -251,7 +243,6 @@ def run_batchflow_experiment(
         batchflow_config=batchflow_config,
         workload_config=workload_config,
         manifest=manifest,
-        cache_root=cache_root,
     )
 
     dataset = build_batchflow_dataset(
@@ -264,8 +255,7 @@ def run_batchflow_experiment(
     model = build_model(
         workload_config.model_name,
         num_classes=num_classes,
-        pretrained=pretrained,
-    ).to(device)
+        pretrained=pretrained).to(device)
 
     optimizer = torch.optim.Adam(
         model.parameters(),
