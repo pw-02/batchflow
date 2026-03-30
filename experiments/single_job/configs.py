@@ -196,6 +196,7 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
                     worker_count=worker_count,
                     worker_launch_mode=worker_launch_mode,
                     scheduler_ready_ahead_target=worker_count,
+                    scheduler_lookahead_candidate_window=worker_count * 2,
                 ),
                 experiment_config_name=experiment_config_name,
             )
@@ -324,6 +325,7 @@ def batchflow_config_sweep_resnet18() -> tuple[SingleJobRunSpec, ...]:
         scheduler_modes=("planner_adaptive",),
         pin_memory_values=(True,),
     )
+    print(f"Generated {len(configs)} BatchFlow system configs for resnet18 sweep")
 
     runs: list[SingleJobRunSpec] = []
     for cfg in configs:
