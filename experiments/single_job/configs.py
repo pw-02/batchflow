@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from itertools import product
+from typing import Any, Iterable
+
+# ... keep your existing imports and helpers ...
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Union
@@ -13,6 +19,8 @@ from experiments.config.types import (
     PytorchSystemConfig,
     WorkloadConfig,
 )
+
+
 
 SystemConfig = Union[PytorchSystemConfig, BatchflowSystemConfig]
 SystemName = Literal["pytorch", "batchflow"]
@@ -196,13 +204,7 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
 
 
 
-from __future__ import annotations
 
-from dataclasses import replace
-from itertools import product
-from typing import Any, Iterable
-
-# ... keep your existing imports and helpers ...
 
 
 def _short_bool(value: bool) -> str:
