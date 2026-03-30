@@ -121,33 +121,39 @@ class ResourceMonitor:
         with self._lock:
             return {
                 # main process
-                "avg_process_cpu_percent_raw": self._safe_avg(
-                    self._process_cpu_percent_raw_sum, self._samples
-                ),
-                "avg_process_cpu_percent_normalized": self._safe_avg(
-                    self._process_cpu_percent_normalized_sum, self._samples
-                ),
-                "avg_process_cpu_percent_affinity_normalized": self._safe_avg(
-                    self._process_cpu_percent_affinity_normalized_sum, self._samples
-                ),
-                "avg_rss_mb": self._safe_avg(self._rss_mb_sum, self._samples),
+                # "avg_process_cpu_percent_raw": self._safe_avg(
+                #     self._process_cpu_percent_raw_sum, self._samples
+                # ),
+                # "avg_process_cpu_percent_normalized": self._safe_avg(
+                #     self._process_cpu_percent_normalized_sum, self._samples
+                # ),
+                # "avg_process_cpu_percent_affinity_normalized": self._safe_avg(
+                #     self._process_cpu_percent_affinity_normalized_sum, self._samples
+                # ),
+                # "avg_rss_mb": self._safe_avg(self._rss_mb_sum, self._samples),
 
                 # process tree
+                    #Total CPU usage of your process tree across ALL cores (i.e. Percent of one core × number of cores used)
                 "avg_process_tree_cpu_percent_raw": self._safe_avg(
                     self._process_tree_cpu_percent_raw_sum, self._samples
                 ),
+                #Fraction of the entire machine’s CPU capacity used by your process tree (i.e. Percent of one core × number of cores used / total number of cores)
                 "avg_process_tree_cpu_percent_normalized": self._safe_avg(
                     self._process_tree_cpu_percent_normalized_sum, self._samples
                 ),
+
+                #How much of your allowed CPU budget you are using (i.e. Percent of one core × number of cores used / number of cores in your CPU affinity)
                 "avg_process_tree_cpu_percent_affinity_normalized": self._safe_avg(
                     self._process_tree_cpu_percent_affinity_normalized_sum, self._samples
                 ),
+
+                
                 "avg_process_tree_rss_mb": self._safe_avg(
                     self._process_tree_rss_mb_sum, self._samples
                 ),
-                "avg_process_tree_process_count": self._safe_avg(
-                    self._process_tree_process_count_sum, self._samples
-                ),
+                # "avg_process_tree_process_count": self._safe_avg(
+                #     self._process_tree_process_count_sum, self._samples
+                # ),
 
                 # affinity/system
                 "cpu_affinity_core_count": float(self._affinity_cpu_count),
@@ -170,8 +176,8 @@ class ResourceMonitor:
                     self._gpu_mem_percent_sum, self._gpu_samples
                 ),
 
-                "resource_samples": float(self._samples),
-                "gpu_resource_samples": float(self._gpu_samples),
+                # "resource_samples": float(self._samples),
+                # "gpu_resource_samples": float(self._gpu_samples),
             }
 
     def _safe_avg(self, total: float, count: int) -> float:
