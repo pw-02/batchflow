@@ -6,7 +6,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from batchflow.baselines.pytorch_s3_dataset import S3ImageFolderDataset
+from experiments.baselines.pytorch_s3_dataset import S3ImageFolderDataset
 from experiments.common.model_zoo import build_model
 from experiments.common.runner_core import (
     resolve_device_and_amp,
@@ -135,7 +135,7 @@ def run_pytorch_experiment(
 
     return {
         "runner": "pytorch",
-        "workload": workload.__dict__,
+        "workload": workload.to_dict,
         "system": system.to_dict,
         "execution": execution.to_dict,
         "metrics": metrics,

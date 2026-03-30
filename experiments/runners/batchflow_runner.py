@@ -290,7 +290,7 @@ def run_batchflow_experiment(
 
     return {
         "runner": "batchflow",
-        "workload": workload_config.__dict__,
+        "workload": workload_config.to_dict,
         "system": batchflow_config.to_dict,
         "execution": execution_config.to_dict,
         "metrics": {

@@ -26,6 +26,26 @@ class WorkloadConfig:
     drop_last: bool = False
     simulated_processing_delay_ms: float = 0.0
 
+    @property
+    def to_dict(self) -> dict:
+        return {
+            "dataset_name": self.dataset_name,
+            "dataset_version": self.dataset_version,
+            "dataset_uri": self.dataset_uri,
+            "split": self.split,
+            "region_name": self.region_name,
+            "model_name": self.model_name,
+            "transform_name": self.transform_name,
+            "batch_size": self.batch_size,
+            "num_steps": self.num_steps,
+            "warmup_steps": self.warmup_steps,
+            "learning_rate": self.learning_rate,
+            "seed": self.seed,
+            "shuffle": self.shuffle,
+            "drop_last": self.drop_last,
+            "simulated_processing_delay_ms": self.simulated_processing_delay_ms,
+        }
+
 
 @dataclass(frozen=True)
 class ExecutionConfig:
