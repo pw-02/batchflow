@@ -18,6 +18,26 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.trainer.pytorch")
 
+"""
+the old single _PrefetchWorker thread is replaced by a coordinator + N fetch/decode workers
+the coordinator thread:
+opens the job
+polls planner
+turns ready handles into fetch tasks
+fetch/decode worker threads:
+fetch batch payload over gRPC
+decode payload
+optionally pin memory
+commit batch
+put ready batch into the final queue
+the iterator still consumes from one ready queue
+logging still reports:
+queue depth
+produced/consumed
+planner wait
+fetch/decode/pin timings
+
+"""
 
 @dataclass
 class TrainerRuntimeFeedbackState:
@@ -89,7 +109,7 @@ class BatchFlowTorchConfig:
     pin_memory: bool = True
 
     # new: trainer-side parallel fetch/decode workers
-    parallel_fetch_workers: int = 4
+    parallel_fetch_workers: int = 8
 
     # logging / debug
     debug_log_interval_seconds: float = 2.0
