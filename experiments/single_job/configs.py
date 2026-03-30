@@ -107,7 +107,10 @@ def pytorch_single_job_single_machine_worker_sweep(
     runs: list[SingleJobRunSpec] = []
 
     for model_name in MODEL_NAMES:
-        workload = make_workload(model_name=model_name, num_steps=200,)
+        workload = make_workload(model_name=model_name, 
+                                 num_steps=200,
+                                 dataset_name="imagenet1k-sdl",
+                                 dataset_uri="s3://imagenet1k-sdl",)
         for num_workers in num_workers_list:
             runs.append(
                 make_spec(
