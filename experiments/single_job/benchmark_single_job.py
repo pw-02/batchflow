@@ -29,8 +29,8 @@ def main() -> None:
     )
 
     run_specs = [
-         batchflow_single_job_single_machine(),
-         pytorch_single_job_single_machine(),
+         *batchflow_single_job_single_machine(),
+         *pytorch_single_job_single_machine(),
         # *batchflow_single_job_single_machine_worker_sweep(),
         # *resnet18_batchflow_v_pytorch_single_job_single_machine(),
         # *batchflow_single_job_single_machine_worker_sweep(worker_launch_mode="process"),
