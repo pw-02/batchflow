@@ -646,9 +646,9 @@ class BatchFlowIterableDataset(IterableDataset):
 
     def __iter__(self):
         worker_info = get_worker_info()
-        # if worker_info is not None:
-        #     raise RuntimeError(
-        #         "BatchFlowIterableDataset must be used with "
-        #         "DataLoader(..., batch_size=None, num_workers=0)"
-        #     )
+        if worker_info is not None:
+            raise RuntimeError(
+                "BatchFlowIterableDataset must be used with "
+                "DataLoader(..., batch_size=None, num_workers=0)"
+            )
         return BatchFlowIterator(self.config)

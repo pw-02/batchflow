@@ -251,12 +251,12 @@ def run_batchflow_experiment(
         workload_config=workload_config,
     )
 
-    loader = DataLoader(
-        dataset,
-        batch_size=None,
-        num_workers=1,
-        pin_memory=(device.type == "cuda"),
-    )
+    # loader = DataLoader(
+    #     dataset,
+    #     batch_size=None,
+    #     num_workers=1,
+    #     pin_memory=(device.type == "cuda"),
+    # )
 
 
 
@@ -279,7 +279,7 @@ def run_batchflow_experiment(
     try:
         step_rows, summary_row = run_training_loop(
             mode=run_name,
-            batch_iter=loader,
+            batch_iter=dataset,
             model=model,
             optimizer=optimizer,
             criterion=criterion,
