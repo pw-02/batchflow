@@ -169,25 +169,24 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
     for worker_count in worker_counts:
         runs.append(
             make_spec(
-                run_name=f"batchflow_{model_name}_w{worker_count}_{worker_launch_mode}",
-                system_name="batchflow",
-                workload=workload,
-                system=BatchflowSystemConfig(
-                    worker_count=worker_count,
-                    worker_launch_mode=worker_launch_mode,
-                ),
-                experiment_config_name=experiment_config_name,
-            )
-        )
-
-        runs.append(
-            make_spec(
                 run_name=f"pytorch_{model_name}_nw{worker_count}",
                 system_name="pytorch",
                 workload=workload,
                 system=PytorchSystemConfig(
                     num_workers=worker_count,
                     persistent_workers=(worker_count > 0),
+                ),
+                experiment_config_name=experiment_config_name,
+            )
+        )
+        runs.append(
+            make_spec(
+                run_name=f"batchflow_{model_name}_w{worker_count}_{worker_launch_mode}",
+                system_name="batchflow",
+                workload=workload,
+                system=BatchflowSystemConfig(
+                    worker_count=worker_count,
+                    worker_launch_mode=worker_launch_mode,
                 ),
                 experiment_config_name=experiment_config_name,
             )
