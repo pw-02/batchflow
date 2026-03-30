@@ -10,6 +10,7 @@ from typing import Any
 
 import torch
 from torch import nn
+from torch.utils.data import DataLoader
 
 from batchflow.planner.batch_planner import RollingBatchPlanner
 from batchflow.planner.grpc_service import serve_grpc
@@ -250,6 +251,18 @@ def run_batchflow_experiment(
         workload_config=workload_config,
     )
 
+    loader = DataLoader(
+        dataset,
+        batch_size=None,
+        num_workers=1,
+        pin_memory=(device.type == "cuda"),
+    )
+
+
+
+
+
+
     num_classes = getattr(manifest, "num_classes", None)
 
     model = build_model(
@@ -266,7 +279,7 @@ def run_batchflow_experiment(
     try:
         step_rows, summary_row = run_training_loop(
             mode=run_name,
-            batch_iter=dataset,
+            batch_iter=loader,
             model=model,
             optimizer=optimizer,
             criterion=criterion,
