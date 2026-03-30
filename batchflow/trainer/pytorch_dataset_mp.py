@@ -85,12 +85,12 @@ class BatchFlowTorchConfig:
     request_poll_interval_seconds: float = 0.2
     fetch_timeout_seconds: Optional[float] = None
     planner_timeout_seconds: Optional[float] = None
-    prefetch_batches: int = 4
+    prefetch_batches: int = 8
     queue_get_timeout_seconds: float = 0.5
     pin_memory: bool = True
 
     # multiprocessing trainer-side fetch/decode
-    parallel_fetch_processes: int = 4
+    parallel_fetch_processes: int = 8
     mp_start_method: str = "spawn"
 
     # debug / logging
