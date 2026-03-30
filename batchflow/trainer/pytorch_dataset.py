@@ -109,7 +109,7 @@ class BatchFlowTorchConfig:
     pin_memory: bool = True
 
     # new: trainer-side parallel fetch/decode workers
-    parallel_fetch_workers: int = 32
+    parallel_fetch_workers: int = 16
 
     # logging / debug
     debug_log_interval_seconds: float = 2.0
