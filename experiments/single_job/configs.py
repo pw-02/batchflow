@@ -7,7 +7,7 @@ from typing import Iterable, Literal, Union
 
 import torch
 
-from experiments.common.workload_utils import CEILING_MODEL_NAMES, MODEL_TRANSFORM_MAP
+from experiments.common.workload_utils import MODEL_NAMES, MODEL_TRANSFORM_MAP
 from experiments.config.types import (
     BatchflowSystemConfig,
     ExecutionConfig,
