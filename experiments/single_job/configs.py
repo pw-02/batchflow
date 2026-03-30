@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Literal, Union
 
 import torch
-
 from experiments.common.workload_utils import MODEL_NAMES, MODEL_TRANSFORM_MAP
 from experiments.config.types import (
     BatchflowSystemConfig,
@@ -28,7 +27,6 @@ class SingleJobRunSpec:
     experiment_name: str = "benchmark_single_job"
     experiment_config_name: str = "default"
     results_root: Path = Path("results")
-
 
 def _base_workload(
     *,
@@ -57,11 +55,7 @@ def _base_workload(
     )
 
 def _base_execution(*, device: str = "auto") -> ExecutionConfig:
-    return ExecutionConfig(
-        device=device,
-        use_amp=None,
-        results_dir=Path("results"),
-    )
+    return ExecutionConfig(device=device,use_amp=None,results_dir=Path("results"),)
 
 def _make_spec(
     *,
@@ -194,12 +188,6 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
                 system=BatchflowSystemConfig(
                     worker_count=worker_count,
                     worker_launch_mode=worker_launch_mode,
-                    scheduler_mode="planner_adaptive",
-                    lookahead_batches=64,
-                    prefetch_batches=2,
-                    scheduler_ready_ahead_target=16,
-                    s3_threads=2,
-                    decode_transform_threads=2,
                 ),
                 experiment_name="benchmark_single_job",
                 experiment_config_name="resnet18_batchflow_vs_pytorch",
