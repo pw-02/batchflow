@@ -195,6 +195,7 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
                 system=BatchflowSystemConfig(
                     worker_count=worker_count,
                     worker_launch_mode=worker_launch_mode,
+                    torch_dataset_prefetch_batches=32,
                     # scheduler_ready_ahead_target=worker_count,
                     # scheduler_lookahead_candidate_window=worker_count * 2,
                     # planner_lookahead_default=300,
