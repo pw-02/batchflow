@@ -8,7 +8,8 @@ from typing import Any
 import torch
 from torch import nn
 
-from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
+# from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
+from batchflow.trainer.pytorch_dataset_mp import BatchFlowIterableDataset, BatchFlowTorchConfig
 
 from experiments.common.model_zoo import build_model
 from experiments.common.runner_core import (
