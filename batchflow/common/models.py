@@ -85,6 +85,40 @@ class DatasetManifest:
         return len(self.samples)
 
 
+@dataclass
+class BatchFlowTorchConfig:
+    planner_addr: str = "127.0.0.1:50051"
+
+    job_id: str = ""
+    dataset_id: str = "demo-dataset"
+    dataset_version: str = "v1"
+    pipeline_id: str = "default-pipeline"
+    pipeline_version: str = "v1"
+
+    epoch: int = 0
+    rank: int = 0
+    world_size: int = 1
+    batch_size: int = 4
+    drop_last: bool = False
+    shuffle: bool = True
+    seed: int = 123
+    lookahead_batches: int = 16
+
+    request_poll_interval_seconds: float = 0.2
+    fetch_timeout_seconds: Optional[float] = None
+    planner_timeout_seconds: Optional[float] = None
+    prefetch_batches: int = 8
+    queue_get_timeout_seconds: float = 0.5
+    pin_memory: bool = True
+
+    # multiprocessing trainer-side fetch/decode
+    parallel_fetch_processes: int = 8
+    mp_start_method: str = "spawn"
+
+    # debug / logging
+    debug_log_interval_seconds: float = 2.0
+    debug_log_every_n_batches: int = 20
+    warn_on_queue_empty: bool = True
 # -----------------------------------------------------------------------------
 # Planning / execution objects
 # -----------------------------------------------------------------------------

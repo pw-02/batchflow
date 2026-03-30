@@ -90,7 +90,7 @@ class BatchFlowTorchConfig:
     pin_memory: bool = True
 
     # multiprocessing trainer-side fetch/decode
-    parallel_fetch_processes: int = 8
+    parallel_fetch_processes: int = 4
     mp_start_method: str = "spawn"
 
     # debug / logging

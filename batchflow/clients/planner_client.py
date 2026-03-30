@@ -6,6 +6,56 @@ from typing import Any, Optional
 import grpc
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
+
+
+# @dataclass
+# class TrainerRuntimeFeedbackState:
+#     data_bottleneck_percent: float = 0.0
+#     avg_data_time_sec: float = 0.0
+#     avg_compute_time_sec: float = 0.0
+#     avg_planner_wait_total_time_sec: float = 0.0
+#     avg_planner_pending_polls: float = 0.0
+
+
+# class ThreadSafeTrainerRuntimeFeedback:
+#     def __init__(self) -> None:
+#         self._lock = threading.Lock()
+#         self._state = TrainerRuntimeFeedbackState()
+
+#     def update(
+#         self,
+#         *,
+#         data_bottleneck_percent: float,
+#         avg_data_time_sec: float,
+#         avg_compute_time_sec: float,
+#         avg_planner_wait_total_time_sec: float,
+#         avg_planner_pending_polls: float,
+#     ) -> None:
+#         with self._lock:
+#             self._state = TrainerRuntimeFeedbackState(
+#                 data_bottleneck_percent=float(data_bottleneck_percent),
+#                 avg_data_time_sec=float(avg_data_time_sec),
+#                 avg_compute_time_sec=float(avg_compute_time_sec),
+#                 avg_planner_wait_total_time_sec=float(avg_planner_wait_total_time_sec),
+#                 avg_planner_pending_polls=float(avg_planner_pending_polls),
+#             )
+
+#     def snapshot(self) -> TrainerRuntimeFeedbackState:
+#         with self._lock:
+#             return TrainerRuntimeFeedbackState(
+#                 data_bottleneck_percent=self._state.data_bottleneck_percent,
+#                 avg_data_time_sec=self._state.avg_data_time_sec,
+#                 avg_compute_time_sec=self._state.avg_compute_time_sec,
+#                 avg_planner_wait_total_time_sec=self._state.avg_planner_wait_total_time_sec,
+#                 avg_planner_pending_polls=self._state.avg_planner_pending_polls,
+#             )
+
+
+
+
+
+
+
 class PlannerGrpcClient:
     def __init__(self, planner_addr: str) -> None:
         self.planner_addr = planner_addr
