@@ -426,7 +426,7 @@ class _PrefetchWorker:
             open_resp = planner_client.open_job(cfg)
             job_id = open_resp.job_id
 
-            max_pending_polls = 300
+            max_pending_polls =  30_000 # max total pending time of 3000 * request_poll_interval_seconds (e.g. 3000 * 0.2s = 600s = 10min)
 
             while not self._stop_event.is_set():
                 planner_wait_total_start = time.perf_counter()
