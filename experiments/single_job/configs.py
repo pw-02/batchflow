@@ -197,8 +197,6 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
                     worker_launch_mode=worker_launch_mode,
                     scheduler_ready_ahead_target=worker_count,
                     scheduler_lookahead_candidate_window=worker_count * 2,
-                    worker_s3_fetch_threads=2,
-                    worker_decode_transform_threads=2,
                     planner_lookahead_default=300,
                     planner_grpc_max_workers=8,
                 ),
