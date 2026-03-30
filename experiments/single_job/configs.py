@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Union
 
+import torch
+
 from experiments.common.workload_utils import MODEL_NAMES, MODEL_TRANSFORM_MAP
 from experiments.config.types import (
     BatchflowSystemConfig,
@@ -90,7 +92,7 @@ def batchflow_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
         transform_name="imagenet_train",
         num_steps=15,
     )
-    execution = _base_execution(device="cuda")
+    execution = _base_execution(device="cuda") if torch.cuda.is_available() else _base_execution(device="cpu")
 
     return (
         _make_spec(
@@ -103,6 +105,29 @@ def batchflow_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
             ),
             experiment_name="benchmark_single_job",
             experiment_config_name="batchflow_single_machine",
+        ),
+    )
+
+def pytorch_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
+    workload = _base_workload(
+        model_name="resnet18",
+        transform_name="imagenet_train",
+        num_steps=15,
+    )
+    execution = _base_execution(device="cuda") if torch.cuda.is_available() else _base_execution(device="cpu")
+
+    return (
+        _make_spec(
+            run_name="pytorch_resnet18",
+            system_name="pytorch",
+            workload=workload,
+            execution=execution,
+            system=PytorchSystemConfig(
+                num_workers=1,
+                persistent_workers=False,
+            ),
+            experiment_name="benchmark_single_job",
+            experiment_config_name="pytorch_single_machine",
         ),
     )
 
@@ -120,7 +145,7 @@ def batchflow_single_job_single_machine_worker_sweep(
             model_name=model_name,
             transform_name=transform_name,
         )
-        execution = _base_execution(device="gpu")
+        execution = _base_execution(device="cuda") if torch.cuda.is_available() else _base_execution(device="cpu")
 
         for worker_count in worker_counts:
             runs.append(
@@ -154,7 +179,7 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
         split="train",
         num_steps=200,
     )
-    execution = _base_execution()
+    execution = _base_execution(device="cuda") if torch.cuda.is_available() else _base_execution(device="cpu"       )
 
     worker_counts = (32,)
     worker_launch_mode = "process"

@@ -262,8 +262,8 @@ def run_training_loop(
                 "device": str(device) if device is not None else "cpu",
                 "use_amp": int(amp_enabled),
             }
-            if extra_summary:
-                row.update(extra_summary)
+            # if extra_summary:
+            #     row.update(extra_summary)
 
             rows.append(row)
 
