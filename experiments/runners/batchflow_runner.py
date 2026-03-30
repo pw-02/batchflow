@@ -251,17 +251,6 @@ def run_batchflow_experiment(
         workload_config=workload_config,
     )
 
-    # loader = DataLoader(
-    #     dataset,
-    #     batch_size=None,
-    #     num_workers=1,
-    #     pin_memory=(device.type == "cuda"),
-    # )
-
-
-
-
-
 
     num_classes = getattr(manifest, "num_classes", None)
 
