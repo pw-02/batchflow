@@ -313,7 +313,7 @@ def batchflow_config_sweep_resnet18() -> tuple[SingleJobRunSpec, ...]:
 
     configs = _batchflow_config_grid(
         base=base,
-        worker_counts=(32),
+        worker_counts=(32,),
         worker_launch_modes=("process",),
         prefetch_batches=(2, 4, 8),
         s3_fetch_threads=(2, 4),
@@ -321,7 +321,7 @@ def batchflow_config_sweep_resnet18() -> tuple[SingleJobRunSpec, ...]:
         planner_lookahead_defaults=(32, 64, 128),
         scheduler_ready_ahead_targets=(8, 16, 32),
         scheduler_modes=("planner_adaptive",),
-        pin_memory_values=(True),
+        pin_memory_values=(True,),
     )
 
     runs: list[SingleJobRunSpec] = []
