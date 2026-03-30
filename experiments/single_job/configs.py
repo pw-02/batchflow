@@ -195,6 +195,7 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
                 system=BatchflowSystemConfig(
                     worker_count=worker_count,
                     worker_launch_mode=worker_launch_mode,
+                    scheduler_ready_ahead_target=worker_count,
                 ),
                 experiment_config_name=experiment_config_name,
             )
