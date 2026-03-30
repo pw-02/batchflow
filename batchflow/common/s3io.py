@@ -3,13 +3,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 import json
+import time
 from typing import Any, Iterator, Optional
 from urllib.parse import urlparse
 
 import boto3
 from botocore.client import BaseClient
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import (
+    ClientError,
+    ConnectionClosedError,
+    HTTPClientError,
+    ReadTimeoutError,
+    ResponseStreamingError,
+)
 
 
 @dataclass(frozen=True)
@@ -44,17 +51,59 @@ def get_s3_client(max_pool_connections: int = 100) -> BaseClient:
     return boto3.client("s3", config=config)
 
 
-def read_s3_bytes(uri: str, *, s3_client: Optional[BaseClient] = None) -> bytes:
+def _is_retryable_s3_read_error(exc: BaseException) -> bool:
+    return isinstance(
+        exc,
+        (
+            ResponseStreamingError,
+            ReadTimeoutError,
+            HTTPClientError,
+            ConnectionClosedError,
+        ),
+    )
+
+
+def read_s3_bytes(
+    uri: str,
+    *,
+    s3_client: Optional[BaseClient] = None,
+    max_attempts: int = 5,
+    initial_backoff_seconds: float = 0.1,
+) -> bytes:
     loc = parse_s3_uri(uri)
     s3 = s3_client or get_s3_client()
 
-    try:
-        resp = s3.get_object(Bucket=loc.bucket, Key=loc.key)
-        return resp["Body"].read()
-    except Exception as exc:
-        raise RuntimeError(
-            f"failed to read S3 object uri={uri} bucket={loc.bucket} key={loc.key}"
-        ) from exc
+    last_exc: BaseException | None = None
+
+    for attempt in range(1, max_attempts + 1):
+        body = None
+        try:
+            resp = s3.get_object(Bucket=loc.bucket, Key=loc.key)
+            body = resp["Body"]
+            data = body.read()
+            return data
+
+        except Exception as exc:
+            last_exc = exc
+
+            if attempt >= max_attempts or not _is_retryable_s3_read_error(exc):
+                raise RuntimeError(
+                    f"failed to read S3 object uri={uri} bucket={loc.bucket} key={loc.key} "
+                    f"after {attempt} attempt(s)"
+                ) from exc
+
+            time.sleep(initial_backoff_seconds * (2 ** (attempt - 1)))
+
+        finally:
+            if body is not None:
+                try:
+                    body.close()
+                except Exception:
+                    pass
+
+    raise RuntimeError(
+        f"failed to read S3 object uri={uri} bucket={loc.bucket} key={loc.key}"
+    ) from last_exc
 
 
 def iter_s3_prefix(prefix_uri: str) -> Iterator[str]:
