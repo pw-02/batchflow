@@ -193,3 +193,148 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
         )
 
     return tuple(runs)
+
+
+
+from __future__ import annotations
+
+from dataclasses import replace
+from itertools import product
+from typing import Any, Iterable
+
+# ... keep your existing imports and helpers ...
+
+
+def _short_bool(value: bool) -> str:
+    return "on" if value else "off"
+
+
+def _batchflow_run_name(
+    *,
+    model_name: str,
+    cfg: BatchflowSystemConfig,
+) -> str:
+    return (
+        f"batchflow_{model_name}"
+        f"_wc{cfg.worker_count}"
+        f"_{cfg.worker_launch_mode}"
+        f"_pf{cfg.torch_dataset_prefetch_batches}"
+        f"_s3t{cfg.worker_s3_fetch_threads}"
+        f"_dect{cfg.worker_decode_transform_threads}"
+        f"_look{cfg.planner_lookahead_default}"
+        f"_ready{cfg.scheduler_ready_ahead_target}"
+        f"_pin{_short_bool(cfg.torch_dataset_pin_memory)}"
+    )
+
+
+def _batchflow_config_grid(
+    *,
+    base: BatchflowSystemConfig,
+    worker_counts: Iterable[int] = (1,),
+    worker_launch_modes: Iterable[str] = ("process",),
+    prefetch_batches: Iterable[int] = (2,),
+    s3_fetch_threads: Iterable[int] = (4,),
+    decode_transform_threads: Iterable[int] = (4,),
+    planner_lookahead_defaults: Iterable[int] = (64,),
+    scheduler_ready_ahead_targets: Iterable[int] = (16,),
+    scheduler_modes: Iterable[str] = ("planner_adaptive",),
+    pin_memory_values: Iterable[bool] = (True,),
+) -> tuple[BatchflowSystemConfig, ...]:
+    configs: list[BatchflowSystemConfig] = []
+
+    for (
+        worker_count,
+        worker_launch_mode,
+        torch_dataset_prefetch_batches,
+        worker_s3_fetch_threads,
+        worker_decode_transform_threads,
+        planner_lookahead_default,
+        scheduler_ready_ahead_target,
+        scheduler_mode,
+        torch_dataset_pin_memory,
+    ) in product(
+        worker_counts,
+        worker_launch_modes,
+        prefetch_batches,
+        s3_fetch_threads,
+        decode_transform_threads,
+        planner_lookahead_defaults,
+        scheduler_ready_ahead_targets,
+        scheduler_modes,
+        pin_memory_values,
+    ):
+        cfg = replace(
+            base,
+            worker_count=worker_count,
+            worker_launch_mode=worker_launch_mode,
+            torch_dataset_prefetch_batches=torch_dataset_prefetch_batches,
+            worker_s3_fetch_threads=worker_s3_fetch_threads,
+            worker_decode_transform_threads=worker_decode_transform_threads,
+            planner_lookahead_default=planner_lookahead_default,
+            scheduler_ready_ahead_target=scheduler_ready_ahead_target,
+            scheduler_mode=scheduler_mode,
+            torch_dataset_pin_memory=torch_dataset_pin_memory,
+        )
+        configs.append(cfg)
+
+    return tuple(configs)
+
+
+
+def batchflow_config_sweep_resnet18() -> tuple[SingleJobRunSpec, ...]:
+    workload = make_workload(
+        model_name="resnet18",
+        split="train",
+        num_steps=200,
+    )
+
+    base = BatchflowSystemConfig(
+        planner_grpc_max_workers=8,
+        planner_lookahead_default=64,
+        scheduler_mode="planner_adaptive",
+        scheduler_lookahead_candidate_window=32,
+        scheduler_reusable_reuse_threshold=1.0,
+        scheduler_reusable_cost_threshold=8.0,
+        scheduler_ready_ahead_target=16,
+        scheduling_trainer_feedback_weight=0.5,
+        torch_dataset_prefetch_batches=2,
+        torch_dataset_request_poll_interval_seconds=0.05,
+        torch_dataset_fetch_timeout_seconds=30.0,
+        torch_dataset_planner_timeout_seconds=50.0,
+        torch_dataset_queue_get_timeout_seconds=0.5,
+        torch_dataset_pin_memory=torch.cuda.is_available(),
+        worker_count=1,
+        worker_launch_mode="process",
+        worker_s3_fetch_threads=4,
+        worker_decode_transform_threads=4,
+    )
+
+    configs = _batchflow_config_grid(
+        base=base,
+        worker_counts=(32),
+        worker_launch_modes=("process",),
+        prefetch_batches=(2, 4, 8),
+        s3_fetch_threads=(2, 4),
+        decode_transform_threads=(2, 4),
+        planner_lookahead_defaults=(32, 64, 128),
+        scheduler_ready_ahead_targets=(8, 16, 32),
+        scheduler_modes=("planner_adaptive",),
+        pin_memory_values=(True),
+    )
+
+    runs: list[SingleJobRunSpec] = []
+    for cfg in configs:
+        runs.append(
+            make_spec(
+                run_name=_batchflow_run_name(
+                    model_name=workload.model_name,
+                    cfg=cfg,
+                ),
+                system_name="batchflow",
+                workload=workload,
+                system=cfg,
+                experiment_config_name="batchflow_config_sweep_resnet18",
+            )
+        )
+
+    return tuple(runs)

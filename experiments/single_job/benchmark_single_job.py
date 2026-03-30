@@ -11,6 +11,7 @@ from experiments.common.io import ExperimentCsvWriters
 from experiments.runners.batchflow_runner import run_batchflow_experiment
 from experiments.runners.pytorch_runner import run_pytorch_experiment
 from experiments.single_job.configs import (
+    batchflow_config_sweep_resnet18,
     batchflow_single_job_single_machine,
     pytorch_single_job_single_machine,
     resnet18_batchflow_v_pytorch_single_job_single_machine,
@@ -32,6 +33,7 @@ def main() -> None:
 
     run_specs = [
         *resnet18_batchflow_v_pytorch_single_job_single_machine(),
+        *batchflow_config_sweep_resnet18(),
         #  *batchflow_single_job_single_machine(),
         #  *pytorch_single_job_single_machine(),
         # *batchflow_single_job_single_machine_worker_sweep(),
