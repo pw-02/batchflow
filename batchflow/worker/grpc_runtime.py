@@ -145,48 +145,64 @@ class PlannerGrpcClient:
                 reason=reason,
             )
         )
-
-
+    
 class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
     def __init__(self, cache_store: LocalCacheStore) -> None:
         self.cache_store = cache_store
 
     def FetchBatch(self, request, context):
+        key = request.key
+        storage_class_proto = request.storage_class
+
         try:
-            storage_class = _storage_class_proto_to_model(request.storage_class)
-            key = request.key
+            storage_class = _storage_class_proto_to_model(storage_class_proto)
 
             if storage_class == StorageClass.REUSABLE:
                 meta = self.cache_store.get_metadata(key, StorageClass.REUSABLE)
                 if meta is None:
                     context.abort(
                         grpc.StatusCode.NOT_FOUND,
-                        f"reusable batch not found: {key}",
+                        f"reusable batch not found: key={key}",
                     )
-                payload = self.cache_store.get_bytes(meta["location"])
+                location = meta["location"]
+                payload = self.cache_store.get_bytes(location)
+
             elif storage_class == StorageClass.TRANSIENT:
                 meta = self.cache_store.get_metadata(key, StorageClass.TRANSIENT)
                 if meta is None:
                     context.abort(
                         grpc.StatusCode.NOT_FOUND,
-                        f"transient batch not found: {key}",
+                        f"transient batch not found: key={key}",
                     )
-                payload = self.cache_store.get_bytes(meta["location"])
+                location = meta["location"]
+                payload = self.cache_store.get_bytes(location)
+
             else:
                 context.abort(
                     grpc.StatusCode.INVALID_ARGUMENT,
-                    f"invalid storage class: {request.storage_class}",
+                    f"invalid storage class: {storage_class_proto}",
                 )
 
             return batchflow_pb2.FetchBatchResponse(
                 key=key,
-                storage_class=request.storage_class,
+                storage_class=storage_class_proto,
                 payload=payload,
             )
+
         except grpc.RpcError:
             raise
+
         except Exception as exc:
-            context.abort(grpc.StatusCode.INTERNAL, str(exc))
+            LOGGER.exception(
+                "FetchBatch failed key=%s storage_class_proto=%s",
+                key,
+                storage_class_proto,
+            )
+            context.abort(
+                grpc.StatusCode.INTERNAL,
+                f"FetchBatch failed: {type(exc).__name__}: {exc!s} "
+                f"(key={key}, storage_class_proto={storage_class_proto})",
+            )
 
 
 class WorkerRuntime:
