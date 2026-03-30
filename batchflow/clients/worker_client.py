@@ -4,6 +4,7 @@ import grpc
 from typing import Optional
 from batchflow.generated import batchflow_pb2_grpc, batchflow_pb2
 
+
 class WorkerFetchClient:
     def __init__(self) -> None:
         self._channels: dict[str, grpc.Channel] = {}
@@ -20,6 +21,7 @@ class WorkerFetchClient:
     ) -> bytes:
         addr = f"{host}:{port}"
         stub = self._get_stub(addr)
+
         resp = stub.FetchBatch(
             batchflow_pb2.FetchBatchRequest(
                 key=key,

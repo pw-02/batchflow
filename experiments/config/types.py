@@ -105,8 +105,8 @@ class BatchflowSystemConfig:
     worker_fetch_ports_start: int = 60061
     worker_poll_interval_seconds: float = 0.02
 
-    worker_s3_fetch_threads: int = 2
-    worker_decode_transform_threads: int = 2
+    worker_s3_fetch_threads: int = 4
+    worker_decode_transform_threads: int = 4
     worker_transient_storage_backend: str = "memory"
     worker_cache_root_dir: Path = Path("worker_cache")
 
