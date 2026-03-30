@@ -7,6 +7,7 @@ from typing import Any, Iterator, Optional
 from urllib.parse import urlparse
 
 import boto3
+from botocore.client import BaseClient
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
@@ -32,68 +33,82 @@ def parse_s3_uri(uri: str) -> S3Location:
 
 
 @lru_cache(maxsize=8)
-def get_s3_client(
-    max_pool_connections: int = 100
-):
-    """
-    Reuse boto3 clients. Credentials resolve through the standard AWS provider chain.
-    """
-    config = Config(max_pool_connections=max_pool_connections)
-
+def get_s3_client(max_pool_connections: int = 100) -> BaseClient:
+    config = Config(
+        max_pool_connections=max_pool_connections,
+        retries={
+            "max_attempts": 10,
+            "mode": "standard",
+        },
+    )
     return boto3.client("s3", config=config)
 
 
-def read_s3_bytes(uri: str, *, s3_client: Optional[boto3.client] = None) -> bytes:
+def read_s3_bytes(uri: str, *, s3_client: Optional[BaseClient] = None) -> bytes:
     loc = parse_s3_uri(uri)
     s3 = s3_client or get_s3_client()
-    resp = s3.get_object(Bucket=loc.bucket, Key=loc.key)
-    return resp["Body"].read()
+
+    try:
+        resp = s3.get_object(Bucket=loc.bucket, Key=loc.key)
+        return resp["Body"].read()
+    except Exception as exc:
+        raise RuntimeError(
+            f"failed to read S3 object uri={uri} bucket={loc.bucket} key={loc.key}"
+        ) from exc
 
 
-def iter_s3_prefix(
-    prefix_uri: str,
-) -> Iterator[str]:
-    """
-    Yield full s3:// URIs under a prefix.
-    """
+def iter_s3_prefix(prefix_uri: str) -> Iterator[str]:
     loc = parse_s3_uri(prefix_uri)
     s3 = get_s3_client()
     paginator = s3.get_paginator("list_objects_v2")
 
-    for page in paginator.paginate(Bucket=loc.bucket, Prefix=loc.key):
-        for item in page.get("Contents", []):
-            key = item["Key"]
-            if key.endswith("/"):
-                continue
-            yield f"s3://{loc.bucket}/{key}"
+    try:
+        for page in paginator.paginate(Bucket=loc.bucket, Prefix=loc.key):
+            for item in page.get("Contents", []):
+                key = item["Key"]
+                if key.endswith("/"):
+                    continue
+                yield f"s3://{loc.bucket}/{key}"
+    except Exception as exc:
+        raise RuntimeError(
+            f"failed to list S3 prefix uri={prefix_uri} bucket={loc.bucket} prefix={loc.key}"
+        ) from exc
 
 
 def s3_key_exists(uri: str) -> bool:
     loc = parse_s3_uri(uri)
     s3 = get_s3_client()
+
     try:
         s3.head_object(Bucket=loc.bucket, Key=loc.key)
         return True
-    except ClientError:
-        return False
+    except ClientError as exc:
+        error_code = exc.response.get("Error", {}).get("Code", "")
+        if error_code in {"404", "NoSuchKey", "NotFound"}:
+            return False
+        raise
 
 
 def read_s3_json(uri: str) -> dict[str, Any] | list[Any]:
-    loc = parse_s3_uri(uri)
-    s3 = get_s3_client()
-    resp = s3.get_object(Bucket=loc.bucket, Key=loc.key)
-    return json.loads(resp["Body"].read().decode("utf-8"))
+    try:
+        raw = read_s3_bytes(uri)
+        return json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise RuntimeError(f"failed to read JSON from S3 uri={uri}") from exc
 
 
-def write_s3_json(
-    uri: str,
-    payload: Any,
-) -> None:
+def write_s3_json(uri: str, payload: Any) -> None:
     loc = parse_s3_uri(uri)
     s3 = get_s3_client()
-    s3.put_object(
-        Bucket=loc.bucket,
-        Key=loc.key,
-        Body=json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
-        ContentType="application/json",
-    )
+
+    try:
+        s3.put_object(
+            Bucket=loc.bucket,
+            Key=loc.key,
+            Body=json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
+            ContentType="application/json",
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"failed to write JSON to S3 uri={uri} bucket={loc.bucket} key={loc.key}"
+        ) from exc

@@ -85,21 +85,19 @@ class BatchflowSystemConfig:
 
     # Scheduler parameters
     scheduler_mode: str = "planner_adaptive"
-    scheduler_lookahead_candidate_window: int = 64
+    scheduler_lookahead_candidate_window: int = 32
     scheduler_reusable_reuse_threshold: float = 1.0
     scheduler_reusable_cost_threshold: float = 8.0
-    scheduler_ready_ahead_target: int = 8
+    scheduler_ready_ahead_target: int = 16
     scheduling_trainer_feedback_weight: float = 0.5
 
     # Torch Dataset parameters
-    torch_dataset_prefetch_batches: int = 8
+    torch_dataset_prefetch_batches: int = 2
     torch_dataset_request_poll_interval_seconds: float = 0.05
     torch_dataset_fetch_timeout_seconds: float = 30.0
     torch_dataset_planner_timeout_seconds: float = 50.0
     torch_dataset_queue_get_timeout_seconds: float = 0.5
     torch_dataset_pin_memory: bool = True if torch.cuda.is_available() else False
-
-
 
     #worker parameters
     worker_count: int = 1
