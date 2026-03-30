@@ -5,7 +5,6 @@ from typing import Any, Optional
 
 import grpc
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-from batchflow.trainer.pytorch_dataset_mp import TrainerRuntimeFeedbackState, BatchFlowTorchConfig
 
 class PlannerGrpcClient:
     def __init__(self, planner_addr: str) -> None:
