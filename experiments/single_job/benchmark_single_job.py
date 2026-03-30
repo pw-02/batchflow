@@ -16,6 +16,7 @@ from experiments.single_job.configs import (
     pytorch_single_job_single_machine,
     resnet18_batchflow_v_pytorch_single_job_single_machine,
     batchflow_single_job_single_machine_worker_sweep,
+    pytorch_single_job_single_machine_worker_sweep,
 
     # resnet18_batchflow_v_pytorch_single_job_single_machine,
 )
@@ -32,7 +33,7 @@ def main() -> None:
     )
 
     run_specs = [
-        *resnet18_batchflow_v_pytorch_single_job_single_machine(),
+        *pytorch_single_job_single_machine_worker_sweep(),
         # *batchflow_config_sweep_resnet18(),
         #  *batchflow_single_job_single_machine(),
         #  *pytorch_single_job_single_machine(),

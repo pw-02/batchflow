@@ -100,46 +100,28 @@ def make_spec(
         experiment_config_name=experiment_config_name,
         results_root=DEFAULT_RESULTS_ROOT,
     )
+def pytorch_single_job_single_machine_worker_sweep(
+    *,
+    num_workers_list: tuple[int, ...] = (0, 4, 8, 16, 32, 64),
+) -> tuple[SingleJobRunSpec, ...]:
+    runs: list[SingleJobRunSpec] = []
 
-
-def batchflow_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
-    workload = make_workload(
-        model_name="resnet18",
-        num_steps=15,
-    )
-
-    return (
-        make_spec(
-            run_name="batchflow_resnet18",
-            system_name="batchflow",
-            workload=workload,
-            system=BatchflowSystemConfig(
-                worker_count=1,
-            ),
-            experiment_config_name="batchflow_single_machine",
-        ),
-    )
-
-
-def pytorch_single_job_single_machine() -> tuple[SingleJobRunSpec, ...]:
-    workload = make_workload(
-        model_name="resnet18",
-        num_steps=15,
-    )
-
-    return (
-        make_spec(
-            run_name="pytorch_resnet18",
-            system_name="pytorch",
-            workload=workload,
-            system=PytorchSystemConfig(
-                num_workers=1,
-                persistent_workers=False,
-            ),
-            experiment_config_name="pytorch_single_machine",
-        ),
-    )
-
+    for model_name in MODEL_NAMES:
+        workload = make_workload(model_name=model_name, num_steps=200,)
+        for num_workers in num_workers_list:
+            runs.append(
+                make_spec(
+                    run_name=f"pytorch_{model_name}_nw{num_workers}",
+                    system_name="pytorch",
+                    workload=workload,
+                    system=PytorchSystemConfig(
+                        num_workers=num_workers,
+                        persistent_workers=(num_workers > 0),
+                    ),
+                    experiment_config_name="pytorch_worker_sweep",
+                )
+            )
+    return tuple(runs)
 
 def batchflow_single_job_single_machine_worker_sweep(
     *,
