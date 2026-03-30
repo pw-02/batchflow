@@ -163,7 +163,7 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
     model_name = "resnet18"
     workload = make_workload(model_name=model_name,split="train",num_steps=200,)
 
-    worker_counts = (32,)
+    worker_counts = (16,)
     worker_launch_mode = "process"
     experiment_config_name = "resnet18_batchflow_vs_pytorch"
     for worker_count in worker_counts:
