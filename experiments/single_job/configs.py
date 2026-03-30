@@ -197,6 +197,7 @@ def resnet18_batchflow_v_pytorch_single_job_single_machine() -> tuple[SingleJobR
                     worker_launch_mode=worker_launch_mode,
                     scheduler_ready_ahead_target=worker_count,
                     scheduler_lookahead_candidate_window=worker_count * 2,
+                    planner_grpc_max_workers=32,
                 ),
                 experiment_config_name=experiment_config_name,
             )
@@ -322,6 +323,7 @@ def batchflow_config_sweep_resnet18() -> tuple[SingleJobRunSpec, ...]:
         decode_transform_threads=(2, 4),
         planner_lookahead_defaults=(32, 64, 128),
         scheduler_ready_ahead_targets=(8, 16, 32),
+        scheduler_lookahead_candidate_window=(64, 128, 256),
         scheduler_modes=("planner_adaptive",),
         pin_memory_values=(True,),
     )
