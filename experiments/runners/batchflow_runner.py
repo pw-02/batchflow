@@ -18,7 +18,9 @@ from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.planner.service import PlannerService
 from batchflow.planner.store import PlannerStore
-from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
+# from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
+from batchflow.trainer.pytorch_dataset_mp import BatchFlowIterableDataset, BatchFlowTorchConfig
+
 from batchflow.worker.grpc_runtime import make_default_worker
 
 from experiments.common.model_zoo import build_model
