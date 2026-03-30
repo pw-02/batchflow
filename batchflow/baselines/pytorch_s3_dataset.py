@@ -59,7 +59,6 @@ class S3ImageFolderDataset(Dataset):
         dataset_version: str,
         prefix_uri: str,
         split: str = "train",
-        region_name: str | None = None,
         transform_name: str = "resize_224",
         transform: Optional[Callable[[Image.Image], torch.Tensor]] = None,
         manifest_uri: str | None = None,
@@ -68,12 +67,12 @@ class S3ImageFolderDataset(Dataset):
         force_rebuild_manifest: bool = False,
         simulated_processing_delay_ms: float = 0.0,
     ) -> None:
+        
         manifest = build_s3_imagefolder_manifest(
             dataset_id=dataset_id,
             dataset_version=dataset_version,
             prefix_uri=prefix_uri,
             split=split,
-            region_name=region_name,
             manifest_uri=manifest_uri,
             use_cached_manifest=use_cached_manifest,
             write_manifest_if_missing=write_manifest_if_missing,
@@ -81,7 +80,6 @@ class S3ImageFolderDataset(Dataset):
         )
 
         self.samples, self.class_to_idx = samples_from_manifest(manifest, split=split)
-        self.region_name = region_name
         self.transform_name = transform_name
         self.transform = transform or build_image_transform(
             transform_name,
@@ -95,7 +93,7 @@ class S3ImageFolderDataset(Dataset):
         sample = self.samples[index]
 
         io_start = time.perf_counter()
-        raw = read_s3_bytes(sample.uri, region_name=self.region_name)
+        raw = read_s3_bytes(sample.uri)
         io_time_sec = time.perf_counter() - io_start
 
         decode_start = time.perf_counter()

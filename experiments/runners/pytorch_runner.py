@@ -29,7 +29,6 @@ def build_pytorch_dataset(
         dataset_version=workload.dataset_version,
         prefix_uri=workload.dataset_uri,
         split=workload.split,
-        region_name=workload.region_name,
         transform_name=workload.transform_name,
         use_cached_manifest=True,
         write_manifest_if_missing=True,
