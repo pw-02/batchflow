@@ -19,8 +19,6 @@ from experiments.common.model_zoo import prepare_model_images
 LOGGER = logging.getLogger("batchflow.experiments.runner_core")
 
 
-
-
 def resolve_device_and_amp(
     execution_or_device: Any = "auto",
     use_amp: bool | None = None,
@@ -50,9 +48,11 @@ def resolve_device_and_amp(
 
     return device, resolved_use_amp
 
+
 def set_seed(seed: int) -> None:
     if seed is not None:
         torch.manual_seed(seed)
+
 
 def run_training_loop(
     *,
@@ -70,7 +70,6 @@ def run_training_loop(
     show_progress: bool = True,
     progress_desc: str | None = None,
     progress_leave: bool = False,
-
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     data_time_meter = SmoothedMeter(window_size=20)
     compute_time_meter = SmoothedMeter(window_size=20)
@@ -119,12 +118,18 @@ def run_training_loop(
             batchflow_worker_transform_time_sec = 0.0
             batchflow_worker_stack_time_sec = 0.0
             batchflow_worker_serialize_time_sec = 0.0
-            batchflow_fetch_time_sec = 0.0
 
+            batchflow_fetch_time_sec = 0.0
             batchflow_planner_rpc_time_sec = 0.0
             batchflow_planner_sleep_time_sec = 0.0
             batchflow_planner_wait_total_time_sec = 0.0
             batchflow_planner_pending_polls = 0.0
+
+            trainer_decode_time_sec = 0.0
+            trainer_pin_time_sec = 0.0
+            prefetch_queue_size_before_put = 0.0
+            trainer_queue_size_after_get = 0.0
+            trainer_queue_empty_events = 0.0
 
             if "io_time_sec" in batch:
                 baseline_io_time_sec = float(batch["io_time_sec"].sum().item())
@@ -143,9 +148,9 @@ def run_training_loop(
                 batchflow_worker_stack_time_sec = float(batch["worker_stack_time_sec"])
             if "worker_serialize_time_sec" in batch:
                 batchflow_worker_serialize_time_sec = float(batch["worker_serialize_time_sec"])
+
             if "fetch_time_sec" in batch:
                 batchflow_fetch_time_sec = float(batch["fetch_time_sec"])
-
             if "planner_rpc_time_sec" in batch:
                 batchflow_planner_rpc_time_sec = float(batch["planner_rpc_time_sec"])
             if "planner_sleep_time_sec" in batch:
@@ -154,6 +159,17 @@ def run_training_loop(
                 batchflow_planner_wait_total_time_sec = float(batch["planner_wait_total_time_sec"])
             if "planner_pending_polls" in batch:
                 batchflow_planner_pending_polls = float(batch["planner_pending_polls"])
+
+            if "trainer_decode_time_sec" in batch:
+                trainer_decode_time_sec = float(batch["trainer_decode_time_sec"])
+            if "trainer_pin_time_sec" in batch:
+                trainer_pin_time_sec = float(batch["trainer_pin_time_sec"])
+            if "prefetch_queue_size_before_put" in batch:
+                prefetch_queue_size_before_put = float(batch["prefetch_queue_size_before_put"])
+            if "trainer_queue_size_after_get" in batch:
+                trainer_queue_size_after_get = float(batch["trainer_queue_size_after_get"])
+            if "trainer_queue_empty_events" in batch:
+                trainer_queue_empty_events = float(batch["trainer_queue_empty_events"])
 
             images = prepare_model_images(batch["image"])
             labels = batch["label"].long()
@@ -257,30 +273,18 @@ def run_training_loop(
                 "batchflow_planner_sleep_time_sec": batchflow_planner_sleep_time_sec,
                 "batchflow_planner_wait_total_time_sec": batchflow_planner_wait_total_time_sec,
                 "batchflow_planner_pending_polls": batchflow_planner_pending_polls,
+                "trainer_decode_time_sec": trainer_decode_time_sec,
+                "trainer_pin_time_sec": trainer_pin_time_sec,
+                "prefetch_queue_size_before_put": prefetch_queue_size_before_put,
+                "trainer_queue_size_after_get": trainer_queue_size_after_get,
+                "trainer_queue_empty_events": trainer_queue_empty_events,
                 "elapsed_time_sec": time.perf_counter() - start_time,
                 "simulated_compute_time_s": simulated_compute_time_s,
                 "device": str(device) if device is not None else "cpu",
                 "use_amp": int(amp_enabled),
             }
-            # if extra_summary:
-            #     row.update(extra_summary)
 
             rows.append(row)
-
-            # LOGGER.info(
-            #     "[%s] step=%s batch_size=%s loss=%.4f data=%.4fs compute=%.4fs step=%.4fs sps=%.2f bottleneck=%.3f device=%s amp=%s",
-            #     mode,
-            #     step,
-            #     batch_size,
-            #     loss_value,
-            #     data_time_sec,
-            #     compute_time_sec,
-            #     step_time_sec,
-            #     samples_per_sec,
-            #     current_data_bottleneck_percent,
-            #     str(device) if device is not None else "cpu",
-            #     amp_enabled,
-            # )
 
             progress.update(1)
             progress.set_postfix(
@@ -334,6 +338,11 @@ def run_training_loop(
         "avg_batchflow_planner_sleep_time_sec": avg(valid_rows, "batchflow_planner_sleep_time_sec"),
         "avg_batchflow_planner_wait_total_time_sec": avg(valid_rows, "batchflow_planner_wait_total_time_sec"),
         "avg_batchflow_planner_pending_polls": avg(valid_rows, "batchflow_planner_pending_polls"),
+        "avg_trainer_decode_time_sec": avg(valid_rows, "trainer_decode_time_sec"),
+        "avg_trainer_pin_time_sec": avg(valid_rows, "trainer_pin_time_sec"),
+        "avg_prefetch_queue_size_before_put": avg(valid_rows, "prefetch_queue_size_before_put"),
+        "avg_trainer_queue_size_after_get": avg(valid_rows, "trainer_queue_size_after_get"),
+        "avg_trainer_queue_empty_events": avg(valid_rows, "trainer_queue_empty_events"),
         "device": str(device) if device is not None else "cpu",
         "use_amp": int(amp_enabled),
         **resource_summary,

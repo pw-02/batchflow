@@ -69,7 +69,7 @@ class BatchFlowTorchConfig:
     job_id: str = ""
     dataset_id: str = "demo-dataset"
     dataset_version: str = "v1"
-    pipeline_id: str = "demo-pipeline"
+    pipeline_id: str = "default-pipeline"
     pipeline_version: str = "v1"
 
     epoch: int = 0
@@ -83,13 +83,15 @@ class BatchFlowTorchConfig:
 
     request_poll_interval_seconds: float = 0.2
     fetch_timeout_seconds: Optional[float] = None
-
     planner_timeout_seconds: Optional[float] = None
     prefetch_batches: int = 4
     queue_get_timeout_seconds: float = 0.5
+    pin_memory: bool = True
 
-    # NEW: pin tensors in CPU memory before returning batch
-    pin_memory: bool = False
+    # logging / debug
+    debug_log_interval_seconds: float = 2.0
+    debug_log_every_n_batches: int = 20
+    warn_on_queue_empty: bool = True
 
 
 class PlannerGrpcClient:
@@ -134,7 +136,6 @@ class PlannerGrpcClient:
                 drop_last=config.drop_last,
                 shuffle=config.shuffle,
                 seed=config.seed,
-                lookahead_batches=config.lookahead_batches,
             )
         )
 
@@ -357,6 +358,9 @@ class _PrefetchWorker:
             daemon=True,
         )
 
+        self._produced_batches = 0
+        self._last_status_log_time = time.time()
+
     def start(self) -> None:
         self._thread.start()
 
@@ -367,12 +371,53 @@ class _PrefetchWorker:
     def get_item(self, timeout_seconds: float):
         return self._queue.get(timeout=timeout_seconds)
 
+    def qsize(self) -> int:
+        return self._queue.qsize()
+
+    def maxsize(self) -> int:
+        return self._queue.maxsize
+
+    def _log_status(
+        self,
+        *,
+        planner_wait_total_time_sec: float | None = None,
+        planner_rpc_time_sec_total: float | None = None,
+        planner_sleep_time_sec_total: float | None = None,
+        pending_polls: int | None = None,
+        fetch_time_sec: float | None = None,
+        decode_time_sec: float | None = None,
+        pin_time_sec: float | None = None,
+    ) -> None:
+        now = time.time()
+        if now - self._last_status_log_time < self.config.debug_log_interval_seconds:
+            return
+
+        LOGGER.info(
+            "[prefetch] produced=%d queue=%d/%d wait=%.4f rpc=%.4f sleep=%.4f polls=%s fetch=%.4f decode=%.4f pin=%.4f",
+            self._produced_batches,
+            self._queue.qsize(),
+            self._queue.maxsize,
+            float(planner_wait_total_time_sec or 0.0),
+            float(planner_rpc_time_sec_total or 0.0),
+            float(planner_sleep_time_sec_total or 0.0),
+            str(pending_polls if pending_polls is not None else "-"),
+            float(fetch_time_sec or 0.0),
+            float(decode_time_sec or 0.0),
+            float(pin_time_sec or 0.0),
+        )
+        self._last_status_log_time = now
+
     def _put_item(self, item) -> None:
         while not self._stop_event.is_set():
             try:
                 self._queue.put(item, timeout=0.2)
                 return
             except queue.Full:
+                LOGGER.debug(
+                    "[prefetch] queue full waiting queue=%d/%d",
+                    self._queue.qsize(),
+                    self._queue.maxsize,
+                )
                 continue
 
     def _decode_payload(self, payload: bytes, payload_format: str) -> dict[str, Any]:
@@ -430,7 +475,14 @@ class _PrefetchWorker:
             open_resp = planner_client.open_job(cfg)
             job_id = open_resp.job_id
 
-            max_pending_polls = 300
+            LOGGER.info(
+                "[prefetch] opened job job_id=%s prefetch=%d queue=%d",
+                job_id,
+                cfg.prefetch_batches,
+                self._queue.maxsize,
+            )
+
+            max_pending_polls = 30_000
 
             while not self._stop_event.is_set():
                 planner_wait_total_start = time.perf_counter()
@@ -463,6 +515,13 @@ class _PrefetchWorker:
 
                     if next_resp.done:
                         completed_normally = True
+                        LOGGER.info(
+                            "[prefetch] planner reported done job_id=%s produced=%d queue=%d/%d",
+                            job_id,
+                            self._produced_batches,
+                            self._queue.qsize(),
+                            self._queue.maxsize,
+                        )
                         self._put_item(_EndItem())
                         return
 
@@ -516,10 +575,15 @@ class _PrefetchWorker:
                 )
                 fetch_time_sec = time.perf_counter() - fetch_start
 
+                decode_start = time.perf_counter()
                 batch = self._decode_payload(payload, payload_format)
+                decode_time_sec = time.perf_counter() - decode_start
 
+                pin_time_sec = 0.0
                 if cfg.pin_memory:
+                    pin_start = time.perf_counter()
                     batch = pin_memory_batch(batch)
+                    pin_time_sec = time.perf_counter() - pin_start
 
                 batch_index = next_resp.batch_index if next_resp.has_batch_index else -1
                 batch["batch_id"] = handle.batch_id
@@ -534,6 +598,9 @@ class _PrefetchWorker:
                 batch["planner_sleep_time_sec"] = float(planner_sleep_time_sec_total)
                 batch["planner_wait_total_time_sec"] = float(planner_wait_total_time_sec)
                 batch["planner_pending_polls"] = int(pending_polls)
+                batch["trainer_decode_time_sec"] = float(decode_time_sec)
+                batch["trainer_pin_time_sec"] = float(pin_time_sec)
+                batch["prefetch_queue_size_before_put"] = int(self._queue.qsize())
 
                 planner_client.commit_batch(
                     job_id=job_id,
@@ -543,6 +610,21 @@ class _PrefetchWorker:
                 )
 
                 self._put_item(_BatchItem(batch=batch))
+                self._produced_batches += 1
+
+                if (
+                    self._produced_batches % max(1, cfg.debug_log_every_n_batches) == 0
+                    or self._queue.qsize() == 0
+                ):
+                    self._log_status(
+                        planner_wait_total_time_sec=planner_wait_total_time_sec,
+                        planner_rpc_time_sec_total=planner_rpc_time_sec_total,
+                        planner_sleep_time_sec_total=planner_sleep_time_sec_total,
+                        pending_polls=pending_polls,
+                        fetch_time_sec=fetch_time_sec,
+                        decode_time_sec=decode_time_sec,
+                        pin_time_sec=pin_time_sec,
+                    )
 
         except BaseException as exc:
             if not self._stop_event.is_set():
@@ -582,6 +664,11 @@ class BatchFlowIterator:
             runtime_feedback=self.runtime_feedback,
         )
         self._closed = False
+
+        self._consumed_batches = 0
+        self._queue_empty_events = 0
+        self._last_status_log_time = time.time()
+
         self.prefetcher.start()
 
     def update_runtime_feedback(
@@ -601,6 +688,20 @@ class BatchFlowIterator:
             avg_planner_pending_polls=avg_planner_pending_polls,
         )
 
+    def _log_status(self) -> None:
+        now = time.time()
+        if now - self._last_status_log_time < self.config.debug_log_interval_seconds:
+            return
+
+        LOGGER.info(
+            "[trainer] consumed=%d queue=%d/%d queue_empty_events=%d",
+            self._consumed_batches,
+            self.prefetcher.qsize(),
+            self.prefetcher.maxsize(),
+            self._queue_empty_events,
+        )
+        self._last_status_log_time = now
+
     def __iter__(self) -> "BatchFlowIterator":
         return self
 
@@ -614,16 +715,39 @@ class BatchFlowIterator:
                     timeout_seconds=self.config.queue_get_timeout_seconds
                 )
             except queue.Empty:
+                self._queue_empty_events += 1
+                if self.config.warn_on_queue_empty:
+                    LOGGER.warning(
+                        "[trainer] queue empty waiting queue=%d/%d empty_events=%d",
+                        self.prefetcher.qsize(),
+                        self.prefetcher.maxsize(),
+                        self._queue_empty_events,
+                    )
+                self._log_status()
                 continue
 
             if isinstance(item, _BatchItem):
+                self._consumed_batches += 1
+                item.batch["trainer_queue_size_after_get"] = int(self.prefetcher.qsize())
+                item.batch["trainer_queue_empty_events"] = int(self._queue_empty_events)
+                self._log_status()
                 return item.batch
 
             if isinstance(item, _EndItem):
+                LOGGER.info(
+                    "[trainer] received end item consumed=%d queue_empty_events=%d",
+                    self._consumed_batches,
+                    self._queue_empty_events,
+                )
                 self.close()
                 raise StopIteration
 
             if isinstance(item, _ErrorItem):
+                LOGGER.error(
+                    "[trainer] received error item consumed=%d queue_empty_events=%d",
+                    self._consumed_batches,
+                    self._queue_empty_events,
+                )
                 self.close()
                 raise item.error
 
