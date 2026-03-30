@@ -54,6 +54,11 @@ def set_seed(seed: int) -> None:
         torch.manual_seed(seed)
 
 
+def _maybe_cuda_sync(device: torch.device | None) -> None:
+    if device is not None and device.type == "cuda":
+        torch.cuda.synchronize()
+
+
 def run_training_loop(
     *,
     mode: str,
@@ -174,40 +179,57 @@ def run_training_loop(
             images = prepare_model_images(batch["image"])
             labels = batch["label"].long()
 
+            h2d_start = time.perf_counter()
             if device is not None:
                 non_blocking = device.type == "cuda"
                 images = images.to(device, non_blocking=non_blocking)
                 labels = labels.to(device, non_blocking=non_blocking)
+                _maybe_cuda_sync(device)
+            h2d_time_sec = time.perf_counter() - h2d_start
 
             compute_start = time.perf_counter()
+
+            forward_time_sec = 0.0
+            backward_time_sec = 0.0
+            optimizer_step_time_sec = 0.0
 
             if simulated_compute_time_s > 0:
                 time.sleep(simulated_compute_time_s)
                 loss_value = 0.0
+                compute_time_sec = time.perf_counter() - compute_start
             else:
                 optimizer.zero_grad(set_to_none=True)
 
+                forward_start = time.perf_counter()
                 with torch.amp.autocast(
                     device_type=(device.type if device is not None else "cpu"),
                     enabled=amp_enabled,
                 ):
                     logits = model(images)
                     loss = criterion(logits, labels)
+                _maybe_cuda_sync(device)
+                forward_time_sec = time.perf_counter() - forward_start
 
+                backward_start = time.perf_counter()
                 if amp_enabled:
                     scaler.scale(loss).backward()
+                else:
+                    loss.backward()
+                _maybe_cuda_sync(device)
+                backward_time_sec = time.perf_counter() - backward_start
+
+                step_opt_start = time.perf_counter()
+                if amp_enabled:
                     scaler.step(optimizer)
                     scaler.update()
                 else:
-                    loss.backward()
                     optimizer.step()
+                _maybe_cuda_sync(device)
+                optimizer_step_time_sec = time.perf_counter() - step_opt_start
 
                 loss_value = float(loss.item())
+                compute_time_sec = time.perf_counter() - compute_start
 
-                if device is not None and device.type == "cuda":
-                    torch.cuda.synchronize()
-
-            compute_time_sec = time.perf_counter() - compute_start
             step_time_sec = time.perf_counter() - step_start
 
             batch_size = int(images.shape[0])
@@ -249,6 +271,10 @@ def run_training_loop(
                 "loss": loss_value,
                 "data_time_sec": data_time_sec,
                 "compute_time_sec": compute_time_sec,
+                "h2d_time_sec": h2d_time_sec,
+                "forward_time_sec": forward_time_sec,
+                "backward_time_sec": backward_time_sec,
+                "optimizer_step_time_sec": optimizer_step_time_sec,
                 "step_time_sec": step_time_sec,
                 "samples_per_sec": samples_per_sec,
                 "rolling_samples_per_sec": throughput_meter.avg,
@@ -292,6 +318,10 @@ def run_training_loop(
                 warmup=int(is_warmup),
                 data_ms=f"{data_time_sec * 1000.0:.1f}",
                 compute_ms=f"{compute_time_sec * 1000.0:.1f}",
+                h2d_ms=f"{h2d_time_sec * 1000.0:.1f}",
+                fwd_ms=f"{forward_time_sec * 1000.0:.1f}",
+                bwd_ms=f"{backward_time_sec * 1000.0:.1f}",
+                opt_ms=f"{optimizer_step_time_sec * 1000.0:.1f}",
                 step_ms=f"{step_time_sec * 1000.0:.1f}",
                 sps=f"{samples_per_sec:.1f}",
             )
@@ -324,6 +354,10 @@ def run_training_loop(
         "samples_per_sec": samples_per_sec,
         "avg_data_time_sec": avg_data_time_sec,
         "avg_compute_time_sec": avg_compute_time_sec,
+        "avg_h2d_time_sec": avg(valid_rows, "h2d_time_sec"),
+        "avg_forward_time_sec": avg(valid_rows, "forward_time_sec"),
+        "avg_backward_time_sec": avg(valid_rows, "backward_time_sec"),
+        "avg_optimizer_step_time_sec": avg(valid_rows, "optimizer_step_time_sec"),
         "avg_step_time_sec": avg(valid_rows, "step_time_sec"),
         "avg_baseline_io_time_sec": avg(valid_rows, "baseline_io_time_sec"),
         "avg_baseline_decode_time_sec": avg(valid_rows, "baseline_decode_time_sec"),
