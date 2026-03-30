@@ -145,7 +145,7 @@ class PlannerGrpcClient:
                 reason=reason,
             )
         )
-    
+
 class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
     def __init__(self, cache_store: LocalCacheStore) -> None:
         self.cache_store = cache_store
@@ -154,54 +154,50 @@ class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
         key = request.key
         storage_class_proto = request.storage_class
 
-        try:
-            storage_class = _storage_class_proto_to_model(storage_class_proto)
+        storage_class = _storage_class_proto_to_model(storage_class_proto)
 
-            if storage_class == StorageClass.REUSABLE:
-                meta = self.cache_store.get_metadata(key, StorageClass.REUSABLE)
-                if meta is None:
-                    context.abort(
-                        grpc.StatusCode.NOT_FOUND,
-                        f"reusable batch not found: key={key}",
-                    )
-                location = meta["location"]
-                payload = self.cache_store.get_bytes(location)
-
-            elif storage_class == StorageClass.TRANSIENT:
-                meta = self.cache_store.get_metadata(key, StorageClass.TRANSIENT)
-                if meta is None:
-                    context.abort(
-                        grpc.StatusCode.NOT_FOUND,
-                        f"transient batch not found: key={key}",
-                    )
-                location = meta["location"]
-                payload = self.cache_store.get_bytes(location)
-
-            else:
+        if storage_class == StorageClass.REUSABLE:
+            meta = self.cache_store.get_metadata(key, StorageClass.REUSABLE)
+            if meta is None:
                 context.abort(
-                    grpc.StatusCode.INVALID_ARGUMENT,
-                    f"invalid storage class: {storage_class_proto}",
+                    grpc.StatusCode.NOT_FOUND,
+                    f"reusable batch not found: key={key}",
                 )
+            location = meta["location"]
 
+        elif storage_class == StorageClass.TRANSIENT:
+            meta = self.cache_store.get_metadata(key, StorageClass.TRANSIENT)
+            if meta is None:
+                context.abort(
+                    grpc.StatusCode.NOT_FOUND,
+                    f"transient batch not found: key={key}",
+                )
+            location = meta["location"]
+
+        else:
+            context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT,
+                f"invalid storage class: {storage_class_proto}",
+            )
+
+        try:
+            payload = self.cache_store.get_bytes(location)
             return batchflow_pb2.FetchBatchResponse(
                 key=key,
                 storage_class=storage_class_proto,
                 payload=payload,
             )
-
-        except grpc.RpcError:
-            raise
-
         except Exception as exc:
             LOGGER.exception(
-                "FetchBatch failed key=%s storage_class_proto=%s",
+                "FetchBatch internal failure key=%s storage_class_proto=%s location=%s",
                 key,
                 storage_class_proto,
+                location,
             )
             context.abort(
                 grpc.StatusCode.INTERNAL,
-                f"FetchBatch failed: {type(exc).__name__}: {exc!s} "
-                f"(key={key}, storage_class_proto={storage_class_proto})",
+                f"FetchBatch internal failure: {type(exc).__name__}: {exc} "
+                f"(key={key}, location={location}, storage_class_proto={storage_class_proto})",
             )
 
 
