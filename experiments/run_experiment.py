@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import multiprocessing as mp
 import time
@@ -10,15 +9,15 @@ from typing import Any
 import hydra
 from omegaconf import DictConfig, OmegaConf
 
-from experiments.common.io import ExperimentCsvWriters
+from experiments.common.reporting import ExperimentReporter
 from experiments.config.types import (
     BatchflowClientConfig,
     BatchflowDeploymentConfig,
     BatchflowSystemConfig,
     JobConfig,
+    PlannerEndpointConfig,
     PytorchSystemConfig,
     WorkerNodeConfig,
-    PlannerEndpointConfig,
 )
 from experiments.runners.batchflow_runner import run_batchflow_jobs
 from experiments.runners.pytorch_runner import run_pytorch_jobs
@@ -84,16 +83,16 @@ def _build_job(cfg: dict[str, Any]) -> JobConfig:
 
 
 def _build_jobs(cfg: DictConfig) -> tuple[JobConfig, ...]:
-    defaults_dict = _to_plain_dict(cfg.experiment.get("defaults"))
+    defaults_dict = _to_plain_dict(cfg.workload.get("job_defaults"))
     jobs: list[JobConfig] = []
 
-    for job_cfg in cfg.experiment.jobs:
+    for job_cfg in cfg.workload.jobs:
         job_dict = _to_plain_dict(job_cfg)
         merged = _deep_merge(defaults_dict, job_dict)
         jobs.append(_build_job(merged))
 
     if not jobs:
-        raise ValueError("experiment must contain at least one job")
+        raise ValueError("workload must contain at least one job")
 
     return tuple(jobs)
 
@@ -171,107 +170,7 @@ def _build_deployment(cfg: DictConfig) -> BatchflowDeploymentConfig:
     )
 
 
-def _base_metadata(
-    *,
-    run_id: str,
-    run_timestamp: str,
-    experiment_name: str,
-    experiment_config_name: str,
-    runner_name: str,
-) -> dict[str, Any]:
-    return {
-        "run_id": run_id,
-        "run_timestamp": run_timestamp,
-        "experiment_name": experiment_name,
-        "experiment_config_name": experiment_config_name,
-        "runner": runner_name,
-    }
-
-
-def _system_to_json(system: Any) -> str:
-    if hasattr(system, "to_dict"):
-        return json.dumps(system.to_dict, sort_keys=True)
-    raise TypeError(f"system object has no to_dict: {type(system).__name__}")
-
-
-def _deployment_to_json(deployment: BatchflowDeploymentConfig | None) -> str | None:
-    if deployment is None:
-        return None
-
-    payload = {
-        "mode": deployment.mode,
-        "planner": {
-            "host": deployment.planner.host,
-            "port": deployment.planner.port,
-        },
-        "planner_launch_mode": deployment.planner_launch_mode,
-        "planner_work_dir": deployment.planner_work_dir,
-        "planner_log_dir": deployment.planner_log_dir,
-        "remote_launcher": deployment.remote_launcher,
-        "worker_nodes": [
-            {
-                "name": n.name,
-                "host": n.host,
-                "worker_count": n.worker_count,
-                "fetch_ports_start": n.fetch_ports_start,
-                "cache_root_dir": n.cache_root_dir,
-                "launch_mode": n.launch_mode,
-                "ssh_user": n.ssh_user,
-                "ssh_port": n.ssh_port,
-                "ssh_key_path": n.ssh_key_path,
-                "slurm_partition": n.slurm_partition,
-                "slurm_account": n.slurm_account,
-                "slurm_time_limit": n.slurm_time_limit,
-                "k8s_namespace": n.k8s_namespace,
-                "k8s_image": n.k8s_image,
-                "extra_env": n.extra_env,
-            }
-            for n in deployment.worker_nodes
-        ],
-        "startup_timeout_seconds": deployment.startup_timeout_seconds,
-        "shutdown_timeout_seconds": deployment.shutdown_timeout_seconds,
-        "verify_connectivity": deployment.verify_connectivity,
-    }
-    return json.dumps(payload, sort_keys=True)
-
-
-def _job_to_dict(job: JobConfig) -> dict[str, Any]:
-    return {
-        "name": job.name,
-        "dataset_name": job.dataset_name,
-        "dataset_version": job.dataset_version,
-        "dataset_uri": job.dataset_uri,
-        "split": job.split,
-        "region_name": job.region_name,
-        "model_name": job.model_name,
-        "transform_name": job.transform_name,
-        "batch_size": job.batch_size,
-        "num_steps": job.num_steps,
-        "warmup_steps": job.warmup_steps,
-        "learning_rate": job.learning_rate,
-        "seed": job.seed,
-        "shuffle": job.shuffle,
-        "drop_last": job.drop_last,
-        "device": job.device,
-        "use_amp": job.use_amp,
-        "simulated_processing_delay_ms": job.simulated_processing_delay_ms,
-        "simulated_compute_time_s": job.simulated_compute_time_s,
-        "batchflow_client": (
-            None
-            if job.batchflow_client is None
-            else {
-                "prefetch_batches": job.batchflow_client.prefetch_batches,
-                "request_poll_interval_seconds": job.batchflow_client.request_poll_interval_seconds,
-                "fetch_timeout_seconds": job.batchflow_client.fetch_timeout_seconds,
-                "planner_timeout_seconds": job.batchflow_client.planner_timeout_seconds,
-                "queue_get_timeout_seconds": job.batchflow_client.queue_get_timeout_seconds,
-                "pin_memory": job.batchflow_client.pin_memory,
-            }
-        ),
-    }
-
-
-@hydra.main(config_path="../conf", config_name="config", version_base=None)
+@hydra.main(config_path="./config", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
     mp.freeze_support()
 
@@ -284,123 +183,77 @@ def main(cfg: DictConfig) -> None:
     system_name, system = _build_system(cfg)
     deployment = _build_deployment(cfg) if system_name == "batchflow" else None
 
-    is_single_job = len(jobs) == 1
-    experiment_name = "benchmark_single_job" if is_single_job else "benchmark_multi_job"
-    experiment_config_name = str(cfg.experiment.name)
-    parent_run_name = str(cfg.experiment.name)
-
-    results_dir = Path(cfg.experiment.results_dir)
-    out_dir = results_dir / experiment_name
-
-    writers = ExperimentCsvWriters(
-        out_dir,
-        append_existing_all_summary_rows=True,
-        append_existing_all_aggregate_summary_rows=True,
-    )
-
+    workload_name = str(cfg.workload.name)
     run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}"
     run_timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
 
+    reporter = ExperimentReporter(
+        results_dir=Path(cfg.workload.results_dir),
+        workload_name=workload_name,
+        system_name=system_name,
+        cfg=cfg,
+        run_id=run_id,
+        run_timestamp=run_timestamp,
+    )
+    reporter.save_resolved_config()
+
     LOGGER.info(
-        "starting experiment config=%s system=%s num_jobs=%s",
-        cfg.experiment.name,
+        "starting workload=%s system=%s num_jobs=%s",
+        workload_name,
         system_name,
         len(jobs),
     )
 
-    try:
-        if system_name == "pytorch":
-            result = run_pytorch_jobs(
-                job_configs=jobs,
-                pytorch_config=system,
-                run_name=parent_run_name,
-            )
-            runner_name = "pytorch"
-        elif system_name == "batchflow":
-            result = run_batchflow_jobs(
-                job_configs=jobs,
-                batchflow_config=system,
-                deployment_config=deployment,
-                run_name=parent_run_name,
-            )
-            runner_name = "batchflow"
-        else:
-            raise ValueError(f"unsupported system_name={system_name!r}")
+    if system_name == "pytorch":
+        result = run_pytorch_jobs(
+            job_configs=jobs,
+            pytorch_config=system,
+            run_name=workload_name,
+        )
+    elif system_name == "batchflow":
+        result = run_batchflow_jobs(
+            job_configs=jobs,
+            batchflow_config=system,
+            deployment_config=deployment,
+            run_name=workload_name,
+        )
+    else:
+        raise ValueError(f"unsupported system_name={system_name!r}")
 
-        common = _base_metadata(
-            run_id=run_id,
-            run_timestamp=run_timestamp,
-            experiment_name=experiment_name,
-            experiment_config_name=experiment_config_name,
-            runner_name=runner_name,
+    if len(jobs) == 1:
+        job_name, job_result = next(iter(result.per_job_results.items()))
+        reporter.write_single_job_run(
+            job_name=job_name,
+            step_rows=job_result.step_rows,
+            summary_row=job_result.summary_row,
+        )
+    else:
+        per_job_payload: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+        aggregate_samples_per_sec = 0.0
+        aggregate_batches_per_sec = 0.0
+
+        for job_name, job_result in result.per_job_results.items():
+            per_job_payload[job_name] = (
+                job_result.step_rows,
+                job_result.summary_row,
+            )
+
+            aggregate_samples_per_sec += float(job_result.summary_row.get("samples_per_sec", 0.0) or 0.0)
+            aggregate_batches_per_sec += float(job_result.summary_row.get("batches_per_sec", 0.0) or 0.0)
+
+        aggregate_summary = {
+            "aggregate_samples_per_sec": aggregate_samples_per_sec,
+            "aggregate_batches_per_sec": aggregate_batches_per_sec,
+            "mean_samples_per_sec_per_job": aggregate_samples_per_sec / max(1, len(per_job_payload)),
+            "mean_batches_per_sec_per_job": aggregate_batches_per_sec / max(1, len(per_job_payload)),
+        }
+
+        reporter.write_multi_job_run(
+            per_job_results=per_job_payload,
+            aggregate_summary=aggregate_summary,
         )
 
-        system_config_json = _system_to_json(system)
-        deployment_config_json = _deployment_to_json(deployment)
-
-        if is_single_job:
-            only_name, only_result = next(iter(result.per_job_results.items()))
-
-            for row in only_result.step_rows:
-                row.update(common)
-                row["run_name"] = only_name
-
-            summary = dict(only_result.summary_row)
-            summary.update(common)
-            summary["run_name"] = only_name
-            summary["system_config"] = system_config_json
-            summary["job_config"] = json.dumps(_job_to_dict(jobs[0]), sort_keys=True)
-            if deployment_config_json is not None:
-                summary["deployment_config"] = deployment_config_json
-
-            writers.log_step_rows(only_result.step_rows)
-            writers.log_summary_row(summary)
-            writers.flush()
-
-        else:
-            aggregate_samples_per_sec = 0.0
-            aggregate_batches_per_sec = 0.0
-            num_jobs = len(result.per_job_results)
-
-            for job_name, job_result in result.per_job_results.items():
-                for row in job_result.step_rows:
-                    row.update(common)
-                    row["parent_run_name"] = parent_run_name
-
-                summary = dict(job_result.summary_row)
-                summary.update(common)
-                summary["parent_run_name"] = parent_run_name
-                summary["system_config"] = system_config_json
-                if deployment_config_json is not None:
-                    summary["deployment_config"] = deployment_config_json
-
-                writers.log_step_rows(job_result.step_rows)
-                writers.log_summary_row(summary)
-                writers.flush()
-
-                aggregate_samples_per_sec += float(summary.get("samples_per_sec", 0.0) or 0.0)
-                aggregate_batches_per_sec += float(summary.get("batches_per_sec", 0.0) or 0.0)
-
-            aggregate_summary = {
-                **common,
-                "run_name": parent_run_name,
-                "num_jobs": num_jobs,
-                "aggregate_samples_per_sec": aggregate_samples_per_sec,
-                "aggregate_batches_per_sec": aggregate_batches_per_sec,
-                "mean_samples_per_sec_per_job": aggregate_samples_per_sec / max(1, num_jobs),
-                "mean_batches_per_sec_per_job": aggregate_batches_per_sec / max(1, num_jobs),
-                "system_config": system_config_json,
-            }
-            if deployment_config_json is not None:
-                aggregate_summary["deployment_config"] = deployment_config_json
-
-            writers.log_aggregate_summary_row(aggregate_summary)
-            writers.flush()
-
-    finally:
-        writers.close()
-
-    LOGGER.info("all experiments complete. results in %s", out_dir.resolve())
+    LOGGER.info("all experiments complete. results in %s", reporter.workload_dir.resolve())
 
 
 if __name__ == "__main__":

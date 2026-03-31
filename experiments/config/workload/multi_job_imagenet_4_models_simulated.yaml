@@ -17,6 +17,7 @@ defaults:
   device: cpu
   use_amp: null
   simulated_processing_delay_ms: 0.0
+  
   batchflow_client:
     prefetch_batches: 16
     request_poll_interval_seconds: 0.05

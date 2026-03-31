@@ -1,0 +1,29 @@
+name: single_job_simulated
+
+results_dir: results
+
+job_defaults:
+  dataset_name: cifar10
+  dataset_version: v1
+  dataset_uri: s3://sdl-cifar10
+  split: train
+  region_name: us-west-2
+
+  batch_size: 128
+  num_steps: 10
+  warmup_steps: 10
+  learning_rate: 0.001
+  shuffle: true
+  drop_last: false
+
+  device: cpu
+  use_amp: null
+
+  simulated_processing_delay_ms: 0.0
+  simulated_compute_time_s: 0.05
+
+jobs:
+  - name: resnet18_simulated
+    model_name: resnet18
+    transform_name: imagenet_train
+    seed: 123

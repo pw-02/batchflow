@@ -1,26 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Literal
 
 import torch
 
 
-SystemName = Literal["pytorch", "batchflow"]
 JobLaunchMode = Literal["process"]
-
-DeploymentMode = Literal[
-    "local_embedded",      # planner + workers launched by experiment runner locally
-    "external_existing",   # planner/workers already running elsewhere
-    "remote_managed",      # experiment runner launches remote planner/workers
-]
-
-RemoteLauncherType = Literal[
-    "ssh",
-    "slurm",
-    "k8s",
-]
+DeploymentMode = Literal["local_embedded", "external_existing", "remote_managed"]
 
 
 @dataclass
@@ -69,14 +56,6 @@ class PytorchSystemConfig:
     num_workers: int = 0
     persistent_workers: bool = False
 
-    @property
-    def to_dict(self) -> dict:
-        return {
-            "name": self.name,
-            "num_workers": self.num_workers,
-            "persistent_workers": self.persistent_workers,
-        }
-
 
 @dataclass
 class BatchflowSystemConfig:
@@ -98,25 +77,6 @@ class BatchflowSystemConfig:
     worker_poll_interval_seconds: float = 0.02
     worker_transient_storage_backend: str = "memory"
 
-    @property
-    def to_dict(self) -> dict:
-        return {
-            "name": self.name,
-            "planner_grpc_max_workers": self.planner_grpc_max_workers,
-            "planner_lookahead_default": self.planner_lookahead_default,
-            "scheduler_mode": self.scheduler_mode,
-            "scheduler_lookahead_candidate_window": self.scheduler_lookahead_candidate_window,
-            "scheduler_reusable_reuse_threshold": self.scheduler_reusable_reuse_threshold,
-            "scheduler_reusable_cost_threshold": self.scheduler_reusable_cost_threshold,
-            "scheduler_ready_ahead_target": self.scheduler_ready_ahead_target,
-            "scheduling_trainer_feedback_weight": self.scheduling_trainer_feedback_weight,
-            "worker_count": self.worker_count,
-            "worker_s3_fetch_threads": self.worker_s3_fetch_threads,
-            "worker_decode_transform_threads": self.worker_decode_transform_threads,
-            "worker_poll_interval_seconds": self.worker_poll_interval_seconds,
-            "worker_transient_storage_backend": self.worker_transient_storage_backend,
-        }
-
 
 @dataclass
 class PlannerEndpointConfig:
@@ -135,7 +95,6 @@ class WorkerNodeConfig:
 
     worker_count: int = 1
     fetch_ports_start: int = 60061
-
     cache_root_dir: str = "worker_cache"
 
     launch_mode: Literal["local_process", "ssh", "slurm", "k8s", "external"] = "external"
@@ -165,19 +124,10 @@ class BatchflowDeploymentConfig:
     planner_work_dir: str = "planner_runtime"
     planner_log_dir: str = "planner_logs"
 
-    remote_launcher: RemoteLauncherType = "ssh"
+    remote_launcher: Literal["ssh", "slurm", "k8s"] = "ssh"
 
     worker_nodes: list[WorkerNodeConfig] = field(default_factory=list)
 
     startup_timeout_seconds: float = 30.0
     shutdown_timeout_seconds: float = 10.0
-
     verify_connectivity: bool = True
-
-
-@dataclass
-class ExperimentConfig:
-    name: str = "experiment"
-    results_dir: str = "results"
-    job_launch_mode: JobLaunchMode = "process"
-    jobs: list[JobConfig] = field(default_factory=list)

@@ -1,9 +1,23 @@
 defaults:
-  - system: batchflow
-  - workload: multi_job_simulated
   - _self_
+  - system: pytorch # batchflow, pytorch, ray
+  - workload: single_job_simulated
+  - deployment: local_embedded
+  - override hydra/hydra_logging: disabled
+  - override hydra/job_logging: disabled
+
+
+logging:
+  level: INFO
+  file: null
 
 hydra:
   run:
     dir: .
+  sweep:
+    dir: .
   output_subdir: null
+  job_logging:
+    level: DISABLE
+  hydra_logging:
+    level: DISABLE
