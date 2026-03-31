@@ -1,0 +1,3 @@
+name: pytorch
+num_workers: 8
+persistent_workers: true

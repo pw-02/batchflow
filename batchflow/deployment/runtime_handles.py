@@ -1,72 +1,51 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, field
 from typing import Any
 
 
 @dataclass
-class WorkerProcessHandle:
+class ManagedProcessHandle:
+    name: str
     process: Any
-    stop_event: Any
-    worker_id: str
-    fetch_port: int
+
+    def stop(self) -> None:
+        if self.process is None:
+            return
+        try:
+            if hasattr(self.process, "is_alive") and self.process.is_alive():
+                self.process.terminate()
+            if hasattr(self.process, "join"):
+                self.process.join(timeout=5.0)
+        except Exception:
+            pass
 
 
 @dataclass
-class RunningDeployment:
-    """
-    Live deployment returned by a launcher.
+class RemoteHandle:
+    name: str
+    metadata: dict[str, Any] = field(default_factory=dict)
 
-    planner_addr:
-        Address trainers should use to contact the planner.
-    """
+    def stop(self) -> None:
+        # no-op unless launcher-specific code overrides behavior
+        return
+
+
+@dataclass
+class BatchflowDeploymentHandle:
+    planner_handle: Any | None
+    worker_handles: list[Any]
     planner_addr: str
-    planner_service: Any
-    planner_server: Any
-    store: Any
-    cache_roots: list[Path]
-    thread_workers: list[Any]
-    process_workers: list[WorkerProcessHandle]
 
-    def shutdown(self) -> None:
-        # process-based workers
-        for handle in self.process_workers:
+    def stop(self) -> None:
+        for handle in self.worker_handles:
             try:
-                handle.stop_event.set()
+                handle.stop()
             except Exception:
                 pass
 
-        for handle in self.process_workers:
+        if self.planner_handle is not None:
             try:
-                handle.process.join(timeout=10.0)
-                if handle.process.is_alive():
-                    handle.process.terminate()
-                    handle.process.join(timeout=5.0)
-            except Exception:
-                pass
-
-        # in-process workers
-        for worker in self.thread_workers:
-            try:
-                worker.stop()
-            except Exception:
-                pass
-
-        try:
-            self.planner_service.shutdown()
-        except Exception:
-            pass
-
-        try:
-            self.planner_server.stop(0)
-        except Exception:
-            pass
-
-        for cache_root in self.cache_roots:
-            try:
-                if cache_root.exists():
-                    import shutil
-                    shutil.rmtree(cache_root, ignore_errors=True)
+                self.planner_handle.stop()
             except Exception:
                 pass

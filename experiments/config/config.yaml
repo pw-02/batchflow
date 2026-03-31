@@ -1,0 +1,9 @@
+defaults:
+  - system: batchflow
+  - workload: multi_job_simulated
+  - _self_
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null

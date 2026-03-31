@@ -1,0 +1,22 @@
+name: batchflow
+
+planner_host: 127.0.0.1
+planner_port: 50051
+planner_grpc_max_workers: 8
+planner_lookahead_default: 64
+
+scheduler_mode: planner_adaptive
+scheduler_lookahead_candidate_window: 32
+scheduler_reusable_reuse_threshold: 1.0
+scheduler_reusable_cost_threshold: 8.0
+scheduler_ready_ahead_target: 16
+scheduling_trainer_feedback_weight: 0.5
+
+worker_count: 4
+worker_launch_mode: process
+worker_fetch_ports_start: 60061
+worker_poll_interval_seconds: 0.02
+worker_s3_fetch_threads: 4
+worker_decode_transform_threads: 4
+worker_transient_storage_backend: memory
+worker_cache_root_dir: worker_cache
