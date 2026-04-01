@@ -22,6 +22,11 @@ from experiments.config.types import (
 from experiments.runners.batchflow_runner import run_batchflow_jobs
 from experiments.runners.pytorch_runner import run_pytorch_jobs
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
+
 LOGGER = logging.getLogger("experiments.run_experiment")
 
 

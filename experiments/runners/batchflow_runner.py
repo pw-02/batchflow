@@ -16,7 +16,7 @@ from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.trainer.pytorch_dataset_mp import BatchFlowIterableDataset, BatchFlowTorchConfig
 
 from experiments.common.model_zoo import build_model
-from experiments.common.runner_core import (
+from experiments.runners.runner_core import (
     resolve_device_and_amp,
     run_training_loop,
     set_seed,

@@ -264,6 +264,7 @@ def run_training_loop(
                     LOGGER.exception("failed to update batch iterator runtime feedback")
 
             row = {
+
                 "mode": mode,
                 "step": step,
                 "warmup": int(is_warmup),

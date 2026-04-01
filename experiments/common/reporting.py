@@ -7,6 +7,52 @@ from typing import Any
 from omegaconf import OmegaConf
 
 
+SUMMARY_PREFERRED_COLUMN_ORDER = [
+    # identifiers
+    "system_name",
+    "workload_name",
+    "job_name",
+    "run_id",
+    "run_timestamp",
+    "num_jobs",
+    # common performance metrics
+    "steps_completed",
+    "total_time_sec",
+    "samples_per_sec",
+    "batches_per_sec",
+    "avg_step_time_sec",
+    "avg_data_time_sec",
+    "avg_compute_time_sec",
+    "data_to_compute_ratio",
+    "data_bottleneck_percent",
+    # aggregate metrics
+    "aggregate_samples_per_sec",
+    "aggregate_batches_per_sec",
+    "mean_samples_per_sec_per_job",
+    "mean_batches_per_sec_per_job",
+]
+
+STEP_PREFERRED_COLUMN_ORDER = [
+    # identifiers
+    "system_name",
+    "workload_name",
+    "job_name",
+    "run_id",
+    "run_timestamp",
+    "num_jobs",
+    # step indexing / progress
+    "step",
+    "global_step",
+    "warmup",
+    # common timings
+    "step_time_sec",
+    "data_time_sec",
+    "compute_time_sec",
+    "samples_per_sec",
+    "batches_per_sec",
+]
+
+
 def _sanitize_filename(name: str) -> str:
     safe = "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in name)
     return safe.strip("_") or "run"
@@ -23,12 +69,30 @@ def _collect_fieldnames(rows: list[dict[str, Any]]) -> list[str]:
     return fieldnames
 
 
-def write_rows_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+def _order_fieldnames(
+    fieldnames: list[str],
+    preferred_order: list[str] | None = None,
+) -> list[str]:
+    if not preferred_order:
+        return fieldnames
+
+    preferred = [f for f in preferred_order if f in fieldnames]
+    remaining = [f for f in fieldnames if f not in preferred]
+    return preferred + remaining
+
+
+def write_rows_csv(
+    path: Path,
+    rows: list[dict[str, Any]],
+    *,
+    preferred_order: list[str] | None = None,
+) -> None:
     if not rows:
         return
 
     path.parent.mkdir(parents=True, exist_ok=True)
     fieldnames = _collect_fieldnames(rows)
+    fieldnames = _order_fieldnames(fieldnames, preferred_order)
 
     with path.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
@@ -36,10 +100,17 @@ def write_rows_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         writer.writerows(rows)
 
 
-def append_row_csv(path: Path, row: dict[str, Any]) -> None:
+def append_row_csv(
+    path: Path,
+    row: dict[str, Any],
+    *,
+    preferred_order: list[str] | None = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     file_exists = path.exists()
+
     fieldnames = list(row.keys())
+    fieldnames = _order_fieldnames(fieldnames, preferred_order)
 
     if file_exists:
         with path.open("r", newline="") as f:
@@ -51,6 +122,8 @@ def append_row_csv(path: Path, row: dict[str, Any]) -> None:
             for key in fieldnames:
                 if key not in merged:
                     merged.append(key)
+
+            merged = _order_fieldnames(merged, preferred_order)
 
             if merged != existing_header:
                 with path.open("r", newline="") as f:
@@ -105,10 +178,10 @@ class ExperimentReporter:
 
     def _base_meta(self, *, num_jobs: int) -> dict[str, Any]:
         return {
+            "system_name": self.system_name,
+            "workload_name": self.workload_name,
             "run_id": self.run_id,
             "run_timestamp": self.run_timestamp,
-            "workload_name": self.workload_name,
-            "system_name": self.system_name,
             "num_jobs": num_jobs,
         }
 
@@ -132,9 +205,21 @@ class ExperimentReporter:
         enriched_summary.update(meta)
         enriched_summary["job_name"] = job_name
 
-        write_rows_csv(self.workload_dir / "steps.csv", enriched_steps)
-        write_rows_csv(self.workload_dir / "summary.csv", [enriched_summary])
-        append_row_csv(self.all_single_job_summaries_path, enriched_summary)
+        write_rows_csv(
+            self.workload_dir / "steps.csv",
+            enriched_steps,
+            preferred_order=STEP_PREFERRED_COLUMN_ORDER,
+        )
+        write_rows_csv(
+            self.workload_dir / "summary.csv",
+            [enriched_summary],
+            preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
+        )
+        append_row_csv(
+            self.all_single_job_summaries_path,
+            enriched_summary,
+            preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
+        )
 
     def write_multi_job_run(
         self,
@@ -156,6 +241,7 @@ class ExperimentReporter:
             write_rows_csv(
                 self.workload_dir / f"steps_{_sanitize_filename(job_name)}.csv",
                 enriched_steps,
+                preferred_order=STEP_PREFERRED_COLUMN_ORDER,
             )
 
             enriched_summary = dict(summary_row)
@@ -163,10 +249,22 @@ class ExperimentReporter:
             enriched_summary["job_name"] = job_name
             summary_rows.append(enriched_summary)
 
-        write_rows_csv(self.workload_dir / "summary.csv", summary_rows)
+        write_rows_csv(
+            self.workload_dir / "summary.csv",
+            summary_rows,
+            preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
+        )
 
         enriched_aggregate = dict(aggregate_summary)
         enriched_aggregate.update(meta)
 
-        write_rows_csv(self.workload_dir / "aggregate_summary.csv", [enriched_aggregate])
-        append_row_csv(self.all_multi_job_aggregate_summaries_path, enriched_aggregate)
+        write_rows_csv(
+            self.workload_dir / "aggregate_summary.csv",
+            [enriched_aggregate],
+            preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
+        )
+        append_row_csv(
+            self.all_multi_job_aggregate_summaries_path,
+            enriched_aggregate,
+            preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
+        )

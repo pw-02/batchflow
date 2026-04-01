@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader
 
 from experiments.baselines.pytorch_s3_dataset import S3ImageFolderDataset
 from experiments.common.model_zoo import build_model
-from experiments.common.runner_core import (
+from experiments.runners.runner_core import (
     resolve_device_and_amp,
     run_training_loop,
     set_seed,
