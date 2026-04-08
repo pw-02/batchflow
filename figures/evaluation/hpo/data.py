@@ -11,7 +11,7 @@ resnet18_label = "ResNet18"
 resnet50_label = "ResNet50"
 shufflenet_label = "ShuffleNetV2"
 vgg16_label = "VGG16"
-albef_label = "ALBEF (2 vision layers)"
+albef_label = "ALBEF"
 vit_small_patch32_224_label = "ViT-S"
 
 hpo_results = {

@@ -1,0 +1,50 @@
+logging:
+  level: INFO
+  file: null
+system:
+  name: pytorch
+  num_workers: 2
+  persistent_workers: false
+workload:
+  name: single_job_simulated
+  results_dir: results
+  job_defaults:
+    dataset_name: cifar10
+    dataset_version: v1
+    dataset_uri: s3://sdl-cifar10
+    split: train
+    region_name: us-west-2
+    batch_size: 128
+    num_steps: 10
+    warmup_steps: 0
+    learning_rate: 0.001
+    shuffle: true
+    drop_last: false
+    device: cpu
+    use_amp: null
+    simulated_processing_delay_ms: 0.0
+    simulated_compute_time_s: 0.05
+  jobs:
+  - name: resnet18_simulated
+    model_name: resnet18
+    transform_name: imagenet_train
+    seed: 123
+deployment:
+  mode: local_embedded
+  planner:
+    host: 127.0.0.1
+    port: 50051
+  planner_launch_mode: local_process
+  planner_work_dir: planner_runtime
+  planner_log_dir: planner_logs
+  remote_launcher: ssh
+  startup_timeout_seconds: 30.0
+  shutdown_timeout_seconds: 10.0
+  verify_connectivity: true
+  worker_nodes:
+  - name: local-node
+    host: 127.0.0.1
+    worker_count: 4
+    fetch_ports_start: 60061
+    cache_root_dir: worker_cache
+    launch_mode: local_process
