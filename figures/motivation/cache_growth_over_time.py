@@ -60,7 +60,7 @@ def main():
     # ------------------------------------------------------------
     # (A) Throughput vs. Stall
     # ------------------------------------------------------------
-    fig, ax = plt.subplots(figsize=(3.6, 2.7))  # smaller width, same ratio
+    fig, ax = plt.subplots(figsize=(3.2, 2.7))  # smaller width, same ratio
 
     ax.plot(
         stall_values, np.array(throughput_18) * 3600,
