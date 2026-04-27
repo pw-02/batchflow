@@ -15,9 +15,9 @@ from batchflow.common.models import (
     StorageClass,
     now_ms,
 )
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.scheduler import BatchflowScheduler
-from batchflow.planner.store import PlannerStore, TaskState, TaskStatus
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.scheduler import BatchflowScheduler
+from batchflow.coordinator.store import coordinatorStore, TaskState, TaskStatus
 
 
 @dataclass(frozen=True)
@@ -49,8 +49,8 @@ class TrainerRuntimeFeedback:
     data_bottleneck_percent: float = 0.0
     avg_data_time_sec: float = 0.0
     avg_compute_time_sec: float = 0.0
-    avg_planner_wait_total_time_sec: float = 0.0
-    avg_planner_pending_polls: float = 0.0
+    avg_coordinator_wait_total_time_sec: float = 0.0
+    avg_coordinator_pending_polls: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -110,17 +110,17 @@ class FailTaskRequest:
     reason: str
 
 
-class PlannerService:
+class coordinatorService:
     def __init__(
         self,
         *,
-        store: PlannerStore,
-        batch_planner: RollingBatchPlanner | None = None,
+        store: coordinatorStore,
+        batch_coordinator: RollingBatchcoordinator | None = None,
         scheduler: BatchflowScheduler | None = None,
         maintainer_interval_seconds: float = 0.01,
     ) -> None:
         self.store = store
-        self.batch_planner = batch_planner or RollingBatchPlanner()
+        self.batch_coordinator = batch_coordinator or RollingBatchcoordinator()
         self.scheduler = scheduler or BatchflowScheduler()
 
         self._maintainer_interval_seconds = maintainer_interval_seconds
@@ -128,7 +128,7 @@ class PlannerService:
         self._stop_event = threading.Event()
         self._maintainer_thread = threading.Thread(
             target=self._maintainer_loop,
-            name="batchflow-planner-maintainer",
+            name="batchflow-coordinator-maintainer",
             daemon=True,
         )
         self._maintainer_thread.start()
@@ -180,11 +180,11 @@ class PlannerService:
                 data_bottleneck_percent=float(getattr(fb, "data_bottleneck_percent", 0.0)),
                 avg_data_time_sec=float(getattr(fb, "avg_data_time_sec", 0.0)),
                 avg_compute_time_sec=float(getattr(fb, "avg_compute_time_sec", 0.0)),
-                avg_planner_wait_total_time_sec=float(
-                    getattr(fb, "avg_planner_wait_total_time_sec", 0.0)
+                avg_coordinator_wait_total_time_sec=float(
+                    getattr(fb, "avg_coordinator_wait_total_time_sec", 0.0)
                 ),
-                avg_planner_pending_polls=float(
-                    getattr(fb, "avg_planner_pending_polls", 0.0)
+                avg_coordinator_pending_polls=float(
+                    getattr(fb, "avg_coordinator_pending_polls", 0.0)
                 ),
             )
 
@@ -195,8 +195,8 @@ class PlannerService:
         #         data_bottleneck_percent=fb.data_bottleneck_percent,
         #         avg_data_time_sec=fb.avg_data_time_sec,
         #         avg_compute_time_sec=fb.avg_compute_time_sec,
-        #         avg_planner_wait_total_time_sec=fb.avg_planner_wait_total_time_sec,
-        #         avg_planner_pending_polls=fb.avg_planner_pending_polls,
+        #         avg_coordinator_wait_total_time_sec=fb.avg_coordinator_wait_total_time_sec,
+        #         avg_coordinator_pending_polls=fb.avg_coordinator_pending_polls,
         #     )
 
         job = self.store.get_job(req.job_id)
@@ -266,7 +266,7 @@ class PlannerService:
             status=req.status,
         )
         self.store.set_planned_window(req.job_id, [])
-        self.batch_planner.invalidate_job_epoch_plan(job=job)
+        self.batch_coordinator.invalidate_job_epoch_plan(job=job)
         self._wake_event.set()
         return CloseJobResponse(
             job_id=job.job_id,
@@ -345,7 +345,7 @@ class PlannerService:
                     if self._maintain_job(job.job_id):
                         did_work = True
                 except Exception:
-                    # keep planner resilient
+                    # keep coordinator resilient
                     pass
 
             if did_work:
@@ -399,7 +399,7 @@ class PlannerService:
             self.store.set_planned_window(job_id, [])
             return
 
-        lookahead = max(1, job.lookahead_batches or self.batch_planner.lookahead_default)
+        lookahead = max(1, job.lookahead_batches or self.batch_coordinator.lookahead_default)
         planned = self.store.get_planned_window(job_id)
 
         future_specs = [
@@ -416,7 +416,7 @@ class PlannerService:
         if not future_specs or force:
             start = max(0, job.cursor.next_batch_index)
             end = start + lookahead
-            new_specs = self.batch_planner.plan_range(
+            new_specs = self.batch_coordinator.plan_range(
                 manifest=manifest,
                 job=job,
                 start_batch_index=start,
@@ -433,7 +433,7 @@ class PlannerService:
         if start >= target_end:
             return
 
-        appended = self.batch_planner.plan_range(
+        appended = self.batch_coordinator.plan_range(
             manifest=manifest,
             job=job,
             start_batch_index=start,

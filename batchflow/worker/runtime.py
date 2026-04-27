@@ -11,10 +11,10 @@ from typing import Any, Dict, Optional
 
 from batchflow.cache.local_store import LocalCacheStore
 from batchflow.common.models import StorageClass
-from batchflow.planner.service import (
+from batchflow.coordinator.service import (
     CompleteTaskRequest,
     FailTaskRequest,
-    PlannerService,
+    coordinatorService,
     PollTaskRequest,
 )
 
@@ -36,24 +36,24 @@ class WorkerConfig:
 
 class WorkerRuntime:
     """
-    Plain-Python worker runtime for the planner-centric architecture.
+    Plain-Python worker runtime for the coordinator-centric architecture.
 
     Flow:
-      - poll PlannerService for a MaterializationTask
+      - poll coordinatorService for a MaterializationTask
       - materialize the BatchSpec payload
       - store payload in LocalCacheStore
-      - report completion back to PlannerService
+      - report completion back to coordinatorService
     """
 
     def __init__(
         self,
         *,
         config: WorkerConfig,
-        planner_service: PlannerService,
+        coordinator_service: coordinatorService,
         cache_store: LocalCacheStore,
     ) -> None:
         self.config = config
-        self.planner_service = planner_service
+        self.coordinator_service = coordinator_service
         self.cache_store = cache_store
 
         self._stop_event = threading.Event()
@@ -65,7 +65,7 @@ class WorkerRuntime:
     # -------------------------------------------------------------------------
 
     def start(self) -> None:
-        self.planner_service.register_worker(
+        self.coordinator_service.register_worker(
             worker_id=self.config.worker_id,
             hostname=self.config.hostname,
             capabilities=self.config.capabilities or ["jsonl", "local-cache"],
@@ -91,7 +91,7 @@ class WorkerRuntime:
             try:
                 self._maybe_heartbeat()
 
-                task_state = self.planner_service.poll_materialization_task(
+                task_state = self.coordinator_service.poll_materialization_task(
                     PollTaskRequest(worker_id=self.config.worker_id)
                 )
 
@@ -139,7 +139,7 @@ class WorkerRuntime:
                     meta = self.cache_store.get_metadata(spec.batch_id, StorageClass.TRANSIENT)
                     expires_at_ms = meta["expires_at_ms"] if meta is not None else None
 
-                self.planner_service.complete_materialization_task(
+                self.coordinator_service.complete_materialization_task(
                     CompleteTaskRequest(
                         task_id=task.task_id,
                         worker_id=self.config.worker_id,
@@ -165,7 +165,7 @@ class WorkerRuntime:
                 LOGGER.exception("worker_id=%s failed in loop: %s", self.config.worker_id, exc)
                 try:
                     if "task_state" in locals() and task_state is not None:
-                        self.planner_service.fail_materialization_task(
+                        self.coordinator_service.fail_materialization_task(
                             FailTaskRequest(
                                 task_id=task_state.task.task_id,
                                 worker_id=self.config.worker_id,
@@ -179,7 +179,7 @@ class WorkerRuntime:
     def _maybe_heartbeat(self) -> None:
         now = time.time()
         if now - self._last_heartbeat >= self.config.heartbeat_interval_seconds:
-            self.planner_service.heartbeat_worker(self.config.worker_id)
+            self.coordinator_service.heartbeat_worker(self.config.worker_id)
             self._last_heartbeat = now
 
     # -------------------------------------------------------------------------
@@ -228,7 +228,7 @@ class WorkerRuntime:
 
 def make_default_worker(
     *,
-    planner_service: PlannerService,
+    coordinator_service: coordinatorService,
     cache_root: str,
     worker_id: Optional[str] = None,
 ) -> WorkerRuntime:
@@ -238,6 +238,6 @@ def make_default_worker(
 
     return WorkerRuntime(
         config=config,
-        planner_service=planner_service,
+        coordinator_service=coordinator_service,
         cache_store=cache_store,
     )

@@ -87,7 +87,7 @@ class DatasetManifest:
 
 @dataclass
 class BatchFlowTorchConfig:
-    planner_addr: str = "127.0.0.1:50051"
+    coordinator_addr: str = "127.0.0.1:50051"
 
     job_id: str = ""
     dataset_id: str = "demo-dataset"
@@ -106,7 +106,7 @@ class BatchFlowTorchConfig:
 
     request_poll_interval_seconds: float = 0.2
     fetch_timeout_seconds: Optional[float] = None
-    planner_timeout_seconds: Optional[float] = None
+    coordinator_timeout_seconds: Optional[float] = None
     prefetch_batches: int = 8
     queue_get_timeout_seconds: float = 0.5
     pin_memory: bool = True

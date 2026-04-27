@@ -11,12 +11,12 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 from batchflow.common.utils import CsvLogger, SmoothedMeter
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.manifest_builder import build_demo_manifest
-from batchflow.planner.grpc_service import serve_grpc
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import PlannerService
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.manifest_builder import build_demo_manifest
+from batchflow.coordinator.grpc_service import serve_grpc
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import coordinatorService
+from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
 from batchflow.worker.grpc_runtime import make_default_worker
 
@@ -36,11 +36,11 @@ class TinyModel(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
 
-def build_runtime(planner_port: int) -> tuple[PlannerStore, Any, list[Any]]:
-    planner_addr = f"127.0.0.1:{planner_port}"
+def build_runtime(coordinator_port: int) -> tuple[coordinatorStore, Any, list[Any]]:
+    coordinator_addr = f"127.0.0.1:{coordinator_port}"
     
-    store = PlannerStore()
-    batch_planner = RollingBatchPlanner(lookahead_default=16)
+    store = coordinatorStore()
+    batch_coordinator = RollingBatchcoordinator(lookahead_default=16)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=8,
@@ -49,9 +49,9 @@ def build_runtime(planner_port: int) -> tuple[PlannerStore, Any, list[Any]]:
             ready_ahead_target=4,
         )
     )
-    planner_service = PlannerService(
+    coordinator_service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
 
@@ -62,11 +62,11 @@ def build_runtime(planner_port: int) -> tuple[PlannerStore, Any, list[Any]]:
         records_per_shard=16,
         source_prefix="memory://demo",
     )
-    planner_service.register_dataset(manifest)
+    coordinator_service.register_dataset(manifest)
 
-    server = serve_grpc(planner_service, host="127.0.0.1", port=planner_port)
+    server = serve_grpc(coordinator_service, host="127.0.0.1", port=coordinator_port)
 
-    run_suffix = f"{planner_port}_{int(time.time() * 1000)}"
+    run_suffix = f"{coordinator_port}_{int(time.time() * 1000)}"
     cache_root = Path("tmp") / f"batchflow_prefetch_compare_{run_suffix}"
     if cache_root.exists():
         shutil.rmtree(cache_root)
@@ -74,18 +74,18 @@ def build_runtime(planner_port: int) -> tuple[PlannerStore, Any, list[Any]]:
 
     workers = [
         make_default_worker(
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
             cache_root=str(cache_root),
-            worker_id=f"worker-a-{planner_port}",
+            worker_id=f"worker-a-{coordinator_port}",
             fetch_host="127.0.0.1",
-            fetch_port=planner_port + 1000,
+            fetch_port=coordinator_port + 1000,
         ),
         make_default_worker(
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
             cache_root=str(cache_root),
-            worker_id=f"worker-b-{planner_port}",
+            worker_id=f"worker-b-{coordinator_port}",
             fetch_host="127.0.0.1",
-            fetch_port=planner_port + 1001,
+            fetch_port=coordinator_port + 1001,
         ),
     ]
 
@@ -98,20 +98,20 @@ def build_runtime(planner_port: int) -> tuple[PlannerStore, Any, list[Any]]:
 
 def run_single_experiment(
     *,
-    planner_port: int,
+    coordinator_port: int,
     prefetch_batches: int,
     max_steps: int,
     warmup_steps: int,
     csv_logger: CsvLogger,
     run_label: str,
 ) -> None:
-    planner_addr = f"127.0.0.1:{planner_port}"
-    store, server, workers = build_runtime(planner_port)
+    coordinator_addr = f"127.0.0.1:{coordinator_port}"
+    store, server, workers = build_runtime(coordinator_port)
 
     try:
         dataset = BatchFlowIterableDataset(
             BatchFlowTorchConfig(
-                planner_addr=planner_addr,
+                coordinator_addr=coordinator_addr,
                 job_id=f"torch-compare-{run_label}",
                 dataset_id="demo-dataset",
                 dataset_version="v1",
@@ -123,7 +123,7 @@ def run_single_experiment(
                 batch_size=4,
                 lookahead_batches=16,
                 request_poll_interval_seconds=0.05,
-                planner_timeout_seconds=5.0,
+                coordinator_timeout_seconds=5.0,
                 fetch_timeout_seconds=5.0,
                 prefetch_batches=prefetch_batches,
                 queue_get_timeout_seconds=0.5,
@@ -146,9 +146,9 @@ def run_single_experiment(
         throughput_meter = SmoothedMeter(window_size=20)
 
         LOGGER.info(
-            "starting run_label=%s planner_addr=%s prefetch_batches=%s",
+            "starting run_label=%s coordinator_addr=%s prefetch_batches=%s",
             run_label,
-            planner_addr,
+            coordinator_addr,
             prefetch_batches,
         )
 
@@ -214,7 +214,7 @@ def run_single_experiment(
                 {
                     "timestamp_unix": time.time(),
                     "run_label": run_label,
-                    "planner_port": planner_port,
+                    "coordinator_port": coordinator_port,
                     "prefetch_batches": prefetch_batches,
                     "step": step,
                     "warmup": int(is_warmup),
@@ -281,7 +281,7 @@ def main() -> None:
 
     try:
         run_single_experiment(
-            planner_port=50051,
+            coordinator_port=50051,
             prefetch_batches=1,
             max_steps=max_steps,
             warmup_steps=warmup_steps,
@@ -290,7 +290,7 @@ def main() -> None:
         )
 
         run_single_experiment(
-            planner_port=50061,
+            coordinator_port=50061,
             prefetch_batches=4,
             max_steps=max_steps,
             warmup_steps=warmup_steps,

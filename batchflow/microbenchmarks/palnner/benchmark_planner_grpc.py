@@ -1,12 +1,12 @@
 """
-Benchmark: Planner GetNextBatch over gRPC
+Benchmark: coordinator GetNextBatch over gRPC
 
-This script benchmarks PlannerService.GetNextBatch through the actual gRPC
+This script benchmarks coordinatorService.GetNextBatch through the actual gRPC
 layer, so you can compare:
 
-- in-process planner hot path
+- in-process coordinator hot path
 vs
-- gRPC + protobuf + server dispatch + planner logic
+- gRPC + protobuf + server dispatch + coordinator logic
 
 It supports:
 - READY case: next batch already has a ready handle
@@ -14,9 +14,9 @@ It supports:
 
 Why this exists
 ---------------
-If the in-process planner benchmark is fast but end-to-end planner wait is
+If the in-process coordinator benchmark is fast but end-to-end coordinator wait is
 still high, this script helps determine whether the control-plane cost is
-coming from gRPC overhead versus true planner-side compute.
+coming from gRPC overhead versus true coordinator-side compute.
 """
 
 from __future__ import annotations
@@ -34,11 +34,11 @@ from batchflow.common.models import (
     StorageClass,
 )
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-from batchflow.planner.batch_planner import RollingBatchPlanner, build_demo_manifest
-from batchflow.planner.grpc_service import serve_grpc
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import OpenJobRequest, PlannerService
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator, build_demo_manifest
+from batchflow.coordinator.grpc_service import serve_grpc
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import OpenJobRequest, coordinatorService
+from batchflow.coordinator.store import coordinatorStore
 
 
 def _format_stats(name: str, values: list[float]) -> str:
@@ -60,9 +60,9 @@ def _build_service_and_server(
     lookahead_default: int,
     lookahead_candidate_window: int,
     ready_ahead_target: int,
-) -> tuple[PlannerService, PlannerStore, grpc.Server]:
-    store = PlannerStore()
-    batch_planner = RollingBatchPlanner(lookahead_default=lookahead_default)
+) -> tuple[coordinatorService, coordinatorStore, grpc.Server]:
+    store = coordinatorStore()
+    batch_coordinator = RollingBatchcoordinator(lookahead_default=lookahead_default)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=lookahead_candidate_window,
@@ -71,9 +71,9 @@ def _build_service_and_server(
             ready_ahead_target=ready_ahead_target,
         )
     )
-    service = PlannerService(
+    service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
     server = serve_grpc(service, host=host, port=port, max_workers=4)
@@ -82,7 +82,7 @@ def _build_service_and_server(
 
 def _open_demo_job(
     *,
-    service: PlannerService,
+    service: coordinatorService,
     dataset_id: str,
     dataset_version: str,
     batch_size: int,
@@ -104,7 +104,7 @@ def _open_demo_job(
             job_id="",
             dataset_id=dataset_id,
             dataset_version=dataset_version,
-            pipeline_id="planner-grpc-bench-pipeline",
+            pipeline_id="coordinator-grpc-bench-pipeline",
             pipeline_version="v1",
             epoch=0,
             rank=0,
@@ -122,8 +122,8 @@ def _open_demo_job(
 
 def _prime_ready_next_batch(
     *,
-    service: PlannerService,
-    store: PlannerStore,
+    service: coordinatorService,
+    store: coordinatorStore,
     job_id: str,
 ) -> None:
     job = store.get_job(job_id)
@@ -156,8 +156,8 @@ def _prime_ready_next_batch(
 
 def _prime_pending_next_batch(
     *,
-    service: PlannerService,
-    store: PlannerStore,
+    service: coordinatorService,
+    store: coordinatorStore,
     job_id: str,
 ) -> None:
     service._maintain_job(job_id)
@@ -172,19 +172,19 @@ def _prime_pending_next_batch(
 
 def _benchmark_get_next_batch_grpc(
     *,
-    planner_addr: str,
+    coordinator_addr: str,
     job_id: str,
     iterations: int,
     warmup_iterations: int,
 ) -> list[float]:
     channel = grpc.insecure_channel(
-        planner_addr,
+        coordinator_addr,
         options=[
             ("grpc.max_send_message_length", 64 * 1024 * 1024),
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),
         ],
     )
-    stub = batchflow_pb2_grpc.PlannerServiceStub(channel)
+    stub = batchflow_pb2_grpc.coordinatorServiceStub(channel)
 
     try:
         timings: list[float] = []
@@ -206,7 +206,7 @@ def _benchmark_get_next_batch_grpc(
 
 
 def main(args: Any) -> None:
-    planner_addr = f"{args.host}:{args.port}"
+    coordinator_addr = f"{args.host}:{args.port}"
 
     service, store, server = _build_service_and_server(
         host=args.host,
@@ -219,7 +219,7 @@ def main(args: Any) -> None:
     try:
         job_id = _open_demo_job(
             service=service,
-            dataset_id="planner-grpc-bench-dataset",
+            dataset_id="coordinator-grpc-bench-dataset",
             dataset_version="v1",
             batch_size=args.batch_size,
             lookahead_batches=args.lookahead_batches,
@@ -228,7 +228,7 @@ def main(args: Any) -> None:
         )
 
         print("=== benchmark config ===")
-        print(f"planner_addr={planner_addr}")
+        print(f"coordinator_addr={coordinator_addr}")
         print(f"iterations={args.iterations}")
         print(f"warmup_iterations={args.warmup_iterations}")
         print(f"batch_size={args.batch_size}")
@@ -242,7 +242,7 @@ def main(args: Any) -> None:
         if args.run_ready_case:
             _prime_ready_next_batch(service=service, store=store, job_id=job_id)
             ready_times = _benchmark_get_next_batch_grpc(
-                planner_addr=planner_addr,
+                coordinator_addr=coordinator_addr,
                 job_id=job_id,
                 iterations=args.iterations,
                 warmup_iterations=args.warmup_iterations,
@@ -254,7 +254,7 @@ def main(args: Any) -> None:
         if args.run_pending_case:
             _prime_pending_next_batch(service=service, store=store, job_id=job_id)
             pending_times = _benchmark_get_next_batch_grpc(
-                planner_addr=planner_addr,
+                coordinator_addr=coordinator_addr,
                 job_id=job_id,
                 iterations=args.iterations,
                 warmup_iterations=args.warmup_iterations,

@@ -13,14 +13,14 @@ from batchflow.common.models import (
     StorageClass,
 )
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-from batchflow.planner.service import (
+from batchflow.coordinator.service import (
     CloseJobRequest,
     CommitBatchRequest,
     CompleteTaskRequest,
     FailTaskRequest,
     GetNextBatchRequest,
     OpenJobRequest,
-    PlannerService,
+    coordinatorService,
     PollTaskRequest,
     TrainerRuntimeFeedback,
 )
@@ -162,13 +162,13 @@ def _task_state_model_to_proto(task_state) -> batchflow_pb2.MaterializationTask:
     )
 
 
-class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
-    def __init__(self, planner_service: PlannerService) -> None:
-        self.planner_service = planner_service
+class coordinatorServiceServicer(batchflow_pb2_grpc.coordinatorServiceServicer):
+    def __init__(self, coordinator_service: coordinatorService) -> None:
+        self.coordinator_service = coordinator_service
 
     def RegisterDataset(self, request, context):
         manifest = _dataset_manifest_proto_to_model(request.manifest)
-        self.planner_service.register_dataset(manifest)
+        self.coordinator_service.register_dataset(manifest)
 
         return batchflow_pb2.RegisterDatasetResponse(
             dataset_id=manifest.dataset_id,
@@ -178,7 +178,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def OpenJob(self, request, context):
         try:
-            resp = self.planner_service.open_job(
+            resp = self.coordinator_service.open_job(
                 OpenJobRequest(
                     job_id=request.job_id,
                     dataset_id=request.dataset_id,
@@ -215,13 +215,13 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
                     data_bottleneck_percent=float(rf.data_bottleneck_percent),
                     avg_data_time_sec=float(rf.avg_data_time_sec),
                     avg_compute_time_sec=float(rf.avg_compute_time_sec),
-                    avg_planner_wait_total_time_sec=float(
-                        rf.avg_planner_wait_total_time_sec
+                    avg_coordinator_wait_total_time_sec=float(
+                        rf.avg_coordinator_wait_total_time_sec
                     ),
-                    avg_planner_pending_polls=float(rf.avg_planner_pending_polls),
+                    avg_coordinator_pending_polls=float(rf.avg_coordinator_pending_polls),
                 )
 
-            resp = self.planner_service.get_next_batch(
+            resp = self.coordinator_service.get_next_batch(
                 GetNextBatchRequest(
                     job_id=request.job_id,
                     runtime_feedback=runtime_feedback,
@@ -242,7 +242,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     # def GetNextBatch(self, request, context):
     #     try:
-    #         resp = self.planner_service.get_next_batch(
+    #         resp = self.coordinator_service.get_next_batch(
     #             GetNextBatchRequest(job_id=request.job_id)
     #         )
     #         return batchflow_pb2.GetNextBatchResponse(
@@ -257,7 +257,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def CommitBatch(self, request, context):
         try:
-            job = self.planner_service.commit_batch(
+            job = self.coordinator_service.commit_batch(
                 CommitBatchRequest(
                     job_id=request.job_id,
                     batch_id=request.batch_id,
@@ -275,7 +275,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def CloseJob(self, request, context):
         try:
-            resp = self.planner_service.close_job(
+            resp = self.coordinator_service.close_job(
                 CloseJobRequest(
                     job_id=request.job_id,
                     reason=request.reason,
@@ -292,7 +292,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def RegisterWorker(self, request, context):
         try:
-            worker = self.planner_service.register_worker(
+            worker = self.coordinator_service.register_worker(
                 worker_id=request.worker_id,
                 hostname=request.hostname,
                 capabilities=list(request.capabilities),
@@ -304,7 +304,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def HeartbeatWorker(self, request, context):
         try:
-            worker = self.planner_service.heartbeat_worker(request.worker_id)
+            worker = self.coordinator_service.heartbeat_worker(request.worker_id)
             return batchflow_pb2.HeartbeatWorkerResponse(
                 worker_id=worker.worker_id,
                 last_heartbeat_at_ms=worker.last_heartbeat_at_ms,
@@ -314,7 +314,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def PollMaterializationTask(self, request, context):
         try:
-            task_state = self.planner_service.poll_materialization_task(
+            task_state = self.coordinator_service.poll_materialization_task(
                 PollTaskRequest(worker_id=request.worker_id)
             )
             if task_state is None:
@@ -328,7 +328,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def CompleteMaterializationTask(self, request, context):
         try:
-            task_state = self.planner_service.complete_materialization_task(
+            task_state = self.coordinator_service.complete_materialization_task(
                 CompleteTaskRequest(
                     task_id=request.task_id,
                     worker_id=request.worker_id,
@@ -348,7 +348,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
 
     def FailMaterializationTask(self, request, context):
         try:
-            task_state = self.planner_service.fail_materialization_task(
+            task_state = self.coordinator_service.fail_materialization_task(
                 FailTaskRequest(
                     task_id=request.task_id,
                     worker_id=request.worker_id,
@@ -365,7 +365,7 @@ class PlannerServiceServicer(batchflow_pb2_grpc.PlannerServiceServicer):
     
 
 
-def serve_grpc(planner_service: PlannerService, host: str = "127.0.0.1", port: int = 50051,
+def serve_grpc(coordinator_service: coordinatorService, host: str = "127.0.0.1", port: int = 50051,
                max_workers: int = 8) -> grpc.Server:
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=max_workers),
@@ -374,8 +374,8 @@ def serve_grpc(planner_service: PlannerService, host: str = "127.0.0.1", port: i
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),
         ],
     )
-    batchflow_pb2_grpc.add_PlannerServiceServicer_to_server(
-        PlannerServiceServicer(planner_service),
+    batchflow_pb2_grpc.add_coordinatorServiceServicer_to_server(
+        coordinatorServiceServicer(coordinator_service),
         server,
     )
     server.add_insecure_port(f"{host}:{port}")

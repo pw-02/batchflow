@@ -15,7 +15,7 @@ from experiments.config.types import (
     BatchflowDeploymentConfig,
     BatchflowSystemConfig,
     JobConfig,
-    PlannerEndpointConfig,
+    coordinatorEndpointConfig,
     PytorchSystemConfig,
     WorkerNodeConfig,
 )
@@ -56,7 +56,7 @@ def _build_batchflow_client(cfg: dict[str, Any] | None) -> BatchflowClientConfig
         prefetch_batches=int(cfg["prefetch_batches"]),
         request_poll_interval_seconds=float(cfg["request_poll_interval_seconds"]),
         fetch_timeout_seconds=float(cfg["fetch_timeout_seconds"]),
-        planner_timeout_seconds=float(cfg["planner_timeout_seconds"]),
+        coordinator_timeout_seconds=float(cfg["coordinator_timeout_seconds"]),
         queue_get_timeout_seconds=float(cfg["queue_get_timeout_seconds"]),
         pin_memory=bool(cfg["pin_memory"]),
     )
@@ -115,8 +115,8 @@ def _build_system(cfg: DictConfig) -> tuple[str, Any]:
     if system_name == "batchflow":
         return system_name, BatchflowSystemConfig(
             name="batchflow",
-            planner_grpc_max_workers=int(cfg.system.planner_grpc_max_workers),
-            planner_lookahead_default=int(cfg.system.planner_lookahead_default),
+            coordinator_grpc_max_workers=int(cfg.system.coordinator_grpc_max_workers),
+            coordinator_lookahead_default=int(cfg.system.coordinator_lookahead_default),
             scheduler_mode=str(cfg.system.scheduler_mode),
             scheduler_lookahead_candidate_window=int(cfg.system.scheduler_lookahead_candidate_window),
             scheduler_reusable_reuse_threshold=float(cfg.system.scheduler_reusable_reuse_threshold),
@@ -134,7 +134,7 @@ def _build_system(cfg: DictConfig) -> tuple[str, Any]:
 
 
 def _build_deployment(cfg: DictConfig) -> BatchflowDeploymentConfig:
-    planner_cfg = cfg.deployment.planner
+    coordinator_cfg = cfg.deployment.coordinator
 
     worker_nodes: list[WorkerNodeConfig] = []
     for node_cfg in cfg.deployment.worker_nodes:
@@ -160,13 +160,13 @@ def _build_deployment(cfg: DictConfig) -> BatchflowDeploymentConfig:
 
     return BatchflowDeploymentConfig(
         mode=str(cfg.deployment.mode),
-        planner=PlannerEndpointConfig(
-            host=str(planner_cfg.host),
-            port=int(planner_cfg.port),
+        coordinator=coordinatorEndpointConfig(
+            host=str(coordinator_cfg.host),
+            port=int(coordinator_cfg.port),
         ),
-        planner_launch_mode=str(cfg.deployment.planner_launch_mode),
-        planner_work_dir=str(cfg.deployment.planner_work_dir),
-        planner_log_dir=str(cfg.deployment.planner_log_dir),
+        coordinator_launch_mode=str(cfg.deployment.coordinator_launch_mode),
+        coordinator_work_dir=str(cfg.deployment.coordinator_work_dir),
+        coordinator_log_dir=str(cfg.deployment.coordinator_log_dir),
         remote_launcher=str(cfg.deployment.remote_launcher),
         worker_nodes=worker_nodes,
         startup_timeout_seconds=float(cfg.deployment.startup_timeout_seconds),

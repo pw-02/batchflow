@@ -33,9 +33,9 @@ class RemoteHandle:
 
 @dataclass
 class BatchflowDeploymentHandle:
-    planner_handle: Any | None
+    coordinator_handle: Any | None
     worker_handles: list[Any]
-    planner_addr: str
+    coordinator_addr: str
 
     def stop(self) -> None:
         for handle in self.worker_handles:
@@ -44,8 +44,8 @@ class BatchflowDeploymentHandle:
             except Exception:
                 pass
 
-        if self.planner_handle is not None:
+        if self.coordinator_handle is not None:
             try:
-                self.planner_handle.stop()
+                self.coordinator_handle.stop()
             except Exception:
                 pass

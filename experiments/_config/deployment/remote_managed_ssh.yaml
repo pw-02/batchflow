@@ -1,12 +1,12 @@
 mode: remote_managed
 
-planner:
-  host: planner-node
+coordinator:
+  host: coordinator-node
   port: 50051
 
-planner_launch_mode: ssh
-planner_work_dir: planner_runtime
-planner_log_dir: planner_logs
+coordinator_launch_mode: ssh
+coordinator_work_dir: coordinator_runtime
+coordinator_log_dir: coordinator_logs
 
 remote_launcher: ssh
 startup_timeout_seconds: 30.0

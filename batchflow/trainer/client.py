@@ -9,11 +9,11 @@ from typing import Any, Optional
 
 from batchflow.cache.local_store import LocalCacheStore
 from batchflow.common.models import DeliveryMode
-from batchflow.planner.service import (
+from batchflow.coordinator.service import (
     CommitBatchRequest,
     GetNextBatchRequest,
     OpenJobRequest,
-    PlannerService,
+    coordinatorService,
 )
 
 LOGGER = logging.getLogger("batchflow.trainer")
@@ -43,11 +43,11 @@ class TrainerConfig:
 
 class TrainerClient:
     """
-    Plain-Python trainer client for the planner-centric architecture.
+    Plain-Python trainer client for the coordinator-centric architecture.
 
     Flow:
       - open a job
-      - repeatedly ask planner for next batch
+      - repeatedly ask coordinator for next batch
       - if READY, fetch payload from LocalCacheStore path
       - consume / inspect
       - commit progress
@@ -57,15 +57,15 @@ class TrainerClient:
         self,
         *,
         config: TrainerConfig,
-        planner_service: PlannerService,
+        coordinator_service: coordinatorService,
         cache_store: LocalCacheStore,
     ) -> None:
         self.config = config
-        self.planner_service = planner_service
+        self.coordinator_service = coordinator_service
         self.cache_store = cache_store
 
     def open_job(self) -> None:
-        resp = self.planner_service.open_job(
+        resp = self.coordinator_service.open_job(
             OpenJobRequest(
                 job_id=self.config.job_id,
                 dataset_id=self.config.dataset_id,
@@ -89,7 +89,7 @@ class TrainerClient:
         self.open_job()
 
         while True:
-            resp = self.planner_service.get_next_batch(GetNextBatchRequest(job_id=self.config.job_id))
+            resp = self.coordinator_service.get_next_batch(GetNextBatchRequest(job_id=self.config.job_id))
             handle = resp.batch_handle
 
             if resp.metadata and resp.metadata.get("done"):
@@ -117,7 +117,7 @@ class TrainerClient:
 
                 time.sleep(self.config.commit_delay_seconds)
 
-                self.planner_service.commit_batch(
+                self.coordinator_service.commit_batch(
                     CommitBatchRequest(
                         job_id=self.config.job_id,
                         batch_id=handle.batch_id,
@@ -135,7 +135,7 @@ class TrainerClient:
 
 def make_default_trainer(
     *,
-    planner_service: PlannerService,
+    coordinator_service: coordinatorService,
     cache_root: str,
     job_id: Optional[str] = None,
 ) -> TrainerClient:
@@ -148,6 +148,6 @@ def make_default_trainer(
 
     return TrainerClient(
         config=config,
-        planner_service=planner_service,
+        coordinator_service=coordinator_service,
         cache_store=cache_store,
     )

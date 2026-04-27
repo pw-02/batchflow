@@ -12,7 +12,7 @@ from torch.utils.data import Dataset
 from batchflow.common.models import DatasetManifest
 from batchflow.common.s3io import read_s3_bytes
 from batchflow.common.transforms import build_image_transform
-from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 
 
 @dataclass(frozen=True)

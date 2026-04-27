@@ -12,7 +12,7 @@ import torch
 from torch import nn
 
 from batchflow.deployment.runtime_resolver import resolve_batchflow_deployment
-from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.trainer.pytorch_dataset_mp import BatchFlowIterableDataset, BatchFlowTorchConfig
 
 from experiments.common.model_zoo import build_model
@@ -62,7 +62,7 @@ def _build_manifest(job_config: JobConfig):
 
 def build_batchflow_dataset(
     *,
-    planner_addr: str,
+    coordinator_addr: str,
     batchflow_config: BatchflowSystemConfig,
     job_config: JobConfig,
 ) -> BatchFlowIterableDataset:
@@ -70,7 +70,7 @@ def build_batchflow_dataset(
 
     return BatchFlowIterableDataset(
         BatchFlowTorchConfig(
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
             job_id="",
             dataset_id=job_config.dataset_name,
             dataset_version=job_config.dataset_version,
@@ -83,10 +83,10 @@ def build_batchflow_dataset(
             drop_last=job_config.drop_last,
             shuffle=job_config.shuffle,
             seed=job_config.seed,
-            lookahead_batches=batchflow_config.planner_lookahead_default,
+            lookahead_batches=batchflow_config.coordinator_lookahead_default,
             request_poll_interval_seconds=client.request_poll_interval_seconds,
             fetch_timeout_seconds=client.fetch_timeout_seconds,
-            planner_timeout_seconds=client.planner_timeout_seconds,
+            coordinator_timeout_seconds=client.coordinator_timeout_seconds,
             prefetch_batches=client.prefetch_batches,
             queue_get_timeout_seconds=client.queue_get_timeout_seconds,
             pin_memory=client.pin_memory,
@@ -139,7 +139,7 @@ def _validate_shared_runtime_jobs(job_configs: tuple[JobConfig, ...]) -> None:
 
 def _run_batchflow_job(
     *,
-    planner_addr: str,
+    coordinator_addr: str,
     job_config: JobConfig,
     batchflow_config: BatchflowSystemConfig,
     run_name: str,
@@ -152,7 +152,7 @@ def _run_batchflow_job(
     device, use_amp = _resolve_job_device_amp(job_config)
 
     dataset = build_batchflow_dataset(
-        planner_addr=planner_addr,
+        coordinator_addr=coordinator_addr,
         batchflow_config=batchflow_config,
         job_config=job_config,
     )
@@ -197,7 +197,7 @@ def _run_batchflow_job(
 def _job_process_main(
     *,
     result_queue,
-    planner_addr: str,
+    coordinator_addr: str,
     job_config: JobConfig,
     batchflow_config: BatchflowSystemConfig,
     run_name: str,
@@ -206,7 +206,7 @@ def _job_process_main(
 ) -> None:
     try:
         result = _run_batchflow_job(
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
             job_config=job_config,
             batchflow_config=batchflow_config,
             run_name=run_name,
@@ -224,7 +224,7 @@ def _job_process_main(
                 "scheduling_trainer_feedback_weight": batchflow_config.scheduling_trainer_feedback_weight,
                 "assigned_device": job_config.device,
                 "assigned_use_amp": job_config.use_amp,
-                "planner_addr": planner_addr,
+                "coordinator_addr": coordinator_addr,
             },
         )
         result_queue.put(
@@ -267,7 +267,7 @@ def run_batchflow_jobs(
         manifest=manifest,
     )
 
-    planner_addr = deployment_handle.planner_addr
+    coordinator_addr = deployment_handle.coordinator_addr
 
     try:
         if len(job_configs) == 1:
@@ -275,7 +275,7 @@ def run_batchflow_jobs(
             job_run_name = run_name or job.name
 
             result = _run_batchflow_job(
-                planner_addr=planner_addr,
+                coordinator_addr=coordinator_addr,
                 job_config=job,
                 batchflow_config=batchflow_config,
                 run_name=job_run_name,
@@ -293,7 +293,7 @@ def run_batchflow_jobs(
                     "scheduling_trainer_feedback_weight": batchflow_config.scheduling_trainer_feedback_weight,
                     "assigned_device": job.device,
                     "assigned_use_amp": job.use_amp,
-                    "planner_addr": planner_addr,
+                    "coordinator_addr": coordinator_addr,
                 },
             )
 
@@ -312,7 +312,7 @@ def run_batchflow_jobs(
                 target=_job_process_main,
                 kwargs={
                     "result_queue": result_queue,
-                    "planner_addr": planner_addr,
+                    "coordinator_addr": coordinator_addr,
                     "job_config": job_config,
                     "batchflow_config": batchflow_config,
                     "run_name": job_run_name,

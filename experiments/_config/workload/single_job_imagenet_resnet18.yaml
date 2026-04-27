@@ -27,6 +27,6 @@ jobs:
       prefetch_batches: 2
       request_poll_interval_seconds: 0.05
       fetch_timeout_seconds: 30.0
-      planner_timeout_seconds: 50.0
+      coordinator_timeout_seconds: 50.0
       queue_get_timeout_seconds: 0.5
       pin_memory: true

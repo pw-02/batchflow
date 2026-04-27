@@ -15,7 +15,7 @@ class BatchflowClientConfig:
     prefetch_batches: int = 2
     request_poll_interval_seconds: float = 0.05
     fetch_timeout_seconds: float = 30.0
-    planner_timeout_seconds: float = 50.0
+    coordinator_timeout_seconds: float = 50.0
     queue_get_timeout_seconds: float = 0.5
     pin_memory: bool = True if torch.cuda.is_available() else False
 
@@ -61,10 +61,10 @@ class PytorchSystemConfig:
 class BatchflowSystemConfig:
     name: str = "batchflow"
 
-    planner_grpc_max_workers: int = 8
-    planner_lookahead_default: int = 64
+    coordinator_grpc_max_workers: int = 8
+    coordinator_lookahead_default: int = 64
 
-    scheduler_mode: str = "planner_adaptive"
+    scheduler_mode: str = "coordinator_adaptive"
     scheduler_lookahead_candidate_window: int = 32
     scheduler_reusable_reuse_threshold: float = 1.0
     scheduler_reusable_cost_threshold: float = 8.0
@@ -79,7 +79,7 @@ class BatchflowSystemConfig:
 
 
 @dataclass
-class PlannerEndpointConfig:
+class coordinatorEndpointConfig:
     host: str = "127.0.0.1"
     port: int = 50051
 
@@ -117,12 +117,12 @@ class WorkerNodeConfig:
 class BatchflowDeploymentConfig:
     mode: DeploymentMode = "local_embedded"
 
-    planner: PlannerEndpointConfig = field(default_factory=PlannerEndpointConfig)
+    coordinator: coordinatorEndpointConfig = field(default_factory=coordinatorEndpointConfig)
 
-    planner_launch_mode: Literal["local_process", "ssh", "slurm", "k8s", "external"] = "local_process"
+    coordinator_launch_mode: Literal["local_process", "ssh", "slurm", "k8s", "external"] = "local_process"
 
-    planner_work_dir: str = "planner_runtime"
-    planner_log_dir: str = "planner_logs"
+    coordinator_work_dir: str = "coordinator_runtime"
+    coordinator_log_dir: str = "coordinator_logs"
 
     remote_launcher: Literal["ssh", "slurm", "k8s"] = "ssh"
 

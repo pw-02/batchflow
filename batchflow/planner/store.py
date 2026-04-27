@@ -86,12 +86,12 @@ class JobMetrics:
     data_bottleneck_percent: float = 0.0
     avg_data_time_sec: float = 0.0
     avg_compute_time_sec: float = 0.0
-    avg_planner_wait_total_time_sec: float = 0.0
-    avg_planner_pending_polls: float = 0.0
+    avg_coordinator_wait_total_time_sec: float = 0.0
+    avg_coordinator_pending_polls: float = 0.0
     last_runtime_metrics_update_ms: int = 0
 
 
-class PlannerStore:
+class coordinatorStore:
     def __init__(self) -> None:
         self._lock = threading.RLock()
 
@@ -245,16 +245,16 @@ class PlannerStore:
         data_bottleneck_percent: float,
         avg_data_time_sec: float,
         avg_compute_time_sec: float,
-        avg_planner_wait_total_time_sec: float,
-        avg_planner_pending_polls: float,
+        avg_coordinator_wait_total_time_sec: float,
+        avg_coordinator_pending_polls: float,
     ) -> None:
         with self._lock:
             metrics = self.get_job_metrics(job_id)
             metrics.data_bottleneck_percent = float(data_bottleneck_percent)
             metrics.avg_data_time_sec = float(avg_data_time_sec)
             metrics.avg_compute_time_sec = float(avg_compute_time_sec)
-            metrics.avg_planner_wait_total_time_sec = float(avg_planner_wait_total_time_sec)
-            metrics.avg_planner_pending_polls = float(avg_planner_pending_polls)
+            metrics.avg_coordinator_wait_total_time_sec = float(avg_coordinator_wait_total_time_sec)
+            metrics.avg_coordinator_pending_polls = float(avg_coordinator_pending_polls)
             metrics.last_runtime_metrics_update_ms = now_ms()
 
     # -------------------------------------------------------------------------
@@ -454,7 +454,7 @@ class PlannerStore:
                 del self._batch_handles[batch_id]
 
     # -------------------------------------------------------------------------
-    # Planner convenience lookups
+    # coordinator convenience lookups
     # -------------------------------------------------------------------------
 
     def is_batch_ready(self, batch_id: str) -> bool:

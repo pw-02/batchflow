@@ -125,10 +125,10 @@ def run_training_loop(
             batchflow_worker_serialize_time_sec = 0.0
 
             batchflow_fetch_time_sec = 0.0
-            batchflow_planner_rpc_time_sec = 0.0
-            batchflow_planner_sleep_time_sec = 0.0
-            batchflow_planner_wait_total_time_sec = 0.0
-            batchflow_planner_pending_polls = 0.0
+            batchflow_coordinator_rpc_time_sec = 0.0
+            batchflow_coordinator_sleep_time_sec = 0.0
+            batchflow_coordinator_wait_total_time_sec = 0.0
+            batchflow_coordinator_pending_polls = 0.0
 
             trainer_decode_time_sec = 0.0
             trainer_pin_time_sec = 0.0
@@ -156,14 +156,14 @@ def run_training_loop(
 
             if "fetch_time_sec" in batch:
                 batchflow_fetch_time_sec = float(batch["fetch_time_sec"])
-            if "planner_rpc_time_sec" in batch:
-                batchflow_planner_rpc_time_sec = float(batch["planner_rpc_time_sec"])
-            if "planner_sleep_time_sec" in batch:
-                batchflow_planner_sleep_time_sec = float(batch["planner_sleep_time_sec"])
-            if "planner_wait_total_time_sec" in batch:
-                batchflow_planner_wait_total_time_sec = float(batch["planner_wait_total_time_sec"])
-            if "planner_pending_polls" in batch:
-                batchflow_planner_pending_polls = float(batch["planner_pending_polls"])
+            if "coordinator_rpc_time_sec" in batch:
+                batchflow_coordinator_rpc_time_sec = float(batch["coordinator_rpc_time_sec"])
+            if "coordinator_sleep_time_sec" in batch:
+                batchflow_coordinator_sleep_time_sec = float(batch["coordinator_sleep_time_sec"])
+            if "coordinator_wait_total_time_sec" in batch:
+                batchflow_coordinator_wait_total_time_sec = float(batch["coordinator_wait_total_time_sec"])
+            if "coordinator_pending_polls" in batch:
+                batchflow_coordinator_pending_polls = float(batch["coordinator_pending_polls"])
 
             if "trainer_decode_time_sec" in batch:
                 trainer_decode_time_sec = float(batch["trainer_decode_time_sec"])
@@ -257,8 +257,8 @@ def run_training_loop(
                         data_bottleneck_percent=avg_data_bottleneck_percent,
                         avg_data_time_sec=data_time_meter.avg,
                         avg_compute_time_sec=compute_time_meter.avg,
-                        avg_planner_wait_total_time_sec=batchflow_planner_wait_total_time_sec,
-                        avg_planner_pending_polls=batchflow_planner_pending_polls,
+                        avg_coordinator_wait_total_time_sec=batchflow_coordinator_wait_total_time_sec,
+                        avg_coordinator_pending_polls=batchflow_coordinator_pending_polls,
                     )
                 except Exception:
                     LOGGER.exception("failed to update batch iterator runtime feedback")
@@ -296,10 +296,10 @@ def run_training_loop(
                 "batchflow_worker_stack_time_sec": batchflow_worker_stack_time_sec,
                 "batchflow_worker_serialize_time_sec": batchflow_worker_serialize_time_sec,
                 "batchflow_fetch_time_sec": batchflow_fetch_time_sec,
-                "batchflow_planner_rpc_time_sec": batchflow_planner_rpc_time_sec,
-                "batchflow_planner_sleep_time_sec": batchflow_planner_sleep_time_sec,
-                "batchflow_planner_wait_total_time_sec": batchflow_planner_wait_total_time_sec,
-                "batchflow_planner_pending_polls": batchflow_planner_pending_polls,
+                "batchflow_coordinator_rpc_time_sec": batchflow_coordinator_rpc_time_sec,
+                "batchflow_coordinator_sleep_time_sec": batchflow_coordinator_sleep_time_sec,
+                "batchflow_coordinator_wait_total_time_sec": batchflow_coordinator_wait_total_time_sec,
+                "batchflow_coordinator_pending_polls": batchflow_coordinator_pending_polls,
                 "trainer_decode_time_sec": trainer_decode_time_sec,
                 "trainer_pin_time_sec": trainer_pin_time_sec,
                 "prefetch_queue_size_before_put": prefetch_queue_size_before_put,
@@ -369,10 +369,10 @@ def run_training_loop(
         "avg_batchflow_worker_stack_time_sec": avg(valid_rows, "batchflow_worker_stack_time_sec"),
         "avg_batchflow_worker_serialize_time_sec": avg(valid_rows, "batchflow_worker_serialize_time_sec"),
         "avg_batchflow_fetch_time_sec": avg(valid_rows, "batchflow_fetch_time_sec"),
-        "avg_batchflow_planner_rpc_time_sec": avg(valid_rows, "batchflow_planner_rpc_time_sec"),
-        "avg_batchflow_planner_sleep_time_sec": avg(valid_rows, "batchflow_planner_sleep_time_sec"),
-        "avg_batchflow_planner_wait_total_time_sec": avg(valid_rows, "batchflow_planner_wait_total_time_sec"),
-        "avg_batchflow_planner_pending_polls": avg(valid_rows, "batchflow_planner_pending_polls"),
+        "avg_batchflow_coordinator_rpc_time_sec": avg(valid_rows, "batchflow_coordinator_rpc_time_sec"),
+        "avg_batchflow_coordinator_sleep_time_sec": avg(valid_rows, "batchflow_coordinator_sleep_time_sec"),
+        "avg_batchflow_coordinator_wait_total_time_sec": avg(valid_rows, "batchflow_coordinator_wait_total_time_sec"),
+        "avg_batchflow_coordinator_pending_polls": avg(valid_rows, "batchflow_coordinator_pending_polls"),
         "avg_trainer_decode_time_sec": avg(valid_rows, "trainer_decode_time_sec"),
         "avg_trainer_pin_time_sec": avg(valid_rows, "trainer_pin_time_sec"),
         "avg_prefetch_queue_size_before_put": avg(valid_rows, "prefetch_queue_size_before_put"),

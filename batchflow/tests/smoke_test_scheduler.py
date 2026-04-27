@@ -41,7 +41,7 @@ def main() -> None:
     run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}"
     run_timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
 
-    for mode in ("fifo_static", "planner_adaptive", "trainer_feedback"):
+    for mode in ("fifo_static", "coordinator_adaptive", "trainer_feedback"):
         LOGGER.info("running smoke test for scheduler_mode=%s", mode)
 
         smoke_bundle = replace(

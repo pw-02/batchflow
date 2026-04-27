@@ -11,12 +11,12 @@ from typing import Any
 import torch
 from torch import nn
 
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.grpc_service import serve_grpc
-from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import PlannerService
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.grpc_service import serve_grpc
+from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import coordinatorService
+from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
 from batchflow.worker.worker_process_entry import (
     WorkerProcessConfig,
@@ -42,7 +42,7 @@ class BatchflowRunSpec:
     job_spec: JobSpec
     transform_name: str | None = None
     batchflow_worker_count: int = 1
-    scheduler_mode: str = "planner_adaptive"   # "fifo_static" | "planner_adaptive" | "trainer_feedback"
+    scheduler_mode: str = "coordinator_adaptive"   # "fifo_static" | "coordinator_adaptive" | "trainer_feedback"
 
 
 
@@ -62,10 +62,10 @@ class WorkerProcessHandle:
 
 @dataclass
 class BatchflowRuntime:
-    planner_service: PlannerService
-    planner_server: Any
+    coordinator_service: coordinatorService
+    coordinator_server: Any
     worker_handles: list[WorkerProcessHandle]
-    store: PlannerStore
+    store: coordinatorStore
     cache_root: Path
 
     def shutdown(self) -> None:
@@ -92,14 +92,14 @@ class BatchflowRuntime:
                 LOGGER.exception("failed to join/terminate worker_id=%s", handle.worker_id)
 
         try:
-            self.planner_service.shutdown()
+            self.coordinator_service.shutdown()
         except Exception:
-            LOGGER.exception("failed to shutdown planner service")
+            LOGGER.exception("failed to shutdown coordinator service")
 
         try:
-            self.planner_server.stop(0)
+            self.coordinator_server.stop(0)
         except Exception:
-            LOGGER.exception("failed to stop planner server")
+            LOGGER.exception("failed to stop coordinator server")
 
         if self.cache_root.exists():
             shutil.rmtree(self.cache_root, ignore_errors=True)
@@ -134,8 +134,8 @@ def build_batchflow_only_runtime_mp(
     )
     num_classes = int(manifest.metadata.get("num_classes", 1000))
 
-    store = PlannerStore()
-    batch_planner = RollingBatchPlanner(
+    store = coordinatorStore()
+    batch_coordinator = RollingBatchcoordinator(
         lookahead_default=config.batchflow_lookahead_batches
     )
     scheduler = BatchflowScheduler(
@@ -147,17 +147,17 @@ def build_batchflow_only_runtime_mp(
             scheduling_mode=scheduler_mode,
         )
     )
-    planner_service = PlannerService(
+    coordinator_service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
-    planner_service.register_dataset(manifest)
+    coordinator_service.register_dataset(manifest)
 
-    planner_server = serve_grpc(
-        planner_service,
+    coordinator_server = serve_grpc(
+        coordinator_service,
         host="127.0.0.1",
-        port=config.planner_port,
+        port=config.coordinator_port,
         max_workers=8,
     )
 
@@ -170,7 +170,7 @@ def build_batchflow_only_runtime_mp(
         stop_event = ctx.Event()
 
         worker_cfg = WorkerProcessConfig(
-            planner_addr=config.planner_addr,
+            coordinator_addr=config.coordinator_addr,
             cache_root=str(cache_root),
             worker_id=worker_id,
             fetch_host="127.0.0.1",
@@ -205,8 +205,8 @@ def build_batchflow_only_runtime_mp(
     time.sleep(1.0)
 
     runtime = BatchflowRuntime(
-        planner_service=planner_service,
-        planner_server=planner_server,
+        coordinator_service=coordinator_service,
+        coordinator_server=coordinator_server,
         worker_handles=worker_handles,
         store=store,
         cache_root=cache_root,
@@ -228,7 +228,7 @@ def run_batchflow_only_single_job(
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
-            planner_addr=config.planner_addr,
+            coordinator_addr=config.coordinator_addr,
             job_id="",
             dataset_id=config.dataset_name,
             dataset_version=config.dataset_version,
@@ -244,7 +244,7 @@ def run_batchflow_only_single_job(
             lookahead_batches=config.batchflow_lookahead_batches,
             request_poll_interval_seconds=0.05,
             fetch_timeout_seconds=30.0,
-            planner_timeout_seconds=5.0,
+            coordinator_timeout_seconds=5.0,
             prefetch_batches=config.batchflow_prefetch_batches,
             queue_get_timeout_seconds=0.5,
         )
@@ -318,8 +318,8 @@ def print_summary(summary: dict[str, Any]) -> None:
         "avg_compute_time_sec",
         "data_bottleneck_percent",
         "avg_batchflow_fetch_time_sec",
-        "avg_batchflow_planner_wait_total_time_sec",
-        "avg_batchflow_planner_pending_polls",
+        "avg_batchflow_coordinator_wait_total_time_sec",
+        "avg_batchflow_coordinator_pending_polls",
         "device",
         "use_amp",
         "worker_launch_mode",
@@ -357,7 +357,7 @@ def main() -> None:
             ),
             transform_name="imagenet_train",
             batchflow_worker_count=32,
-            scheduler_mode="planner_adaptive",
+            scheduler_mode="coordinator_adaptive",
 
         )
     ]

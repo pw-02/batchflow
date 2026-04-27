@@ -13,8 +13,8 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 #     data_bottleneck_percent: float = 0.0
 #     avg_data_time_sec: float = 0.0
 #     avg_compute_time_sec: float = 0.0
-#     avg_planner_wait_total_time_sec: float = 0.0
-#     avg_planner_pending_polls: float = 0.0
+#     avg_coordinator_wait_total_time_sec: float = 0.0
+#     avg_coordinator_pending_polls: float = 0.0
 
 
 # class ThreadSafeTrainerRuntimeFeedback:
@@ -28,16 +28,16 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 #         data_bottleneck_percent: float,
 #         avg_data_time_sec: float,
 #         avg_compute_time_sec: float,
-#         avg_planner_wait_total_time_sec: float,
-#         avg_planner_pending_polls: float,
+#         avg_coordinator_wait_total_time_sec: float,
+#         avg_coordinator_pending_polls: float,
 #     ) -> None:
 #         with self._lock:
 #             self._state = TrainerRuntimeFeedbackState(
 #                 data_bottleneck_percent=float(data_bottleneck_percent),
 #                 avg_data_time_sec=float(avg_data_time_sec),
 #                 avg_compute_time_sec=float(avg_compute_time_sec),
-#                 avg_planner_wait_total_time_sec=float(avg_planner_wait_total_time_sec),
-#                 avg_planner_pending_polls=float(avg_planner_pending_polls),
+#                 avg_coordinator_wait_total_time_sec=float(avg_coordinator_wait_total_time_sec),
+#                 avg_coordinator_pending_polls=float(avg_coordinator_pending_polls),
 #             )
 
 #     def snapshot(self) -> TrainerRuntimeFeedbackState:
@@ -46,8 +46,8 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 #                 data_bottleneck_percent=self._state.data_bottleneck_percent,
 #                 avg_data_time_sec=self._state.avg_data_time_sec,
 #                 avg_compute_time_sec=self._state.avg_compute_time_sec,
-#                 avg_planner_wait_total_time_sec=self._state.avg_planner_wait_total_time_sec,
-#                 avg_planner_pending_polls=self._state.avg_planner_pending_polls,
+#                 avg_coordinator_wait_total_time_sec=self._state.avg_coordinator_wait_total_time_sec,
+#                 avg_coordinator_pending_polls=self._state.avg_coordinator_pending_polls,
 #             )
 
 
@@ -56,21 +56,21 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 
 
-class PlannerGrpcClient:
-    def __init__(self, planner_addr: str) -> None:
-        self.planner_addr = planner_addr
+class coordinatorGrpcClient:
+    def __init__(self, coordinator_addr: str) -> None:
+        self.coordinator_addr = coordinator_addr
         self.channel: Optional[grpc.Channel] = None
-        self.stub: Optional[batchflow_pb2_grpc.PlannerServiceStub] = None
+        self.stub: Optional[batchflow_pb2_grpc.coordinatorServiceStub] = None
 
     def connect(self) -> None:
         self.channel = grpc.insecure_channel(
-            self.planner_addr,
+            self.coordinator_addr,
             options=[
                 ("grpc.max_send_message_length", 256 * 1024 * 1024),
                 ("grpc.max_receive_message_length", 256 * 1024 * 1024),
             ],
         )
-        self.stub = batchflow_pb2_grpc.PlannerServiceStub(self.channel)
+        self.stub = batchflow_pb2_grpc.coordinatorServiceStub(self.channel)
 
     def close(self) -> None:
         if self.channel is not None:
@@ -78,9 +78,9 @@ class PlannerGrpcClient:
             self.channel = None
             self.stub = None
 
-    def _require_stub(self) -> batchflow_pb2_grpc.PlannerServiceStub:
+    def _require_stub(self) -> batchflow_pb2_grpc.coordinatorServiceStub:
         if self.stub is None:
-            raise RuntimeError("PlannerGrpcClient is not connected")
+            raise RuntimeError("coordinatorGrpcClient is not connected")
         return self.stub
 
     def open_job(self, config: BatchFlowTorchConfig) -> batchflow_pb2.OpenJobResponse:
@@ -114,8 +114,8 @@ class PlannerGrpcClient:
             req.runtime_feedback.data_bottleneck_percent = runtime_feedback.data_bottleneck_percent
             req.runtime_feedback.avg_data_time_sec = runtime_feedback.avg_data_time_sec
             req.runtime_feedback.avg_compute_time_sec = runtime_feedback.avg_compute_time_sec
-            req.runtime_feedback.avg_planner_wait_total_time_sec = runtime_feedback.avg_planner_wait_total_time_sec
-            req.runtime_feedback.avg_planner_pending_polls = runtime_feedback.avg_planner_pending_polls
+            req.runtime_feedback.avg_coordinator_wait_total_time_sec = runtime_feedback.avg_coordinator_wait_total_time_sec
+            req.runtime_feedback.avg_coordinator_pending_polls = runtime_feedback.avg_coordinator_pending_polls
 
         return self._require_stub().GetNextBatch(
             req,

@@ -16,7 +16,7 @@ LOGGER = logging.getLogger("batchflow.trainer.grpc")
 
 @dataclass
 class TrainerConfig:
-    planner_addr: str = "127.0.0.1:50051"
+    coordinator_addr: str = "127.0.0.1:50051"
 
     job_id: str = ""
     dataset_id: str = "demo-dataset"
@@ -37,21 +37,21 @@ class TrainerConfig:
     commit_delay_seconds: float = 0.01
 
 
-class PlannerGrpcClient:
-    def __init__(self, planner_addr: str) -> None:
-        self.planner_addr = planner_addr
+class coordinatorGrpcClient:
+    def __init__(self, coordinator_addr: str) -> None:
+        self.coordinator_addr = coordinator_addr
         self.channel: Optional[grpc.Channel] = None
-        self.stub: Optional[batchflow_pb2_grpc.PlannerServiceStub] = None
+        self.stub: Optional[batchflow_pb2_grpc.coordinatorServiceStub] = None
 
     def connect(self) -> None:
         self.channel = grpc.insecure_channel(
-            self.planner_addr,
+            self.coordinator_addr,
             options=[
                 ("grpc.max_send_message_length", 64 * 1024 * 1024),
                 ("grpc.max_receive_message_length", 64 * 1024 * 1024),
             ],
         )
-        self.stub = batchflow_pb2_grpc.PlannerServiceStub(self.channel)
+        self.stub = batchflow_pb2_grpc.coordinatorServiceStub(self.channel)
 
     def close(self) -> None:
         if self.channel is not None:
@@ -165,20 +165,20 @@ class TrainerClient:
         self,
         *,
         config: TrainerConfig,
-        planner_client: PlannerGrpcClient,
+        coordinator_client: coordinatorGrpcClient,
         worker_fetch_client: WorkerFetchClient,
     ) -> None:
         self.config = config
-        self.planner_client = planner_client
+        self.coordinator_client = coordinator_client
         self.worker_fetch_client = worker_fetch_client
         self._opened_job_id: Optional[str] = None
 
     def start(self) -> None:
-        self.planner_client.connect()
+        self.coordinator_client.connect()
         if not self.config.job_id:
             self.config.job_id = f"job-{uuid.uuid4().hex[:8]}"
 
-        resp = self.planner_client.open_job(self.config)
+        resp = self.coordinator_client.open_job(self.config)
         self._opened_job_id = resp.job_id
         LOGGER.info(
             "trainer opened job job_id=%s next_batch_index=%s",
@@ -189,13 +189,13 @@ class TrainerClient:
     def stop(self, *, close_job: bool = True, reason: str = "trainer stopped") -> None:
         try:
             if close_job and self._opened_job_id:
-                self.planner_client.close_job(
+                self.coordinator_client.close_job(
                     job_id=self._opened_job_id,
                     reason=reason,
                     status=batchflow_pb2.JOB_STATUS_CANCELLED,
                 )
         finally:
-            self.planner_client.close()
+            self.coordinator_client.close()
             self.worker_fetch_client.close()
 
     def run_until_done(self) -> None:
@@ -203,7 +203,7 @@ class TrainerClient:
         completed_normally = False
         try:
             while True:
-                resp = self.planner_client.get_next_batch(self.config.job_id)
+                resp = self.coordinator_client.get_next_batch(self.config.job_id)
                 handle = resp.batch_handle
 
                 if resp.done:
@@ -236,7 +236,7 @@ class TrainerClient:
 
                     time.sleep(self.config.commit_delay_seconds)
 
-                    self.planner_client.commit_batch(
+                    self.coordinator_client.commit_batch(
                         job_id=self.config.job_id,
                         batch_id=handle.batch_id,
                         batch_index=batch_index,
@@ -244,7 +244,7 @@ class TrainerClient:
                     continue
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
-                    raise RuntimeError(f"planner returned failed batch handle: {handle}")
+                    raise RuntimeError(f"coordinator returned failed batch handle: {handle}")
 
                 raise RuntimeError(f"unexpected delivery mode={handle.delivery_mode}")
         finally:
@@ -291,18 +291,18 @@ def _delivery_mode_name(value: int) -> str:
 
 def make_default_trainer(
     *,
-    planner_addr: str,
+    coordinator_addr: str,
     job_id: Optional[str] = None,
 ) -> TrainerClient:
     config = TrainerConfig(
-        planner_addr=planner_addr,
+        coordinator_addr=coordinator_addr,
         job_id=job_id or f"job-{uuid.uuid4().hex[:8]}",
     )
-    planner_client = PlannerGrpcClient(planner_addr=planner_addr)
+    coordinator_client = coordinatorGrpcClient(coordinator_addr=coordinator_addr)
     worker_fetch_client = WorkerFetchClient()
 
     return TrainerClient(
         config=config,
-        planner_client=planner_client,
+        coordinator_client=coordinator_client,
         worker_fetch_client=worker_fetch_client,
     )

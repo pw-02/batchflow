@@ -13,7 +13,7 @@ Use this to answer questions like:
 - Does trainer_feedback over-focus on the most data-bottlenecked job?
 - Do some jobs get starved?
 - How does trainer_feedback_weight change selection share?
-- How different are fifo_static, planner_adaptive, and trainer_feedback?
+- How different are fifo_static, coordinator_adaptive, and trainer_feedback?
 
 Outputs
 -------
@@ -28,11 +28,11 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 
 
 # ---------------------------------------------------------------------
-# Lightweight fake planner state
+# Lightweight fake coordinator state
 # ---------------------------------------------------------------------
 
 
@@ -225,7 +225,7 @@ def main() -> None:
         "med": 50.0,
         "slow": 50.0,
     }
-    for mode in ("fifo_static", "planner_adaptive", "trainer_feedback"):
+    for mode in ("fifo_static", "coordinator_adaptive", "trainer_feedback"):
         simulate(
             mode=mode,
             trainer_feedback_weight=100.0,

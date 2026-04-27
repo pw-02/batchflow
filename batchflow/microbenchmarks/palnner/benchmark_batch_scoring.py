@@ -3,9 +3,9 @@ benchmark_batch_scoring.py
 
 Purpose
 -------
-Microbenchmark the *batch scoring* part of the planner scheduler.
+Microbenchmark the *batch scoring* part of the coordinator scheduler.
 
-This script focuses on the earlier planner-side scoring logic rather than
+This script focuses on the earlier coordinator-side scoring logic rather than
 worker task assignment. It benchmarks and inspects:
 
 - compute_job_urgency(...)
@@ -25,7 +25,7 @@ This script is intentionally synthetic:
 - no trainer loop
 - no real manifests
 
-It builds lightweight fake planner state and exercises the scheduler methods
+It builds lightweight fake coordinator state and exercises the scheduler methods
 directly.
 
 Outputs
@@ -41,11 +41,11 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.common.models import CacheStatus, StorageClass, now_ms
 
 # ---------------------------------------------------------------------
-# Lightweight fake planner state
+# Lightweight fake coordinator state
 # ---------------------------------------------------------------------
 
 

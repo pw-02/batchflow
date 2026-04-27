@@ -6,7 +6,7 @@ from typing import Any, List
 from batchflow.common.models import DatasetManifest, SampleRef
 from batchflow.common.s3io import iter_s3_prefix, read_s3_json, write_s3_json
 
-LOGGER = logging.getLogger("batchflow.planner.manifest_builder")
+LOGGER = logging.getLogger("batchflow.coordinator.manifest_builder")
 
 
 def build_demo_manifest(

@@ -20,7 +20,7 @@ Outputs
 -------
 Prints per-scenario rankings and selected jobs/tasks for:
 - fifo_static
-- planner_adaptive
+- coordinator_adaptive
 - trainer_feedback
 """
 
@@ -29,11 +29,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 
 
 # ---------------------------------------------------------------------
-# Lightweight fake planner state
+# Lightweight fake coordinator state
 # ---------------------------------------------------------------------
 
 
@@ -109,7 +109,7 @@ class FakeStore:
     def get_job_metrics(self, job_id: str) -> FakeJobMetrics:
         return self._metrics[job_id]
 
-    # Methods below are only needed if you use planner_adaptive task creation paths.
+    # Methods below are only needed if you use coordinator_adaptive task creation paths.
     def list_active_jobs(self) -> list[FakeJob]:
         return list(self._jobs.values())
 
@@ -160,7 +160,7 @@ def run_scenario(
 ) -> None:
     print(f"\n=== {scenario_name} ===")
 
-    for mode in ("fifo_static", "planner_adaptive", "trainer_feedback"):
+    for mode in ("fifo_static", "coordinator_adaptive", "trainer_feedback"):
         scheduler = BatchflowScheduler(
             SchedulerConfig(
                 scheduling_mode=mode,

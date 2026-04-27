@@ -12,7 +12,7 @@ LOGGER = logging.getLogger("batchflow.worker.process_entry")
 
 @dataclass(frozen=True)
 class WorkerProcessConfig:
-    planner_addr: str
+    coordinator_addr: str
     cache_root: str
     worker_id: str
     fetch_host: str
@@ -37,7 +37,7 @@ def worker_process_main(
     )
 
     worker = make_default_worker(
-        planner_addr=cfg.planner_addr,
+        coordinator_addr=cfg.coordinator_addr,
         cache_root=cfg.cache_root,
         worker_id=cfg.worker_id,
         fetch_host=cfg.fetch_host,

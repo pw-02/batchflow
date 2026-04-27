@@ -24,8 +24,8 @@ class TrainerRuntimeFeedbackState:
     data_bottleneck_percent: float = 0.0
     avg_data_time_sec: float = 0.0
     avg_compute_time_sec: float = 0.0
-    avg_planner_wait_total_time_sec: float = 0.0
-    avg_planner_pending_polls: float = 0.0
+    avg_coordinator_wait_total_time_sec: float = 0.0
+    avg_coordinator_pending_polls: float = 0.0
 
 
 class ThreadSafeTrainerRuntimeFeedback:
@@ -39,16 +39,16 @@ class ThreadSafeTrainerRuntimeFeedback:
         data_bottleneck_percent: float,
         avg_data_time_sec: float,
         avg_compute_time_sec: float,
-        avg_planner_wait_total_time_sec: float,
-        avg_planner_pending_polls: float,
+        avg_coordinator_wait_total_time_sec: float,
+        avg_coordinator_pending_polls: float,
     ) -> None:
         with self._lock:
             self._state = TrainerRuntimeFeedbackState(
                 data_bottleneck_percent=float(data_bottleneck_percent),
                 avg_data_time_sec=float(avg_data_time_sec),
                 avg_compute_time_sec=float(avg_compute_time_sec),
-                avg_planner_wait_total_time_sec=float(avg_planner_wait_total_time_sec),
-                avg_planner_pending_polls=float(avg_planner_pending_polls),
+                avg_coordinator_wait_total_time_sec=float(avg_coordinator_wait_total_time_sec),
+                avg_coordinator_pending_polls=float(avg_coordinator_pending_polls),
             )
 
     def snapshot(self) -> TrainerRuntimeFeedbackState:
@@ -57,14 +57,14 @@ class ThreadSafeTrainerRuntimeFeedback:
                 data_bottleneck_percent=self._state.data_bottleneck_percent,
                 avg_data_time_sec=self._state.avg_data_time_sec,
                 avg_compute_time_sec=self._state.avg_compute_time_sec,
-                avg_planner_wait_total_time_sec=self._state.avg_planner_wait_total_time_sec,
-                avg_planner_pending_polls=self._state.avg_planner_pending_polls,
+                avg_coordinator_wait_total_time_sec=self._state.avg_coordinator_wait_total_time_sec,
+                avg_coordinator_pending_polls=self._state.avg_coordinator_pending_polls,
             )
 
 
 @dataclass
 class BatchFlowTorchConfig:
-    planner_addr: str = "127.0.0.1:50051"
+    coordinator_addr: str = "127.0.0.1:50051"
 
     job_id: str = ""
     dataset_id: str = "demo-dataset"
@@ -83,7 +83,7 @@ class BatchFlowTorchConfig:
 
     request_poll_interval_seconds: float = 0.2
     fetch_timeout_seconds: Optional[float] = None
-    planner_timeout_seconds: Optional[float] = None
+    coordinator_timeout_seconds: Optional[float] = None
     prefetch_batches: int = 4
     queue_get_timeout_seconds: float = 0.5
     pin_memory: bool = True
@@ -94,21 +94,21 @@ class BatchFlowTorchConfig:
     warn_on_queue_empty: bool = True
 
 
-class PlannerGrpcClient:
-    def __init__(self, planner_addr: str) -> None:
-        self.planner_addr = planner_addr
+class coordinatorGrpcClient:
+    def __init__(self, coordinator_addr: str) -> None:
+        self.coordinator_addr = coordinator_addr
         self.channel: Optional[grpc.Channel] = None
-        self.stub: Optional[batchflow_pb2_grpc.PlannerServiceStub] = None
+        self.stub: Optional[batchflow_pb2_grpc.coordinatorServiceStub] = None
 
     def connect(self) -> None:
         self.channel = grpc.insecure_channel(
-            self.planner_addr,
+            self.coordinator_addr,
             options=[
                 ("grpc.max_send_message_length", 256 * 1024 * 1024),
                 ("grpc.max_receive_message_length", 256 * 1024 * 1024),
             ],
         )
-        self.stub = batchflow_pb2_grpc.PlannerServiceStub(self.channel)
+        self.stub = batchflow_pb2_grpc.coordinatorServiceStub(self.channel)
 
     def close(self) -> None:
         if self.channel is not None:
@@ -116,9 +116,9 @@ class PlannerGrpcClient:
             self.channel = None
             self.stub = None
 
-    def _require_stub(self) -> batchflow_pb2_grpc.PlannerServiceStub:
+    def _require_stub(self) -> batchflow_pb2_grpc.coordinatorServiceStub:
         if self.stub is None:
-            raise RuntimeError("PlannerGrpcClient is not connected")
+            raise RuntimeError("coordinatorGrpcClient is not connected")
         return self.stub
 
     def open_job(self, config: BatchFlowTorchConfig) -> batchflow_pb2.OpenJobResponse:
@@ -152,8 +152,8 @@ class PlannerGrpcClient:
             req.runtime_feedback.data_bottleneck_percent = runtime_feedback.data_bottleneck_percent
             req.runtime_feedback.avg_data_time_sec = runtime_feedback.avg_data_time_sec
             req.runtime_feedback.avg_compute_time_sec = runtime_feedback.avg_compute_time_sec
-            req.runtime_feedback.avg_planner_wait_total_time_sec = runtime_feedback.avg_planner_wait_total_time_sec
-            req.runtime_feedback.avg_planner_pending_polls = runtime_feedback.avg_planner_pending_polls
+            req.runtime_feedback.avg_coordinator_wait_total_time_sec = runtime_feedback.avg_coordinator_wait_total_time_sec
+            req.runtime_feedback.avg_coordinator_pending_polls = runtime_feedback.avg_coordinator_pending_polls
 
         return self._require_stub().GetNextBatch(
             req,
@@ -380,9 +380,9 @@ class _PrefetchWorker:
     def _log_status(
         self,
         *,
-        planner_wait_total_time_sec: float | None = None,
-        planner_rpc_time_sec_total: float | None = None,
-        planner_sleep_time_sec_total: float | None = None,
+        coordinator_wait_total_time_sec: float | None = None,
+        coordinator_rpc_time_sec_total: float | None = None,
+        coordinator_sleep_time_sec_total: float | None = None,
         pending_polls: int | None = None,
         fetch_time_sec: float | None = None,
         decode_time_sec: float | None = None,
@@ -397,9 +397,9 @@ class _PrefetchWorker:
             self._produced_batches,
             self._queue.qsize(),
             self._queue.maxsize,
-            float(planner_wait_total_time_sec or 0.0),
-            float(planner_rpc_time_sec_total or 0.0),
-            float(planner_sleep_time_sec_total or 0.0),
+            float(coordinator_wait_total_time_sec or 0.0),
+            float(coordinator_rpc_time_sec_total or 0.0),
+            float(coordinator_sleep_time_sec_total or 0.0),
             str(pending_polls if pending_polls is not None else "-"),
             float(fetch_time_sec or 0.0),
             float(decode_time_sec or 0.0),
@@ -439,7 +439,7 @@ class _PrefetchWorker:
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
             return batchflow_pb2.STORAGE_CLASS_TRANSIENT
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
-            raise RuntimeError(f"planner returned failed batch handle: {handle}")
+            raise RuntimeError(f"coordinator returned failed batch handle: {handle}")
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
             raise RuntimeError(
                 "internal error: pending handle reached final dispatch path; "
@@ -453,26 +453,26 @@ class _PrefetchWorker:
             pass
 
         raise RuntimeError(
-            "unexpected delivery mode returned by planner: "
+            "unexpected delivery mode returned by coordinator: "
             f"value={handle.delivery_mode} name={mode_name} handle={handle}"
         )
 
     def _run(self) -> None:
-        planner_client = PlannerGrpcClient(self.config.planner_addr)
+        coordinator_client = coordinatorGrpcClient(self.config.coordinator_addr)
         worker_fetch_client = WorkerFetchClient()
 
         job_id: Optional[str] = None
         completed_normally = False
 
         try:
-            planner_client.connect()
+            coordinator_client.connect()
 
             cfg = replace(
                 self.config,
                 job_id=self.config.job_id or f"torch-job-{uuid.uuid4().hex[:8]}",
             )
 
-            open_resp = planner_client.open_job(cfg)
+            open_resp = coordinator_client.open_job(cfg)
             job_id = open_resp.job_id
 
             LOGGER.info(
@@ -485,9 +485,9 @@ class _PrefetchWorker:
             max_pending_polls = 30_000
 
             while not self._stop_event.is_set():
-                planner_wait_total_start = time.perf_counter()
-                planner_rpc_time_sec_total = 0.0
-                planner_sleep_time_sec_total = 0.0
+                coordinator_wait_total_start = time.perf_counter()
+                coordinator_rpc_time_sec_total = 0.0
+                coordinator_sleep_time_sec_total = 0.0
                 pending_polls = 0
 
                 next_resp = None
@@ -497,7 +497,7 @@ class _PrefetchWorker:
                     if self._stop_event.is_set():
                         return
 
-                    planner_rpc_start = time.perf_counter()
+                    coordinator_rpc_start = time.perf_counter()
 
                     feedback_snapshot = (
                         self.runtime_feedback.snapshot()
@@ -505,18 +505,18 @@ class _PrefetchWorker:
                         else None
                     )
 
-                    next_resp = planner_client.get_next_batch(
+                    next_resp = coordinator_client.get_next_batch(
                         job_id,
                         runtime_feedback=feedback_snapshot,
-                        timeout_seconds=cfg.planner_timeout_seconds,
+                        timeout_seconds=cfg.coordinator_timeout_seconds,
                     )
 
-                    planner_rpc_time_sec_total += time.perf_counter() - planner_rpc_start
+                    coordinator_rpc_time_sec_total += time.perf_counter() - coordinator_rpc_start
 
                     if next_resp.done:
                         completed_normally = True
                         LOGGER.info(
-                            "[prefetch] planner reported done job_id=%s produced=%d queue=%d/%d",
+                            "[prefetch] coordinator reported done job_id=%s produced=%d queue=%d/%d",
                             job_id,
                             self._produced_batches,
                             self._queue.qsize(),
@@ -537,7 +537,7 @@ class _PrefetchWorker:
 
                         sleep_start = time.perf_counter()
                         time.sleep(cfg.request_poll_interval_seconds)
-                        planner_sleep_time_sec_total += time.perf_counter() - sleep_start
+                        coordinator_sleep_time_sec_total += time.perf_counter() - sleep_start
                         continue
 
                     break
@@ -546,10 +546,10 @@ class _PrefetchWorker:
                     return
 
                 if next_resp is None or handle is None:
-                    raise RuntimeError("planner loop exited without a batch response")
+                    raise RuntimeError("coordinator loop exited without a batch response")
 
-                planner_wait_total_time_sec = (
-                    time.perf_counter() - planner_wait_total_start
+                coordinator_wait_total_time_sec = (
+                    time.perf_counter() - coordinator_wait_total_start
                 )
 
                 storage_class = self._resolve_storage_class_from_handle(handle)
@@ -594,19 +594,19 @@ class _PrefetchWorker:
                 batch["batch_size"] = int(batch.get("batch_size", 0))
                 batch["fetch_time_sec"] = float(fetch_time_sec)
 
-                batch["planner_rpc_time_sec"] = float(planner_rpc_time_sec_total)
-                batch["planner_sleep_time_sec"] = float(planner_sleep_time_sec_total)
-                batch["planner_wait_total_time_sec"] = float(planner_wait_total_time_sec)
-                batch["planner_pending_polls"] = int(pending_polls)
+                batch["coordinator_rpc_time_sec"] = float(coordinator_rpc_time_sec_total)
+                batch["coordinator_sleep_time_sec"] = float(coordinator_sleep_time_sec_total)
+                batch["coordinator_wait_total_time_sec"] = float(coordinator_wait_total_time_sec)
+                batch["coordinator_pending_polls"] = int(pending_polls)
                 batch["trainer_decode_time_sec"] = float(decode_time_sec)
                 batch["trainer_pin_time_sec"] = float(pin_time_sec)
                 batch["prefetch_queue_size_before_put"] = int(self._queue.qsize())
 
-                planner_client.commit_batch(
+                coordinator_client.commit_batch(
                     job_id=job_id,
                     batch_id=handle.batch_id,
                     batch_index=batch_index,
-                    timeout_seconds=cfg.planner_timeout_seconds,
+                    timeout_seconds=cfg.coordinator_timeout_seconds,
                 )
 
                 self._put_item(_BatchItem(batch=batch))
@@ -617,9 +617,9 @@ class _PrefetchWorker:
                     or self._queue.qsize() == 0
                 ):
                     self._log_status(
-                        planner_wait_total_time_sec=planner_wait_total_time_sec,
-                        planner_rpc_time_sec_total=planner_rpc_time_sec_total,
-                        planner_sleep_time_sec_total=planner_sleep_time_sec_total,
+                        coordinator_wait_total_time_sec=coordinator_wait_total_time_sec,
+                        coordinator_rpc_time_sec_total=coordinator_rpc_time_sec_total,
+                        coordinator_sleep_time_sec_total=coordinator_sleep_time_sec_total,
                         pending_polls=pending_polls,
                         fetch_time_sec=fetch_time_sec,
                         decode_time_sec=decode_time_sec,
@@ -633,7 +633,7 @@ class _PrefetchWorker:
         finally:
             try:
                 if job_id:
-                    planner_client.close_job(
+                    coordinator_client.close_job(
                         job_id=job_id,
                         reason=(
                             "torch iterable dataset closed"
@@ -645,13 +645,13 @@ class _PrefetchWorker:
                             if not completed_normally
                             else batchflow_pb2.JOB_STATUS_COMPLETED
                         ),
-                        timeout_seconds=self.config.planner_timeout_seconds,
+                        timeout_seconds=self.config.coordinator_timeout_seconds,
                     )
             except Exception:
                 LOGGER.exception("failed to close BatchFlow job job_id=%s", job_id)
             finally:
                 worker_fetch_client.close()
-                planner_client.close()
+                coordinator_client.close()
 
 
 class BatchFlowIterator:
@@ -677,15 +677,15 @@ class BatchFlowIterator:
         data_bottleneck_percent: float,
         avg_data_time_sec: float,
         avg_compute_time_sec: float,
-        avg_planner_wait_total_time_sec: float,
-        avg_planner_pending_polls: float,
+        avg_coordinator_wait_total_time_sec: float,
+        avg_coordinator_pending_polls: float,
     ) -> None:
         self.runtime_feedback.update(
             data_bottleneck_percent=data_bottleneck_percent,
             avg_data_time_sec=avg_data_time_sec,
             avg_compute_time_sec=avg_compute_time_sec,
-            avg_planner_wait_total_time_sec=avg_planner_wait_total_time_sec,
-            avg_planner_pending_polls=avg_planner_pending_polls,
+            avg_coordinator_wait_total_time_sec=avg_coordinator_wait_total_time_sec,
+            avg_coordinator_pending_polls=avg_coordinator_pending_polls,
         )
 
     def _log_status(self) -> None:

@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package batchflow.v1;
 
-service PlannerService {
+service coordinatorService {
   rpc RegisterDataset(RegisterDatasetRequest) returns (RegisterDatasetResponse);
 
   rpc OpenJob(OpenJobRequest) returns (OpenJobResponse);
@@ -107,8 +107,8 @@ message TrainerRuntimeFeedback {
   double data_bottleneck_percent = 1;
   double avg_data_time_sec = 2;
   double avg_compute_time_sec = 3;
-  double avg_planner_wait_total_time_sec = 4;
-  double avg_planner_pending_polls = 5;
+  double avg_coordinator_wait_total_time_sec = 4;
+  double avg_coordinator_pending_polls = 5;
 }
 message GetNextBatchRequest {
   string job_id = 1;

@@ -9,12 +9,12 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 from batchflow.common.utils import CsvLogger, SmoothedMeter
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.manifest_builder import build_demo_manifest
-from batchflow.planner.grpc_service import serve_grpc
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import PlannerService
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.manifest_builder import build_demo_manifest
+from batchflow.coordinator.grpc_service import serve_grpc
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import coordinatorService
+from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
 from batchflow.worker.grpc_runtime import make_default_worker
 
@@ -36,16 +36,16 @@ class TinyModel(nn.Module):
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s",)
 
-    planner_addr = "127.0.0.1:50051"
+    coordinator_addr = "127.0.0.1:50051"
     run_id = time.strftime("%Y%m%d_%H%M%S")
     warmup_steps = 2
     max_steps = 10
     # -------------------------------------------------------------------------
-    # Start planner
+    # Start coordinator
     # -------------------------------------------------------------------------
 
-    store = PlannerStore()
-    batch_planner = RollingBatchPlanner(lookahead_default=16)
+    store = coordinatorStore()
+    batch_coordinator = RollingBatchcoordinator(lookahead_default=16)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=8,
@@ -54,9 +54,9 @@ def main() -> None:
             ready_ahead_target=4,
         )
     )
-    planner_service = PlannerService(
+    coordinator_service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
 
@@ -67,10 +67,10 @@ def main() -> None:
         records_per_shard=16,
         source_prefix="memory://demo",
     )
-    planner_service.register_dataset(manifest)
+    coordinator_service.register_dataset(manifest)
 
-    server = serve_grpc(planner_service, host="127.0.0.1", port=50051)
-    LOGGER.info("planner gRPC server started at %s", planner_addr)
+    server = serve_grpc(coordinator_service, host="127.0.0.1", port=50051)
+    LOGGER.info("coordinator gRPC server started at %s", coordinator_addr)
 
     # -------------------------------------------------------------------------
     # Start workers
@@ -83,14 +83,14 @@ def main() -> None:
 
     workers = [
         make_default_worker(
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
             cache_root=str(cache_root),
             worker_id="worker-a",
             fetch_host="127.0.0.1",
             fetch_port=60061,
         ),
         make_default_worker(
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
             cache_root=str(cache_root),
             worker_id="worker-b",
             fetch_host="127.0.0.1",
@@ -109,7 +109,7 @@ def main() -> None:
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
             job_id="",
             dataset_id="demo-dataset",
             dataset_version="v1",
@@ -121,7 +121,7 @@ def main() -> None:
             batch_size=4,
             lookahead_batches=16,
             request_poll_interval_seconds=0.05,
-            planner_timeout_seconds=5.0,
+            coordinator_timeout_seconds=5.0,
             fetch_timeout_seconds=5.0,
             prefetch_batches=4,
             queue_get_timeout_seconds=0.5,
@@ -259,10 +259,10 @@ def main() -> None:
         csv_logger.flush()
 
         # ---------------------------------------------------------------------
-        # Planner-side summary metrics
+        # coordinator-side summary metrics
         # ---------------------------------------------------------------------
 
-        LOGGER.info("planner-side metrics summary:")
+        LOGGER.info("coordinator-side metrics summary:")
         for job in store.list_jobs():
             metrics = store.get_job_metrics(job.job_id)
             LOGGER.info(

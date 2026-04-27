@@ -14,7 +14,7 @@ LOGGER = logging.getLogger("batchflow.deployment.local_launcher")
 
 def worker_process_entry(
     *,
-    planner_addr: str,
+    coordinator_addr: str,
     worker_id: str,
     fetch_host: str,
     fetch_port: int,
@@ -25,7 +25,7 @@ def worker_process_entry(
     transient_storage_backend: str,
 ) -> None:
     worker = make_default_worker(
-        planner_addr=planner_addr,
+        coordinator_addr=coordinator_addr,
         cache_root=cache_root,
         worker_id=worker_id,
         fetch_host=fetch_host,
@@ -45,7 +45,7 @@ def worker_process_entry(
 
 def launch_local_worker_process(
     *,
-    planner_addr: str,
+    coordinator_addr: str,
     worker_id: str,
     fetch_host: str,
     fetch_port: int,
@@ -59,7 +59,7 @@ def launch_local_worker_process(
     proc = ctx.Process(
         target=worker_process_entry,
         kwargs={
-            "planner_addr": planner_addr,
+            "coordinator_addr": coordinator_addr,
             "worker_id": worker_id,
             "fetch_host": fetch_host,
             "fetch_port": fetch_port,

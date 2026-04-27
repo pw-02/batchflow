@@ -42,7 +42,7 @@ class LocalCacheStore:
     - optionally stored either on local disk or in memory
     - keyed by batch_id
 
-    This keeps planner / worker interfaces stable while allowing fast transient
+    This keeps coordinator / worker interfaces stable while allowing fast transient
     fetches for benchmarking.
     """
 

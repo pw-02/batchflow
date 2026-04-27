@@ -5,7 +5,7 @@ from typing import Literal
 
 
 @dataclass(frozen=True)
-class PlannerEndpoint:
+class coordinatorEndpoint:
     host: str
     port: int
 

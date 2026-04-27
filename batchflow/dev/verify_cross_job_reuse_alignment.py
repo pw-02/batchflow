@@ -4,11 +4,11 @@ import argparse
 from dataclasses import dataclass
 from typing import Any
 
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.manifest_builder import build_demo_manifest, build_s3_imagefolder_manifest
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import OpenJobRequest, PlannerService
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.manifest_builder import build_demo_manifest, build_s3_imagefolder_manifest
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import OpenJobRequest, coordinatorService
+from batchflow.coordinator.store import coordinatorStore
 
 
 @dataclass
@@ -19,9 +19,9 @@ class BatchSignature:
     cache_key: str
 
 
-def _build_service() -> tuple[PlannerService, PlannerStore]:
-    store = PlannerStore()
-    batch_planner = RollingBatchPlanner(lookahead_default=64)
+def _build_service() -> tuple[coordinatorService, coordinatorStore]:
+    store = coordinatorStore()
+    batch_coordinator = RollingBatchcoordinator(lookahead_default=64)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=8,
@@ -30,9 +30,9 @@ def _build_service() -> tuple[PlannerService, PlannerStore]:
             ready_ahead_target=8,
         )
     )
-    service = PlannerService(
+    service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
     return service, store
@@ -40,7 +40,7 @@ def _build_service() -> tuple[PlannerService, PlannerStore]:
 
 def _register_manifest(
     *,
-    service: PlannerService,
+    service: coordinatorService,
     args: Any,
 ) -> None:
     if args.manifest_source == "demo":
@@ -74,7 +74,7 @@ def _register_manifest(
 
 def _open_job(
     *,
-    service: PlannerService,
+    service: coordinatorService,
     job_id: str,
     args: Any,
     seed: int,
@@ -102,7 +102,7 @@ def _open_job(
 
 def _collect_signatures(
     *,
-    store: PlannerStore,
+    store: coordinatorStore,
     job_id: str,
     num_batches: int,
 ) -> list[BatchSignature]:

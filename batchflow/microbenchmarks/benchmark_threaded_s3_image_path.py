@@ -8,7 +8,7 @@ threaded per-sample S3 reads.
 Purpose
 -------
 The goal is to measure the cost of each stage involved in building a batch,
-independent of the full BatchFlow system (planner, gRPC, trainer, etc.).
+independent of the full BatchFlow system (coordinator, gRPC, trainer, etc.).
 This helps identify true bottlenecks in the worker pipeline and evaluate
 whether overlapping S3 reads with a thread pool improves throughput.
 
@@ -37,7 +37,7 @@ Why this exists
 In full end-to-end runs, performance can be affected by:
 - CPU contention (multiple processes/threads)
 - gRPC communication
-- planner scheduling
+- coordinator scheduling
 - trainer-side backpressure
 
 This benchmark removes those factors and focuses purely on:
@@ -76,7 +76,7 @@ from PIL import Image
 
 from batchflow.common.s3io import read_s3_bytes
 from batchflow.common.transforms import build_image_transform
-from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 
 try:
     import psutil

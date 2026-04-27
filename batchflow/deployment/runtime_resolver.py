@@ -10,35 +10,35 @@ from batchflow.deployment.remote_launcher import (
     launch_remote_worker_via_ssh,
 )
 from batchflow.deployment.runtime_handles import BatchflowDeploymentHandle, RemoteHandle
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.grpc_service import serve_grpc
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import PlannerService
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.grpc_service import serve_grpc
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import coordinatorService
+from batchflow.coordinator.store import coordinatorStore
 from experiments.config.types import BatchflowDeploymentConfig, BatchflowSystemConfig, JobConfig
 
 LOGGER = logging.getLogger("batchflow.deployment.runtime_resolver")
 
 
-class LocalPlannerHandle:
-    def __init__(self, planner_server) -> None:
-        self.planner_server = planner_server
+class LocalcoordinatorHandle:
+    def __init__(self, coordinator_server) -> None:
+        self.coordinator_server = coordinator_server
 
     def stop(self) -> None:
-        if self.planner_server is not None:
-            self.planner_server.stop(0)
+        if self.coordinator_server is not None:
+            self.coordinator_server.stop(0)
 
 
-def _start_local_planner(
+def _start_local_coordinator(
     *,
     deployment_config: BatchflowDeploymentConfig,
     batchflow_config: BatchflowSystemConfig,
     manifest,
 ):
-    store = PlannerStore()
+    store = coordinatorStore()
 
-    batch_planner = RollingBatchPlanner(
-        lookahead_default=batchflow_config.planner_lookahead_default,
+    batch_coordinator = RollingBatchcoordinator(
+        lookahead_default=batchflow_config.coordinator_lookahead_default,
     )
 
     scheduler = BatchflowScheduler(
@@ -52,21 +52,21 @@ def _start_local_planner(
         )
     )
 
-    planner_service = PlannerService(
+    coordinator_service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
-    planner_service.register_dataset(manifest)
+    coordinator_service.register_dataset(manifest)
 
-    planner_server = serve_grpc(
-        planner_service,
-        host=deployment_config.planner.host,
-        port=deployment_config.planner.port,
-        max_workers=batchflow_config.planner_grpc_max_workers,
+    coordinator_server = serve_grpc(
+        coordinator_service,
+        host=deployment_config.coordinator.host,
+        port=deployment_config.coordinator.port,
+        max_workers=batchflow_config.coordinator_grpc_max_workers,
     )
 
-    return planner_service, LocalPlannerHandle(planner_server)
+    return coordinator_service, LocalcoordinatorHandle(coordinator_server)
 
 
 def resolve_batchflow_deployment(
@@ -76,17 +76,17 @@ def resolve_batchflow_deployment(
     dataset_job_config: JobConfig,
     manifest,
 ) -> BatchflowDeploymentHandle:
-    planner_handle = None
+    coordinator_handle = None
     worker_handles = []
 
     if deployment_config.mode == "local_embedded":
-        planner_service, planner_handle = _start_local_planner(
+        coordinator_service, coordinator_handle = _start_local_coordinator(
             deployment_config=deployment_config,
             batchflow_config=batchflow_config,
             manifest=manifest,
         )
 
-        planner_addr = deployment_config.planner.addr
+        coordinator_addr = deployment_config.coordinator.addr
 
         if not deployment_config.worker_nodes:
             raise ValueError("local_embedded deployment requires worker_nodes")
@@ -103,7 +103,7 @@ def resolve_batchflow_deployment(
                 cache_root = Path(node.cache_root_dir) / worker_id
 
                 handle = launch_local_worker_process(
-                    planner_addr=planner_addr,
+                    coordinator_addr=coordinator_addr,
                     worker_id=worker_id,
                     fetch_host=node.host,
                     fetch_port=fetch_port,
@@ -116,31 +116,31 @@ def resolve_batchflow_deployment(
                 worker_handles.append(handle)
 
         return BatchflowDeploymentHandle(
-            planner_handle=planner_handle,
+            coordinator_handle=coordinator_handle,
             worker_handles=worker_handles,
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
         )
 
     if deployment_config.mode == "external_existing":
         return BatchflowDeploymentHandle(
-            planner_handle=None,
+            coordinator_handle=None,
             worker_handles=[],
-            planner_addr=deployment_config.planner.addr,
+            coordinator_addr=deployment_config.coordinator.addr,
         )
 
     if deployment_config.mode == "remote_managed":
-        if deployment_config.planner_launch_mode == "external":
-            planner_handle = None
+        if deployment_config.coordinator_launch_mode == "external":
+            coordinator_handle = None
         else:
-            planner_handle = RemoteHandle(
-                name="planner",
+            coordinator_handle = RemoteHandle(
+                name="coordinator",
                 metadata={
-                    "planner_launch_mode": deployment_config.planner_launch_mode,
-                    "planner_addr": deployment_config.planner.addr,
+                    "coordinator_launch_mode": deployment_config.coordinator_launch_mode,
+                    "coordinator_addr": deployment_config.coordinator.addr,
                 },
             )
 
-        planner_addr = deployment_config.planner.addr
+        coordinator_addr = deployment_config.coordinator.addr
 
         for node in deployment_config.worker_nodes:
             for worker_idx in range(node.worker_count):
@@ -148,7 +148,7 @@ def resolve_batchflow_deployment(
                 worker_id = f"{node.name}-worker-{worker_idx}"
                 command = (
                     f"python -m batchflow.worker.worker_process_entry "
-                    f"--planner-addr {planner_addr} "
+                    f"--coordinator-addr {coordinator_addr} "
                     f"--worker-id {worker_id} "
                     f"--fetch-host {node.host} "
                     f"--fetch-port {fetch_port} "
@@ -194,9 +194,9 @@ def resolve_batchflow_deployment(
                 worker_handles.append(handle)
 
         return BatchflowDeploymentHandle(
-            planner_handle=planner_handle,
+            coordinator_handle=coordinator_handle,
             worker_handles=worker_handles,
-            planner_addr=planner_addr,
+            coordinator_addr=coordinator_addr,
         )
 
     raise ValueError(f"unsupported deployment mode={deployment_config.mode!r}")

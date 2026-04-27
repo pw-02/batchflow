@@ -4,7 +4,7 @@ import io
 from batchflow.common.models import DatasetManifest
 from dataclasses import dataclass
 from batchflow.common.transforms import build_image_transform
-from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.common.s3io import read_s3_bytes
 from PIL import Image
 import time

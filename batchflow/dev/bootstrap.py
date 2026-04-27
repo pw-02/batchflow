@@ -5,11 +5,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.manifest_builder import build_demo_manifest
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import PlannerService
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.manifest_builder import build_demo_manifest
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import coordinatorService
+from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.client import make_default_trainer
 from batchflow.worker.runtime import make_default_worker
 
@@ -21,20 +21,20 @@ def main() -> None:
     )
 
     # -------------------------------------------------------------------------
-    # Shared planner state
+    # Shared coordinator state
     # -------------------------------------------------------------------------
 
-    store = PlannerStore()
-    batch_planner = RollingBatchPlanner(lookahead_default=16)
+    store = coordinatorStore()
+    batch_coordinator = RollingBatchcoordinator(lookahead_default=16)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=8,
             reusable_reuse_threshold=10.0,  # high for demo so most batches become transient
         )
     )
-    planner_service = PlannerService(
+    coordinator_service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
 
@@ -49,7 +49,7 @@ def main() -> None:
         records_per_shard=12,
         source_prefix="memory://demo",
     )
-    planner_service.register_dataset(manifest)
+    coordinator_service.register_dataset(manifest)
 
     # -------------------------------------------------------------------------
     # Shared local cache root
@@ -66,8 +66,8 @@ def main() -> None:
     # -------------------------------------------------------------------------
 
     workers = [
-        make_default_worker(planner_service=planner_service, cache_root=str(cache_root), worker_id="worker-a"),
-        make_default_worker(planner_service=planner_service, cache_root=str(cache_root), worker_id="worker-b"),
+        make_default_worker(coordinator_service=coordinator_service, cache_root=str(cache_root), worker_id="worker-a"),
+        make_default_worker(coordinator_service=coordinator_service, cache_root=str(cache_root), worker_id="worker-b"),
     ]
 
     for worker in workers:
@@ -81,7 +81,7 @@ def main() -> None:
     # -------------------------------------------------------------------------
 
     trainer = make_default_trainer(
-        planner_service=planner_service,
+        coordinator_service=coordinator_service,
         cache_root=str(cache_root),
         job_id="demo-job-1",
     )

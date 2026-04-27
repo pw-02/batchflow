@@ -1,8 +1,8 @@
 """
-Benchmark: Planner Hot Path
+Benchmark: coordinator Hot Path
 
-This script microbenchmarks the planner service hot path in-process,
-without gRPC, to isolate where planner overhead comes from.
+This script microbenchmarks the coordinator service hot path in-process,
+without gRPC, to isolate where coordinator overhead comes from.
 
 It focuses on the core operations inside get_next_batch():
 
@@ -15,7 +15,7 @@ It focuses on the core operations inside get_next_batch():
 Why this exists
 ---------------
 End-to-end runs mix together:
-- planner logic
+- coordinator logic
 - gRPC / protobuf overhead
 - worker execution
 - trainer polling
@@ -23,7 +23,7 @@ End-to-end runs mix together:
 
 This benchmark removes all of that and answers:
 
-    "How expensive is the planner's own hot path?"
+    "How expensive is the coordinator's own hot path?"
 
 Benchmark cases
 ---------------
@@ -34,19 +34,19 @@ Benchmark cases
    The next batch exists in the planned window but is not yet ready.
 
 3. MAINTAIN case
-   Benchmarks the planner background maintenance pass separately.
+   Benchmarks the coordinator background maintenance pass separately.
 
 What to look for
 ----------------
-If READY hot-path time is already large, the planner itself is too heavy.
-If READY is cheap but end-to-end planner wait is large, the issue is likely:
+If READY hot-path time is already large, the coordinator itself is too heavy.
+If READY is cheap but end-to-end coordinator wait is large, the issue is likely:
 - gRPC overhead
 - repeated polling
 - waiting for worker materialization
 - local contention
 
 This is intended as a low-level diagnostic tool for optimizing
-BatchFlow planner performance.
+BatchFlow coordinator performance.
 """
 
 from __future__ import annotations
@@ -64,16 +64,16 @@ from batchflow.common.models import (
     DeliveryMode,
     StorageClass,
 )
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.manifest_builder import build_demo_manifest
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.manifest_builder import build_demo_manifest
 
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import (
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import (
     GetNextBatchRequest,
     OpenJobRequest,
-    PlannerService,
+    coordinatorService,
 )
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.store import coordinatorStore
 
 
 @dataclass
@@ -102,9 +102,9 @@ def _build_service(
     lookahead_default: int,
     lookahead_candidate_window: int,
     ready_ahead_target: int,
-) -> tuple[PlannerService, PlannerStore]:
-    store = PlannerStore()
-    batch_planner = RollingBatchPlanner(lookahead_default=lookahead_default)
+) -> tuple[coordinatorService, coordinatorStore]:
+    store = coordinatorStore()
+    batch_coordinator = RollingBatchcoordinator(lookahead_default=lookahead_default)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=lookahead_candidate_window,
@@ -113,9 +113,9 @@ def _build_service(
             ready_ahead_target=ready_ahead_target,
         )
     )
-    service = PlannerService(
+    service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
     return service, store
@@ -123,8 +123,8 @@ def _build_service(
 
 def _open_demo_job(
     *,
-    service: PlannerService,
-    store: PlannerStore,
+    service: coordinatorService,
+    store: coordinatorStore,
     dataset_id: str,
     dataset_version: str,
     pipeline_id: str,
@@ -167,8 +167,8 @@ def _open_demo_job(
 
 def _prime_ready_next_batch(
     *,
-    service: PlannerService,
-    store: PlannerStore,
+    service: coordinatorService,
+    store: coordinatorStore,
     job_id: str,
 ) -> None:
     job = store.get_job(job_id)
@@ -200,8 +200,8 @@ def _prime_ready_next_batch(
 
 def _prime_pending_next_batch(
     *,
-    service: PlannerService,
-    store: PlannerStore,
+    service: coordinatorService,
+    store: coordinatorStore,
     job_id: str,
 ) -> None:
     service._maintain_job(job_id)
@@ -216,8 +216,8 @@ def _prime_pending_next_batch(
 
 def _time_get_next_batch_hot_path(
     *,
-    service: PlannerService,
-    store: PlannerStore,
+    service: coordinatorService,
+    store: coordinatorStore,
     job_id: str,
 ) -> HotPathTiming:
     req = GetNextBatchRequest(job_id=job_id)
@@ -281,9 +281,9 @@ def _benchmark_ready_case(
         job_id = _open_demo_job(
             service=service,
             store=store,
-            dataset_id="planner-bench-dataset",
+            dataset_id="coordinator-bench-dataset",
             dataset_version="v1",
-            pipeline_id="planner-bench-pipeline",
+            pipeline_id="coordinator-bench-pipeline",
             pipeline_version="v1",
             num_shards=8,
             records_per_shard=64,
@@ -341,9 +341,9 @@ def _benchmark_pending_case(
         job_id = _open_demo_job(
             service=service,
             store=store,
-            dataset_id="planner-bench-dataset",
+            dataset_id="coordinator-bench-dataset",
             dataset_version="v1",
-            pipeline_id="planner-bench-pipeline",
+            pipeline_id="coordinator-bench-pipeline",
             pipeline_version="v1",
             num_shards=8,
             records_per_shard=64,
@@ -401,9 +401,9 @@ def _benchmark_maintain_case(
         job_id = _open_demo_job(
             service=service,
             store=store,
-            dataset_id="planner-bench-dataset",
+            dataset_id="coordinator-bench-dataset",
             dataset_version="v1",
-            pipeline_id="planner-bench-pipeline",
+            pipeline_id="coordinator-bench-pipeline",
             pipeline_version="v1",
             num_shards=8,
             records_per_shard=64,

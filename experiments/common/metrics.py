@@ -95,8 +95,8 @@ def build_aggregate_summary(
     mean_job_avg_step_time_sec = (
         sum(float(r["avg_step_time_sec"]) for r in per_job_summaries) / max(1, len(per_job_summaries))
     )
-    mean_job_avg_batchflow_planner_wait_total_time_sec = (
-        sum(float(r.get("avg_batchflow_planner_wait_total_time_sec", 0.0)) for r in per_job_summaries)
+    mean_job_avg_batchflow_coordinator_wait_total_time_sec = (
+        sum(float(r.get("avg_batchflow_coordinator_wait_total_time_sec", 0.0)) for r in per_job_summaries)
         / max(1, len(per_job_summaries))
     )
 
@@ -119,8 +119,8 @@ def build_aggregate_summary(
         "mean_job_avg_data_time_sec": mean_job_avg_data_time_sec,
         "mean_job_avg_compute_time_sec": mean_job_avg_compute_time_sec,
         "mean_job_avg_step_time_sec": mean_job_avg_step_time_sec,
-        "mean_job_avg_batchflow_planner_wait_total_time_sec": (
-            mean_job_avg_batchflow_planner_wait_total_time_sec
+        "mean_job_avg_batchflow_coordinator_wait_total_time_sec": (
+            mean_job_avg_batchflow_coordinator_wait_total_time_sec
         ),
         "fast_job_name": fast_job.job_name,
         "fast_job_simulated_compute_time_s": fast_job.simulated_compute_time_s,

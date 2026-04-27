@@ -1,7 +1,7 @@
 """
-Benchmark: Planner Maintain Loop with S3 Image Dataset
+Benchmark: coordinator Maintain Loop with S3 Image Dataset
 
-This script benchmarks planner-side maintenance work using a real S3-backed
+This script benchmarks coordinator-side maintenance work using a real S3-backed
 ImageFolder-style dataset manifest.
 
 It measures:
@@ -11,17 +11,17 @@ It measures:
 Why this exists
 ---------------
 The in-process get_next_batch() hot path can be very cheap on synthetic data,
-but planner maintenance may behave differently on a real image dataset with a
+but coordinator maintenance may behave differently on a real image dataset with a
 larger manifest and richer sample metadata.
 
 This benchmark helps answer:
-    "How expensive is planner background work on my real dataset?"
+    "How expensive is coordinator background work on my real dataset?"
 
 Notes
 -----
-- This does NOT fetch image bytes from S3 during planner maintenance.
-- It only uses the S3 dataset manifest and planner-side batch construction.
-- It is intended to isolate planner cost from worker/materialization cost.
+- This does NOT fetch image bytes from S3 during coordinator maintenance.
+- It only uses the S3 dataset manifest and coordinator-side batch construction.
+- It is intended to isolate coordinator cost from worker/materialization cost.
 """
 
 from __future__ import annotations
@@ -31,11 +31,11 @@ import statistics
 import time
 from typing import Any
 
-from batchflow.planner.batch_planner import RollingBatchPlanner
-from batchflow.planner.manifest_builder import build_s3_imagefolder_manifest
-from batchflow.planner.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.planner.service import OpenJobRequest, PlannerService
-from batchflow.planner.store import PlannerStore
+from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
+from batchflow.coordinator.service import OpenJobRequest, coordinatorService
+from batchflow.coordinator.store import coordinatorStore
 
 
 def _format_stats(name: str, values: list[float]) -> str:
@@ -55,9 +55,9 @@ def _build_service(
     lookahead_default: int,
     lookahead_candidate_window: int,
     ready_ahead_target: int,
-) -> tuple[PlannerService, PlannerStore]:
-    store = PlannerStore()
-    batch_planner = RollingBatchPlanner(lookahead_default=lookahead_default)
+) -> tuple[coordinatorService, coordinatorStore]:
+    store = coordinatorStore()
+    batch_coordinator = RollingBatchcoordinator(lookahead_default=lookahead_default)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             lookahead_candidate_window=lookahead_candidate_window,
@@ -66,9 +66,9 @@ def _build_service(
             ready_ahead_target=ready_ahead_target,
         )
     )
-    service = PlannerService(
+    service = coordinatorService(
         store=store,
-        batch_planner=batch_planner,
+        batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
     return service, store
@@ -76,7 +76,7 @@ def _build_service(
 
 def _open_job(
     *,
-    service: PlannerService,
+    service: coordinatorService,
     dataset_id: str,
     dataset_version: str,
     batch_size: int,
@@ -89,7 +89,7 @@ def _open_job(
             job_id="",
             dataset_id=dataset_id,
             dataset_version=dataset_version,
-            pipeline_id="planner-bench-s3-pipeline",
+            pipeline_id="coordinator-bench-s3-pipeline",
             pipeline_version="v1",
             epoch=0,
             rank=0,
@@ -176,12 +176,12 @@ def main(args: Any) -> None:
         print(f"planned_window_size={len(planned)}")
         print()
 
-        print("=== planner maintain stats ===")
+        print("=== coordinator maintain stats ===")
         print(_format_stats("refresh_planned_window_if_needed_time_sec", refresh_times))
         print(_format_stats("maintain_job_time_sec", maintain_times))
         print()
 
-        print("=== planner state snapshot ===")
+        print("=== coordinator state snapshot ===")
         print(f"pending_batch_requests={metrics.pending_batch_requests}")
         print(f"materializations={metrics.materializations}")
         print(f"pending_responses={metrics.pending_responses}")

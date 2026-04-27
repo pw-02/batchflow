@@ -27,7 +27,7 @@ LOGGER = logging.getLogger("batchflow.worker.grpc")
 @dataclass
 class WorkerConfig:
     worker_id: str
-    planner_addr: str = "127.0.0.1:50051"
+    coordinator_addr: str = "127.0.0.1:50051"
     hostname: str = socket.gethostname()
     capabilities: list[str] | None = None
 
@@ -47,21 +47,21 @@ class WorkerConfig:
     transient_storage_backend: str = "memory"
 
 
-class PlannerGrpcClient:
-    def __init__(self, planner_addr: str) -> None:
-        self.planner_addr = planner_addr
+class coordinatorGrpcClient:
+    def __init__(self, coordinator_addr: str) -> None:
+        self.coordinator_addr = coordinator_addr
         self.channel: Optional[grpc.Channel] = None
-        self.stub: Optional[batchflow_pb2_grpc.PlannerServiceStub] = None
+        self.stub: Optional[batchflow_pb2_grpc.coordinatorServiceStub] = None
 
     def connect(self) -> None:
         self.channel = grpc.insecure_channel(
-            self.planner_addr,
+            self.coordinator_addr,
             options=[
                 ("grpc.max_send_message_length", 256 * 1024 * 1024),
                 ("grpc.max_receive_message_length", 256 * 1024 * 1024),
             ],
         )
-        self.stub = batchflow_pb2_grpc.PlannerServiceStub(self.channel)
+        self.stub = batchflow_pb2_grpc.coordinatorServiceStub(self.channel)
 
     def close(self) -> None:
         if self.channel is not None:
@@ -206,11 +206,11 @@ class WorkerRuntime:
         self,
         *,
         config: WorkerConfig,
-        planner_client: PlannerGrpcClient,
+        coordinator_client: coordinatorGrpcClient,
         cache_store: LocalCacheStore,
     ) -> None:
         self.config = config
-        self.planner_client = planner_client
+        self.coordinator_client = coordinator_client
         self.cache_store = cache_store
 
         self._stop_event = threading.Event()
@@ -224,8 +224,8 @@ class WorkerRuntime:
     def start(self) -> None:
         self._start_data_plane_server()
 
-        self.planner_client.connect()
-        self.planner_client.register_worker(
+        self.coordinator_client.connect()
+        self.coordinator_client.register_worker(
             worker_id=self.config.worker_id,
             hostname=self.config.hostname,
             capabilities=self.config.capabilities
@@ -264,7 +264,7 @@ class WorkerRuntime:
         if self._data_server is not None:
             self._data_server.stop(0)
 
-        self.planner_client.close()
+        self.coordinator_client.close()
         LOGGER.info("grpc worker stopped worker_id=%s", self.config.worker_id)
 
     def _start_data_plane_server(self) -> None:
@@ -291,7 +291,7 @@ class WorkerRuntime:
             try:
                 self._maybe_heartbeat()
 
-                resp = self.planner_client.poll_materialization_task(
+                resp = self.coordinator_client.poll_materialization_task(
                     self.config.worker_id
                 )
                 if not resp.has_task:
@@ -352,7 +352,7 @@ class WorkerRuntime:
                 else:
                     raise ValueError(f"unknown storage_class={task.storage_class}")
 
-                self.planner_client.complete_materialization_task(
+                self.coordinator_client.complete_materialization_task(
                     task_id=task.task_id,
                     worker_id=self.config.worker_id,
                     location=f"grpc://{self.config.fetch_host}:{self.config.fetch_port}",
@@ -386,7 +386,7 @@ class WorkerRuntime:
                 )
                 if task_id is not None:
                     try:
-                        self.planner_client.fail_materialization_task(
+                        self.coordinator_client.fail_materialization_task(
                             task_id=task_id,
                             worker_id=self.config.worker_id,
                             reason=str(exc),
@@ -401,7 +401,7 @@ class WorkerRuntime:
     def _maybe_heartbeat(self) -> None:
         now = time.time()
         if now - self._last_heartbeat >= self.config.heartbeat_interval_seconds:
-            self.planner_client.heartbeat_worker(self.config.worker_id)
+            self.coordinator_client.heartbeat_worker(self.config.worker_id)
             self._last_heartbeat = now
 
     def _proto_kv_to_dict(self, items) -> Dict[str, str]:
@@ -603,7 +603,7 @@ def _storage_class_proto_to_model(value: int):
 
 def make_default_worker(
     *,
-    planner_addr: str,
+    coordinator_addr: str,
     cache_root: str,
     worker_id: Optional[str] = None,
     fetch_host: str = "127.0.0.1",
@@ -622,7 +622,7 @@ def make_default_worker(
     )
     config = WorkerConfig(
         worker_id=worker_id,
-        planner_addr=planner_addr,
+        coordinator_addr=coordinator_addr,
         fetch_host=fetch_host,
         fetch_port=fetch_port,
         s3_threads=s3_threads,
@@ -630,10 +630,10 @@ def make_default_worker(
         poll_interval_seconds=poll_interval_seconds,
         transient_storage_backend=transient_storage_backend,
     )
-    planner_client = PlannerGrpcClient(planner_addr=planner_addr)
+    coordinator_client = coordinatorGrpcClient(coordinator_addr=coordinator_addr)
 
     return WorkerRuntime(
         config=config,
-        planner_client=planner_client,
+        coordinator_client=coordinator_client,
         cache_store=cache_store,
     )

@@ -37,11 +37,11 @@ class EpochPlan:
     batch_groups: List[List[SampleRef]]
 
 
-class RollingBatchPlanner:
+class RollingBatchcoordinator:
     """
-    Rolling planner with cached per-epoch batch grouping.
+    Rolling coordinator with cached per-epoch batch grouping.
 
-    Compared with the earlier version, this planner avoids rebuilding:
+    Compared with the earlier version, this coordinator avoids rebuilding:
     - ordered sample list
     - batch groups
 
@@ -254,7 +254,7 @@ class RollingBatchPlanner:
             transform_seed=transform_seed,
             planned_at_ms=now_ms(),
             metadata={
-                "planner": "rolling_cached",
+                "coordinator": "rolling_cached",
                 "drop_last": job.drop_last,
                 "shuffle": job.shuffle,
             },

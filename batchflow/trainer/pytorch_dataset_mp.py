@@ -15,7 +15,7 @@ import torch
 from torch.utils.data import IterableDataset, get_worker_info
 
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-from batchflow.clients.planner_client import PlannerGrpcClient
+from batchflow.clients.coordinator_client import coordinatorGrpcClient
 from batchflow.clients.worker_client import WorkerFetchClient
 
 LOGGER = logging.getLogger("batchflow.trainer.pytorch")
@@ -25,8 +25,8 @@ class TrainerRuntimeFeedbackState:
     data_bottleneck_percent: float = 0.0
     avg_data_time_sec: float = 0.0
     avg_compute_time_sec: float = 0.0
-    avg_planner_wait_total_time_sec: float = 0.0
-    avg_planner_pending_polls: float = 0.0
+    avg_coordinator_wait_total_time_sec: float = 0.0
+    avg_coordinator_pending_polls: float = 0.0
 
 
 class ThreadSafeTrainerRuntimeFeedback:
@@ -40,16 +40,16 @@ class ThreadSafeTrainerRuntimeFeedback:
         data_bottleneck_percent: float,
         avg_data_time_sec: float,
         avg_compute_time_sec: float,
-        avg_planner_wait_total_time_sec: float,
-        avg_planner_pending_polls: float,
+        avg_coordinator_wait_total_time_sec: float,
+        avg_coordinator_pending_polls: float,
     ) -> None:
         with self._lock:
             self._state = TrainerRuntimeFeedbackState(
                 data_bottleneck_percent=float(data_bottleneck_percent),
                 avg_data_time_sec=float(avg_data_time_sec),
                 avg_compute_time_sec=float(avg_compute_time_sec),
-                avg_planner_wait_total_time_sec=float(avg_planner_wait_total_time_sec),
-                avg_planner_pending_polls=float(avg_planner_pending_polls),
+                avg_coordinator_wait_total_time_sec=float(avg_coordinator_wait_total_time_sec),
+                avg_coordinator_pending_polls=float(avg_coordinator_pending_polls),
             )
 
     def snapshot(self) -> TrainerRuntimeFeedbackState:
@@ -58,14 +58,14 @@ class ThreadSafeTrainerRuntimeFeedback:
                 data_bottleneck_percent=self._state.data_bottleneck_percent,
                 avg_data_time_sec=self._state.avg_data_time_sec,
                 avg_compute_time_sec=self._state.avg_compute_time_sec,
-                avg_planner_wait_total_time_sec=self._state.avg_planner_wait_total_time_sec,
-                avg_planner_pending_polls=self._state.avg_planner_pending_polls,
+                avg_coordinator_wait_total_time_sec=self._state.avg_coordinator_wait_total_time_sec,
+                avg_coordinator_pending_polls=self._state.avg_coordinator_pending_polls,
             )
 
 
 @dataclass
 class BatchFlowTorchConfig:
-    planner_addr: str = "127.0.0.1:50051"
+    coordinator_addr: str = "127.0.0.1:50051"
 
     job_id: str = ""
     dataset_id: str = "demo-dataset"
@@ -84,7 +84,7 @@ class BatchFlowTorchConfig:
 
     request_poll_interval_seconds: float = 0.2
     fetch_timeout_seconds: Optional[float] = None
-    planner_timeout_seconds: Optional[float] = None
+    coordinator_timeout_seconds: Optional[float] = None
     prefetch_batches: int = 8
     queue_get_timeout_seconds: float = 0.5
     pin_memory: bool = True
@@ -144,10 +144,10 @@ class _FetchTask:
     fetch_key: str
     payload_format: str
     storage_class: int
-    planner_wait_total_time_sec: float
-    planner_rpc_time_sec: float
-    planner_sleep_time_sec: float
-    planner_pending_polls: int
+    coordinator_wait_total_time_sec: float
+    coordinator_rpc_time_sec: float
+    coordinator_sleep_time_sec: float
+    coordinator_pending_polls: int
     epoch: int
     rank: int
 
@@ -160,10 +160,10 @@ class _FetchResult:
     batch: dict[str, Any]
     fetch_time_sec: float
     trainer_decode_time_sec: float
-    planner_wait_total_time_sec: float
-    planner_rpc_time_sec: float
-    planner_sleep_time_sec: float
-    planner_pending_polls: int
+    coordinator_wait_total_time_sec: float
+    coordinator_rpc_time_sec: float
+    coordinator_sleep_time_sec: float
+    coordinator_pending_polls: int
     epoch: int
     rank: int
 
@@ -177,7 +177,7 @@ class _FetchFailure:
 
 
 def _fetch_decode_process_main(
-    planner_addr: str,
+    coordinator_addr: str,
     fetch_timeout_seconds: Optional[float],
     task_queue,
     result_queue,
@@ -213,10 +213,10 @@ def _fetch_decode_process_main(
                         batch=batch,
                         fetch_time_sec=float(fetch_time_sec),
                         trainer_decode_time_sec=float(trainer_decode_time_sec),
-                        planner_wait_total_time_sec=float(task.planner_wait_total_time_sec),
-                        planner_rpc_time_sec=float(task.planner_rpc_time_sec),
-                        planner_sleep_time_sec=float(task.planner_sleep_time_sec),
-                        planner_pending_polls=int(task.planner_pending_polls),
+                        coordinator_wait_total_time_sec=float(task.coordinator_wait_total_time_sec),
+                        coordinator_rpc_time_sec=float(task.coordinator_rpc_time_sec),
+                        coordinator_sleep_time_sec=float(task.coordinator_sleep_time_sec),
+                        coordinator_pending_polls=int(task.coordinator_pending_polls),
                         epoch=int(task.epoch),
                         rank=int(task.rank),
                     )
@@ -257,7 +257,7 @@ class _MultiProcessPrefetchWorker:
             ctx.Process(
                 target=_fetch_decode_process_main,
                 args=(
-                    self.config.planner_addr,
+                    self.config.coordinator_addr,
                     self.config.fetch_timeout_seconds,
                     self._task_queue,
                     self._result_queue,
@@ -285,10 +285,10 @@ class _MultiProcessPrefetchWorker:
 
         self._state_lock = threading.Lock()
         self._inflight_batches = 0
-        self._planner_done = False
+        self._coordinator_done = False
         self._end_sent = False
 
-        self._planner_client: Optional[PlannerGrpcClient] = None
+        self._coordinator_client: Optional[coordinatorGrpcClient] = None
         self._job_id: Optional[str] = None
         self._completed_normally = False
         self._cfg: Optional[BatchFlowTorchConfig] = None
@@ -352,20 +352,20 @@ class _MultiProcessPrefetchWorker:
         with self._state_lock:
             return self._inflight_batches
 
-    def _set_planner_done(self) -> None:
+    def _set_coordinator_done(self) -> None:
         with self._state_lock:
-            self._planner_done = True
+            self._coordinator_done = True
 
-    def _is_planner_done(self) -> bool:
+    def _is_coordinator_done(self) -> bool:
         with self._state_lock:
-            return self._planner_done
+            return self._coordinator_done
 
     def _log_status(
         self,
         *,
-        planner_wait_total_time_sec: float | None = None,
-        planner_rpc_time_sec_total: float | None = None,
-        planner_sleep_time_sec_total: float | None = None,
+        coordinator_wait_total_time_sec: float | None = None,
+        coordinator_rpc_time_sec_total: float | None = None,
+        coordinator_sleep_time_sec_total: float | None = None,
         pending_polls: int | None = None,
         fetch_time_sec: float | None = None,
         decode_time_sec: float | None = None,
@@ -381,9 +381,9 @@ class _MultiProcessPrefetchWorker:
             self._ready_queue.qsize(),
             self._ready_queue.maxsize,
             self._get_inflight(),
-            float(planner_wait_total_time_sec or 0.0),
-            float(planner_rpc_time_sec_total or 0.0),
-            float(planner_sleep_time_sec_total or 0.0),
+            float(coordinator_wait_total_time_sec or 0.0),
+            float(coordinator_rpc_time_sec_total or 0.0),
+            float(coordinator_sleep_time_sec_total or 0.0),
             str(pending_polls if pending_polls is not None else "-"),
             float(fetch_time_sec or 0.0),
             float(decode_time_sec or 0.0),
@@ -403,7 +403,7 @@ class _MultiProcessPrefetchWorker:
     def _maybe_send_end(self) -> None:
         if self._end_sent:
             return
-        if self._is_planner_done() and self._get_inflight() == 0:
+        if self._is_coordinator_done() and self._get_inflight() == 0:
             self._end_sent = True
             self._put_ready_item(_EndItem())
 
@@ -413,7 +413,7 @@ class _MultiProcessPrefetchWorker:
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
             return batchflow_pb2.STORAGE_CLASS_TRANSIENT
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
-            raise RuntimeError(f"planner returned failed batch handle: {handle}")
+            raise RuntimeError(f"coordinator returned failed batch handle: {handle}")
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
             raise RuntimeError(
                 "internal error: pending handle reached final dispatch path; "
@@ -427,16 +427,16 @@ class _MultiProcessPrefetchWorker:
             pass
 
         raise RuntimeError(
-            "unexpected delivery mode returned by planner: "
+            "unexpected delivery mode returned by coordinator: "
             f"value={handle.delivery_mode} name={mode_name} handle={handle}"
         )
 
     def _coordinator_loop(self) -> None:
-        planner_client = PlannerGrpcClient(self.config.planner_addr)
-        self._planner_client = planner_client
+        coordinator_client = coordinatorGrpcClient(self.config.coordinator_addr)
+        self._coordinator_client = coordinator_client
 
         try:
-            planner_client.connect()
+            coordinator_client.connect()
 
             cfg = replace(
                 self.config,
@@ -444,7 +444,7 @@ class _MultiProcessPrefetchWorker:
             )
             self._cfg = cfg
 
-            open_resp = planner_client.open_job(cfg)
+            open_resp = coordinator_client.open_job(cfg)
             self._job_id = open_resp.job_id
 
             LOGGER.info(
@@ -458,9 +458,9 @@ class _MultiProcessPrefetchWorker:
             max_pending_polls = 30_000
 
             while not self._stop_event.is_set():
-                planner_wait_total_start = time.perf_counter()
-                planner_rpc_time_sec_total = 0.0
-                planner_sleep_time_sec_total = 0.0
+                coordinator_wait_total_start = time.perf_counter()
+                coordinator_rpc_time_sec_total = 0.0
+                coordinator_sleep_time_sec_total = 0.0
                 pending_polls = 0
 
                 next_resp = None
@@ -470,7 +470,7 @@ class _MultiProcessPrefetchWorker:
                     if self._stop_event.is_set():
                         return
 
-                    planner_rpc_start = time.perf_counter()
+                    coordinator_rpc_start = time.perf_counter()
 
                     feedback_snapshot = (
                         self.runtime_feedback.snapshot()
@@ -478,17 +478,17 @@ class _MultiProcessPrefetchWorker:
                         else None
                     )
 
-                    next_resp = planner_client.get_next_batch(
+                    next_resp = coordinator_client.get_next_batch(
                         self._job_id,
                         runtime_feedback=feedback_snapshot,
-                        timeout_seconds=cfg.planner_timeout_seconds,
+                        timeout_seconds=cfg.coordinator_timeout_seconds,
                     )
 
-                    planner_rpc_time_sec_total += time.perf_counter() - planner_rpc_start
+                    coordinator_rpc_time_sec_total += time.perf_counter() - coordinator_rpc_start
 
                     if next_resp.done:
                         self._completed_normally = True
-                        self._set_planner_done()
+                        self._set_coordinator_done()
                         for _ in self._processes:
                             self._task_queue.put(None)
                         self._maybe_send_end()
@@ -506,15 +506,15 @@ class _MultiProcessPrefetchWorker:
 
                         sleep_start = time.perf_counter()
                         time.sleep(cfg.request_poll_interval_seconds)
-                        planner_sleep_time_sec_total += time.perf_counter() - sleep_start
+                        coordinator_sleep_time_sec_total += time.perf_counter() - sleep_start
                         continue
 
                     break
 
                 if next_resp is None or handle is None:
-                    raise RuntimeError("planner loop exited without a batch response")
+                    raise RuntimeError("coordinator loop exited without a batch response")
 
-                planner_wait_total_time_sec = time.perf_counter() - planner_wait_total_start
+                coordinator_wait_total_time_sec = time.perf_counter() - coordinator_wait_total_start
                 storage_class = self._resolve_storage_class_from_handle(handle)
 
                 metadata = {kv.key: kv.value for kv in handle.metadata}
@@ -535,10 +535,10 @@ class _MultiProcessPrefetchWorker:
                     fetch_key=key,
                     payload_format=payload_format,
                     storage_class=storage_class,
-                    planner_wait_total_time_sec=float(planner_wait_total_time_sec),
-                    planner_rpc_time_sec=float(planner_rpc_time_sec_total),
-                    planner_sleep_time_sec=float(planner_sleep_time_sec_total),
-                    planner_pending_polls=int(pending_polls),
+                    coordinator_wait_total_time_sec=float(coordinator_wait_total_time_sec),
+                    coordinator_rpc_time_sec=float(coordinator_rpc_time_sec_total),
+                    coordinator_sleep_time_sec=float(coordinator_sleep_time_sec_total),
+                    coordinator_pending_polls=int(pending_polls),
                     epoch=int(cfg.epoch),
                     rank=int(cfg.rank),
                 )
@@ -548,9 +548,9 @@ class _MultiProcessPrefetchWorker:
 
                 if self._get_inflight() % max(1, cfg.debug_log_every_n_batches) == 0:
                     self._log_status(
-                        planner_wait_total_time_sec=planner_wait_total_time_sec,
-                        planner_rpc_time_sec_total=planner_rpc_time_sec_total,
-                        planner_sleep_time_sec_total=planner_sleep_time_sec_total,
+                        coordinator_wait_total_time_sec=coordinator_wait_total_time_sec,
+                        coordinator_rpc_time_sec_total=coordinator_rpc_time_sec_total,
+                        coordinator_sleep_time_sec_total=coordinator_sleep_time_sec_total,
                         pending_polls=pending_polls,
                     )
 
@@ -561,15 +561,15 @@ class _MultiProcessPrefetchWorker:
                 self._stop_event.set()
         finally:
             try:
-                planner_client.close()
+                coordinator_client.close()
             except Exception:
                 pass
 
     def _collector_loop(self) -> None:
-        planner_client = PlannerGrpcClient(self.config.planner_addr)
+        coordinator_client = coordinatorGrpcClient(self.config.coordinator_addr)
 
         try:
-            planner_client.connect()
+            coordinator_client.connect()
 
             while not self._stop_event.is_set():
                 try:
@@ -613,19 +613,19 @@ class _MultiProcessPrefetchWorker:
                 batch["batch_size"] = int(batch.get("batch_size", 0))
 
                 batch["fetch_time_sec"] = float(result.fetch_time_sec)
-                batch["planner_rpc_time_sec"] = float(result.planner_rpc_time_sec)
-                batch["planner_sleep_time_sec"] = float(result.planner_sleep_time_sec)
-                batch["planner_wait_total_time_sec"] = float(result.planner_wait_total_time_sec)
-                batch["planner_pending_polls"] = int(result.planner_pending_polls)
+                batch["coordinator_rpc_time_sec"] = float(result.coordinator_rpc_time_sec)
+                batch["coordinator_sleep_time_sec"] = float(result.coordinator_sleep_time_sec)
+                batch["coordinator_wait_total_time_sec"] = float(result.coordinator_wait_total_time_sec)
+                batch["coordinator_pending_polls"] = int(result.coordinator_pending_polls)
                 batch["trainer_decode_time_sec"] = float(result.trainer_decode_time_sec)
                 batch["trainer_pin_time_sec"] = float(pin_time_sec)
                 batch["prefetch_queue_size_before_put"] = int(self._ready_queue.qsize())
 
-                planner_client.commit_batch(
+                coordinator_client.commit_batch(
                     job_id=result.job_id,
                     batch_id=result.batch_id,
                     batch_index=result.batch_index,
-                    timeout_seconds=self.config.planner_timeout_seconds,
+                    timeout_seconds=self.config.coordinator_timeout_seconds,
                 )
 
                 self._put_ready_item(_BatchItem(batch=batch))
@@ -637,10 +637,10 @@ class _MultiProcessPrefetchWorker:
                     or self._ready_queue.qsize() == 0
                 ):
                     self._log_status(
-                        planner_wait_total_time_sec=result.planner_wait_total_time_sec,
-                        planner_rpc_time_sec_total=result.planner_rpc_time_sec,
-                        planner_sleep_time_sec_total=result.planner_sleep_time_sec,
-                        pending_polls=result.planner_pending_polls,
+                        coordinator_wait_total_time_sec=result.coordinator_wait_total_time_sec,
+                        coordinator_rpc_time_sec_total=result.coordinator_rpc_time_sec,
+                        coordinator_sleep_time_sec_total=result.coordinator_sleep_time_sec,
+                        pending_polls=result.coordinator_pending_polls,
                         fetch_time_sec=result.fetch_time_sec,
                         decode_time_sec=result.trainer_decode_time_sec,
                         pin_time_sec=pin_time_sec,
@@ -655,14 +655,14 @@ class _MultiProcessPrefetchWorker:
                 self._stop_event.set()
         finally:
             try:
-                planner_client.close()
+                coordinator_client.close()
             except Exception:
                 pass
 
     def close_job(self) -> None:
         try:
             if self._job_id:
-                client = PlannerGrpcClient(self.config.planner_addr)
+                client = coordinatorGrpcClient(self.config.coordinator_addr)
                 client.connect()
                 try:
                     client.close_job(
@@ -678,7 +678,7 @@ class _MultiProcessPrefetchWorker:
                             else batchflow_pb2.JOB_STATUS_COMPLETED
                         ),
                         timeout_seconds=(
-                            self._cfg.planner_timeout_seconds
+                            self._cfg.coordinator_timeout_seconds
                             if self._cfg is not None
                             else None
                         ),
@@ -712,15 +712,15 @@ class BatchFlowIterator:
         data_bottleneck_percent: float,
         avg_data_time_sec: float,
         avg_compute_time_sec: float,
-        avg_planner_wait_total_time_sec: float,
-        avg_planner_pending_polls: float,
+        avg_coordinator_wait_total_time_sec: float,
+        avg_coordinator_pending_polls: float,
     ) -> None:
         self.runtime_feedback.update(
             data_bottleneck_percent=data_bottleneck_percent,
             avg_data_time_sec=avg_data_time_sec,
             avg_compute_time_sec=avg_compute_time_sec,
-            avg_planner_wait_total_time_sec=avg_planner_wait_total_time_sec,
-            avg_planner_pending_polls=avg_planner_pending_polls,
+            avg_coordinator_wait_total_time_sec=avg_coordinator_wait_total_time_sec,
+            avg_coordinator_pending_polls=avg_coordinator_pending_polls,
         )
 
     def _log_status(self) -> None:
