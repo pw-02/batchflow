@@ -13,10 +13,10 @@ visual_map_plot = {
 
 # Short display labels for a cleaner legend
 legend_label_map = {
-    "Baseline": "Base",
-    "+ Disaggregation": "+Disagg",
-    "+ Coordination": "+Coord",
-    "+ Caching (full)": "+Cache",
+    "Baseline": "Baseline",
+    "+ Disaggregation": "+ Disaggregation",
+    "+ Coordination": "+ Coordination",
+    "+ Caching (full)": "+ Caching",
 }
 
 # --- Matplotlib style for a short full-width paper figure ---
