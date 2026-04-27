@@ -1,4 +1,4 @@
-# Datasets
+# Prepare Datasets
 
 ## ImageNet-1K
 
@@ -47,12 +47,32 @@ python imagenet_to_s3.py \
   --s3_bucket <your-bucket-name> \
   --s3_prefix imagenet-1k
 ```
+
 ---
 
-### COCO (Retrieval / Karpathy Split)
+## Open Images
 
-#### 1. Download COCO data
-Download and extract the [COCO](https://cocodataset.org/#download) 2014 images:
+We follow the official instructions from the Open Images repository:  
+https://github.com/cvdfoundation/open-images-dataset  
+
+Instead of downloading locally and re-uploading, we **sync directly from the public S3 bucket into our own S3 bucket** to avoid unnecessary data transfer.
+
+> ⚠️ Do **not** use `--no-sign-request` when copying into your own bucket. You must be authenticated to write to your bucket.
+
+> 💡 To evaluate data loading performance, we use the **validation split only**. The full training set is only required for training convergence experiments.
+
+### Sync to your S3 bucket
+
+```bash
+aws s3 sync s3://open-images-dataset/validation s3://<your-bucket>/open-images/validation
+```
+
+---
+## COCO (Retrieval / Karpathy Split)
+
+### 1. Download COCO data
+
+Download and extract the COCO 2014 images:
 
 ```bash
 # Images
@@ -70,22 +90,20 @@ Download the Karpathy split annotations used for retrieval tasks:
 wget https://storage.googleapis.com/sfr-pcl-data-research/ALBEF/data.tar.gz
 tar -xvzf data.tar.gz
 ```
----
+Expected structure:
 
-#### 2. Expected structure
 ```text
 coco/
   train2014/
   val2014/
-  dataset_coco.json
+  data/
 ```
+
 ---
 
-#### 3. Upload to S3
-```bash
-pip install boto3
-aws configure
+### 3. Upload to S3
 
+```bash
 python upload_folder_to_s3.py \
   --local_dir ./coco \
   --s3_bucket <bucket> \
