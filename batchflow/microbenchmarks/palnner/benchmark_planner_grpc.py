@@ -184,7 +184,7 @@ def _benchmark_get_next_batch_grpc(
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),
         ],
     )
-    stub = batchflow_pb2_grpc.coordinatorServiceStub(channel)
+    stub = batchflow_pb2_grpc.CoordinatorServiceStub(channel)
 
     try:
         timings: list[float] = []

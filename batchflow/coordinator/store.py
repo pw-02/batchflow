@@ -91,7 +91,7 @@ class JobMetrics:
     last_runtime_metrics_update_ms: int = 0
 
 
-class coordinatorStore:
+class CoordinatorStore:
     def __init__(self) -> None:
         self._lock = threading.RLock()
 

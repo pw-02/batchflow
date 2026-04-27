@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package batchflow.v1;
 
-service coordinatorService {
+service CoordinatorService {
   rpc RegisterDataset(RegisterDatasetRequest) returns (RegisterDatasetResponse);
 
   rpc OpenJob(OpenJobRequest) returns (OpenJobResponse);

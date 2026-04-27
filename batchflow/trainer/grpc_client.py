@@ -41,7 +41,7 @@ class coordinatorGrpcClient:
     def __init__(self, coordinator_addr: str) -> None:
         self.coordinator_addr = coordinator_addr
         self.channel: Optional[grpc.Channel] = None
-        self.stub: Optional[batchflow_pb2_grpc.coordinatorServiceStub] = None
+        self.stub: Optional[batchflow_pb2_grpc.CoordinatorServiceStub] = None
 
     def connect(self) -> None:
         self.channel = grpc.insecure_channel(
@@ -51,7 +51,7 @@ class coordinatorGrpcClient:
                 ("grpc.max_receive_message_length", 64 * 1024 * 1024),
             ],
         )
-        self.stub = batchflow_pb2_grpc.coordinatorServiceStub(self.channel)
+        self.stub = batchflow_pb2_grpc.CoordinatorServiceStub(self.channel)
 
     def close(self) -> None:
         if self.channel is not None:

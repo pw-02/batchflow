@@ -25,7 +25,7 @@ if _version_not_supported:
     )
 
 
-class coordinatorServiceStub(object):
+class CoordinatorServiceStub(object):
     """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
@@ -35,58 +35,58 @@ class coordinatorServiceStub(object):
             channel: A grpc.Channel.
         """
         self.RegisterDataset = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/RegisterDataset',
+                '/batchflow.v1.CoordinatorService/RegisterDataset',
                 request_serializer=batchflow__pb2.RegisterDatasetRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.RegisterDatasetResponse.FromString,
                 _registered_method=True)
         self.OpenJob = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/OpenJob',
+                '/batchflow.v1.CoordinatorService/OpenJob',
                 request_serializer=batchflow__pb2.OpenJobRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.OpenJobResponse.FromString,
                 _registered_method=True)
         self.GetNextBatch = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/GetNextBatch',
+                '/batchflow.v1.CoordinatorService/GetNextBatch',
                 request_serializer=batchflow__pb2.GetNextBatchRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.GetNextBatchResponse.FromString,
                 _registered_method=True)
         self.CommitBatch = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/CommitBatch',
+                '/batchflow.v1.CoordinatorService/CommitBatch',
                 request_serializer=batchflow__pb2.CommitBatchRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.CommitBatchResponse.FromString,
                 _registered_method=True)
         self.CloseJob = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/CloseJob',
+                '/batchflow.v1.CoordinatorService/CloseJob',
                 request_serializer=batchflow__pb2.CloseJobRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.CloseJobResponse.FromString,
                 _registered_method=True)
         self.RegisterWorker = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/RegisterWorker',
+                '/batchflow.v1.CoordinatorService/RegisterWorker',
                 request_serializer=batchflow__pb2.RegisterWorkerRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.RegisterWorkerResponse.FromString,
                 _registered_method=True)
         self.HeartbeatWorker = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/HeartbeatWorker',
+                '/batchflow.v1.CoordinatorService/HeartbeatWorker',
                 request_serializer=batchflow__pb2.HeartbeatWorkerRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.HeartbeatWorkerResponse.FromString,
                 _registered_method=True)
         self.PollMaterializationTask = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/PollMaterializationTask',
+                '/batchflow.v1.CoordinatorService/PollMaterializationTask',
                 request_serializer=batchflow__pb2.PollMaterializationTaskRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.PollMaterializationTaskResponse.FromString,
                 _registered_method=True)
         self.CompleteMaterializationTask = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/CompleteMaterializationTask',
+                '/batchflow.v1.CoordinatorService/CompleteMaterializationTask',
                 request_serializer=batchflow__pb2.CompleteMaterializationTaskRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.CompleteMaterializationTaskResponse.FromString,
                 _registered_method=True)
         self.FailMaterializationTask = channel.unary_unary(
-                '/batchflow.v1.coordinatorService/FailMaterializationTask',
+                '/batchflow.v1.CoordinatorService/FailMaterializationTask',
                 request_serializer=batchflow__pb2.FailMaterializationTaskRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.FailMaterializationTaskResponse.FromString,
                 _registered_method=True)
 
 
-class coordinatorServiceServicer(object):
+class CoordinatorServiceServicer(object):
     """Missing associated documentation comment in .proto file."""
 
     def RegisterDataset(self, request, context):
@@ -150,7 +150,7 @@ class coordinatorServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
 
-def add_coordinatorServiceServicer_to_server(servicer, server):
+def add_CoordinatorServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'RegisterDataset': grpc.unary_unary_rpc_method_handler(
                     servicer.RegisterDataset,
@@ -204,13 +204,13 @@ def add_coordinatorServiceServicer_to_server(servicer, server):
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'batchflow.v1.coordinatorService', rpc_method_handlers)
+            'batchflow.v1.CoordinatorService', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('batchflow.v1.coordinatorService', rpc_method_handlers)
+    server.add_registered_method_handlers('batchflow.v1.CoordinatorService', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
-class coordinatorService(object):
+class CoordinatorService(object):
     """Missing associated documentation comment in .proto file."""
 
     @staticmethod
@@ -227,7 +227,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/RegisterDataset',
+            '/batchflow.v1.CoordinatorService/RegisterDataset',
             batchflow__pb2.RegisterDatasetRequest.SerializeToString,
             batchflow__pb2.RegisterDatasetResponse.FromString,
             options,
@@ -254,7 +254,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/OpenJob',
+            '/batchflow.v1.CoordinatorService/OpenJob',
             batchflow__pb2.OpenJobRequest.SerializeToString,
             batchflow__pb2.OpenJobResponse.FromString,
             options,
@@ -281,7 +281,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/GetNextBatch',
+            '/batchflow.v1.CoordinatorService/GetNextBatch',
             batchflow__pb2.GetNextBatchRequest.SerializeToString,
             batchflow__pb2.GetNextBatchResponse.FromString,
             options,
@@ -308,7 +308,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/CommitBatch',
+            '/batchflow.v1.CoordinatorService/CommitBatch',
             batchflow__pb2.CommitBatchRequest.SerializeToString,
             batchflow__pb2.CommitBatchResponse.FromString,
             options,
@@ -335,7 +335,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/CloseJob',
+            '/batchflow.v1.CoordinatorService/CloseJob',
             batchflow__pb2.CloseJobRequest.SerializeToString,
             batchflow__pb2.CloseJobResponse.FromString,
             options,
@@ -362,7 +362,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/RegisterWorker',
+            '/batchflow.v1.CoordinatorService/RegisterWorker',
             batchflow__pb2.RegisterWorkerRequest.SerializeToString,
             batchflow__pb2.RegisterWorkerResponse.FromString,
             options,
@@ -389,7 +389,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/HeartbeatWorker',
+            '/batchflow.v1.CoordinatorService/HeartbeatWorker',
             batchflow__pb2.HeartbeatWorkerRequest.SerializeToString,
             batchflow__pb2.HeartbeatWorkerResponse.FromString,
             options,
@@ -416,7 +416,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/PollMaterializationTask',
+            '/batchflow.v1.CoordinatorService/PollMaterializationTask',
             batchflow__pb2.PollMaterializationTaskRequest.SerializeToString,
             batchflow__pb2.PollMaterializationTaskResponse.FromString,
             options,
@@ -443,7 +443,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/CompleteMaterializationTask',
+            '/batchflow.v1.CoordinatorService/CompleteMaterializationTask',
             batchflow__pb2.CompleteMaterializationTaskRequest.SerializeToString,
             batchflow__pb2.CompleteMaterializationTaskResponse.FromString,
             options,
@@ -470,7 +470,7 @@ class coordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.coordinatorService/FailMaterializationTask',
+            '/batchflow.v1.CoordinatorService/FailMaterializationTask',
             batchflow__pb2.FailMaterializationTaskRequest.SerializeToString,
             batchflow__pb2.FailMaterializationTaskResponse.FromString,
             options,

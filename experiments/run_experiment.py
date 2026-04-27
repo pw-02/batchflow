@@ -15,7 +15,7 @@ from experiments.config.types import (
     BatchflowDeploymentConfig,
     BatchflowSystemConfig,
     JobConfig,
-    coordinatorEndpointConfig,
+    CoordinatorEndpointConfig,
     PytorchSystemConfig,
     WorkerNodeConfig,
 )

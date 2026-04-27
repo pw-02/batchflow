@@ -21,37 +21,15 @@ from batchflow.common.models import StorageClass
 from batchflow.common.s3io import read_s3_bytes, get_s3_client
 from batchflow.common.transforms import build_image_transform
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-
+from batchflow.deployment.config_types import WorkerRuntimeConfig
 LOGGER = logging.getLogger("batchflow.worker.grpc")
 
-@dataclass
-class WorkerConfig:
-    worker_id: str
-    coordinator_addr: str = "127.0.0.1:50051"
-    hostname: str = socket.gethostname()
-    capabilities: list[str] | None = None
 
-    fetch_host: str = "127.0.0.1"
-    fetch_port: int = 0
-
-    poll_interval_seconds: float = 0.02
-    heartbeat_interval_seconds: float = 2.0
-    records_per_second: float = 0.0
-    enable_simulated_delay: bool = False
-
-    transient_ttl_seconds: int = 60
-
-    s3_threads: int = 4
-    decode_transform_threads: int = 4
-
-    transient_storage_backend: str = "memory"
-
-
-class coordinatorGrpcClient:
+class CoordinatorGrpcClient:
     def __init__(self, coordinator_addr: str) -> None:
         self.coordinator_addr = coordinator_addr
         self.channel: Optional[grpc.Channel] = None
-        self.stub: Optional[batchflow_pb2_grpc.coordinatorServiceStub] = None
+        self.stub: Optional[batchflow_pb2_grpc.CoordinatorServiceStub] = None
 
     def connect(self) -> None:
         self.channel = grpc.insecure_channel(
@@ -61,7 +39,7 @@ class coordinatorGrpcClient:
                 ("grpc.max_receive_message_length", 256 * 1024 * 1024),
             ],
         )
-        self.stub = batchflow_pb2_grpc.coordinatorServiceStub(self.channel)
+        self.stub = batchflow_pb2_grpc.CoordinatorServiceStub(self.channel)
 
     def close(self) -> None:
         if self.channel is not None:
@@ -205,8 +183,8 @@ class WorkerRuntime:
     def __init__(
         self,
         *,
-        config: WorkerConfig,
-        coordinator_client: coordinatorGrpcClient,
+        config: WorkerRuntimeConfig,
+        coordinator_client: CoordinatorGrpcClient,
         cache_store: LocalCacheStore,
     ) -> None:
         self.config = config
@@ -601,39 +579,64 @@ def _storage_class_proto_to_model(value: int):
         return StorageClass.TRANSIENT
     raise ValueError(f"unknown storage_class={value}")
 
+
 def make_default_worker(
     *,
-    coordinator_addr: str,
+    config: WorkerRuntimeConfig,
     cache_root: str,
-    worker_id: Optional[str] = None,
-    fetch_host: str = "127.0.0.1",
-    fetch_port: int = 60061,
-    s3_threads: int = 4,
-    decode_transform_threads: int = 4,
-    poll_interval_seconds: float = 0.02,
-    transient_storage_backend: str = "memory",
 ) -> "WorkerRuntime":
-    worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
-    
     cache_store = LocalCacheStore(
         root_dir=cache_root,
-        worker_id=worker_id,
-        transient_storage_backend=transient_storage_backend,
+        worker_id=config.worker_id,
+        transient_storage_backend=config.transient_storage_backend,
     )
-    config = WorkerConfig(
-        worker_id=worker_id,
-        coordinator_addr=coordinator_addr,
-        fetch_host=fetch_host,
-        fetch_port=fetch_port,
-        s3_threads=s3_threads,
-        decode_transform_threads=decode_transform_threads,
-        poll_interval_seconds=poll_interval_seconds,
-        transient_storage_backend=transient_storage_backend,
+
+    coordinator_client = CoordinatorGrpcClient(
+        coordinator_addr=config.coordinator_addr,
     )
-    coordinator_client = coordinatorGrpcClient(coordinator_addr=coordinator_addr)
 
     return WorkerRuntime(
         config=config,
         coordinator_client=coordinator_client,
         cache_store=cache_store,
     )
+
+
+
+
+# def make_default_worker(
+#     *,
+#     coordinator_addr: str,
+#     cache_root: str,
+#     worker_id: Optional[str] = None,
+#     fetch_host: str = "127.0.0.1",
+#     fetch_port: int = 60061,
+#     s3_threads: int = 4,
+#     decode_transform_threads: int = 4,
+#     poll_interval_seconds: float = 0.02,
+#     transient_storage_backend: str = "memory",
+# ) -> "WorkerRuntime":
+#     worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
+    
+#     cache_store = LocalCacheStore(
+#         root_dir=cache_root,
+#         worker_id=worker_id,
+#         transient_storage_backend=transient_storage_backend,
+#     )
+#     config = WorkerRuntimeConfig(
+#         worker_id=worker_id,
+#         coordinator_addr=coordinator_addr,
+#         fetch_host=fetch_host,
+#         fetch_port=fetch_port,
+#         s3_threads=s3_threads,
+#         decode_transform_threads=decode_transform_threads,
+#         poll_interval_seconds=poll_interval_seconds,
+#         transient_storage_backend=transient_storage_backend,
+#     )
+#     coordinator_client = CoordinatorGrpcClient(coordinator_addr=coordinator_addr)
+
+#     return WorkerRuntime(
+#         config=config,
+#         coordinator_client=coordinator_client,
+#         cache_store=cache_store,
+#     )

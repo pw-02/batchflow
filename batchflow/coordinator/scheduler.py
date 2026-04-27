@@ -14,34 +14,10 @@ from batchflow.common.models import (
     make_id,
     now_ms,
 )
-from batchflow.coordinator.store import coordinatorStore, TaskState, TaskStatus
+from batchflow.coordinator.store import CoordinatorStore, TaskState, TaskStatus
+from batchflow.deployment.config_types import SchedulerConfig
 
 
-@dataclass
-class SchedulerConfig:
-    lookahead_candidate_window: int = 8
-    transient_default_ttl_seconds: int = 120
-
-    urgency_weight: float = 8.0
-    proximity_weight: float = 4.0
-    reuse_weight: float = 3.0
-    cost_weight: float = 2.0
-    size_weight: float = 1.0
-    ready_bonus: float = 100.0
-
-    default_materialization_cost: float = 1.0
-    default_batch_size_penalty: float = 1.0
-
-    reusable_reuse_threshold: float = 1.5
-    reusable_cost_threshold: float = 1.0
-    ready_ahead_target: int = 4
-
-    # Modes:
-    # - fifo_static: simple baseline
-    # - coordinator_adaptive: existing coordinator/store-signal-driven behavior
-    # - trainer_feedback: coordinator_adaptive + trainer runtime feedback
-    scheduling_mode: str = "coordinator_adaptive"
-    trainer_feedback_weight: float = 0.5
 
 class BatchflowScheduler:
     def __init__(self, config: SchedulerConfig | None = None) -> None:
@@ -51,7 +27,7 @@ class BatchflowScheduler:
     # scoring / planning helpers
     # -------------------------------------------------------------------------
 
-    def compute_job_urgency(self, job: JobState, store: coordinatorStore) -> float:
+    def compute_job_urgency(self, job: JobState, store: CoordinatorStore) -> float:
         next_batch_index = job.cursor.next_batch_index
         planned = store.get_planned_window(job.job_id)
 
@@ -84,7 +60,7 @@ class BatchflowScheduler:
         )
         return urgency
 
-    def score_batch(self, spec: BatchSpec, job: JobState, store: coordinatorStore) -> float:
+    def score_batch(self, spec: BatchSpec, job: JobState, store: CoordinatorStore) -> float:
         urgency = self.compute_job_urgency(job, store)
 
         distance = max(0, spec.batch_index - job.cursor.next_batch_index)
@@ -108,7 +84,7 @@ class BatchflowScheduler:
         )
         return score
 
-    def estimate_reuse_potential(self, spec: BatchSpec, store: coordinatorStore) -> float:
+    def estimate_reuse_potential(self, spec: BatchSpec, store: CoordinatorStore) -> float:
         compatible_jobs = 0
         for job in store.list_active_jobs():
             if job.job_id == spec.job_id:
@@ -124,13 +100,13 @@ class BatchflowScheduler:
                 compatible_jobs += 1
         return float(compatible_jobs)
 
-    def estimate_materialization_cost(self, spec: BatchSpec, store: coordinatorStore) -> float:
+    def estimate_materialization_cost(self, spec: BatchSpec, store: CoordinatorStore) -> float:
         return self.config.default_materialization_cost * float(spec.batch_size)
 
     def estimate_size_penalty(self, spec: BatchSpec) -> float:
         return self.config.default_batch_size_penalty * float(spec.batch_size)
 
-    def choose_next_batch_for_job(self, job_id: str, store: coordinatorStore) -> BatchSpec | None:
+    def choose_next_batch_for_job(self, job_id: str, store: CoordinatorStore) -> BatchSpec | None:
         """
         Background planning helper:
         choose the best next candidate batch for a single job.
@@ -152,7 +128,7 @@ class BatchflowScheduler:
     # hot-path lookup only
     # -------------------------------------------------------------------------
 
-    def resolve_batch_handle(self, spec: BatchSpec, store: coordinatorStore) -> BatchHandle:
+    def resolve_batch_handle(self, spec: BatchSpec, store: CoordinatorStore) -> BatchHandle:
         """
         Pure lookup only. No side effects, no task creation.
         """
@@ -207,7 +183,7 @@ class BatchflowScheduler:
     # materialization policy
     # -------------------------------------------------------------------------
 
-    def should_materialize(self, spec: BatchSpec, store: coordinatorStore) -> bool:
+    def should_materialize(self, spec: BatchSpec, store: CoordinatorStore) -> bool:
         if not store.is_job_active(spec.job_id):
             return False
         if store.is_batch_ready(spec.batch_id):
@@ -216,7 +192,7 @@ class BatchflowScheduler:
             return False
         return True
 
-    def choose_storage_class(self, spec: BatchSpec, store: coordinatorStore) -> StorageClass:
+    def choose_storage_class(self, spec: BatchSpec, store: CoordinatorStore) -> StorageClass:
         reuse = self.estimate_reuse_potential(spec, store)
         cost = self.estimate_materialization_cost(spec, store)
 
@@ -228,7 +204,7 @@ class BatchflowScheduler:
 
         return StorageClass.TRANSIENT
 
-    def build_task(self, spec: BatchSpec, store: coordinatorStore) -> MaterializationTask:
+    def build_task(self, spec: BatchSpec, store: CoordinatorStore) -> MaterializationTask:
         job = store.get_job(spec.job_id)
         priority = self.score_batch(spec, job, store)
         storage_class = self.choose_storage_class(spec, store)
@@ -246,7 +222,7 @@ class BatchflowScheduler:
     # worker task assignment
     # -------------------------------------------------------------------------
 
-    def score_pending_task(self, task_state: TaskState, store: coordinatorStore) -> float:
+    def score_pending_task(self, task_state: TaskState, store: CoordinatorStore) -> float:
         """
         Final worker-assignment score for an already-created pending task.
         """
@@ -271,7 +247,7 @@ class BatchflowScheduler:
 
         raise ValueError(f"unknown scheduling_mode={self.config.scheduling_mode}")
 
-    def choose_next_task_for_worker(self, worker_id: str, store: coordinatorStore) -> TaskState | None:
+    def choose_next_task_for_worker(self, worker_id: str, store: CoordinatorStore) -> TaskState | None:
         """
         Only return already-created pending tasks.
         Task creation is handled elsewhere by the coordinator maintainer.

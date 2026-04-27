@@ -17,10 +17,11 @@ from batchflow.coordinator.service import (
     CloseJobRequest,
     CommitBatchRequest,
     CompleteTaskRequest,
+    CoordinatorStore,
     FailTaskRequest,
     GetNextBatchRequest,
     OpenJobRequest,
-    coordinatorService,
+    CoordinatorStore,
     PollTaskRequest,
     TrainerRuntimeFeedback,
 )
@@ -162,8 +163,8 @@ def _task_state_model_to_proto(task_state) -> batchflow_pb2.MaterializationTask:
     )
 
 
-class coordinatorServiceServicer(batchflow_pb2_grpc.coordinatorServiceServicer):
-    def __init__(self, coordinator_service: coordinatorService) -> None:
+class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
+    def __init__(self, coordinator_service: CoordinatorStore) -> None:
         self.coordinator_service = coordinator_service
 
     def RegisterDataset(self, request, context):
@@ -365,7 +366,7 @@ class coordinatorServiceServicer(batchflow_pb2_grpc.coordinatorServiceServicer):
     
 
 
-def serve_grpc(coordinator_service: coordinatorService, host: str = "127.0.0.1", port: int = 50051,
+def serve_grpc(coordinator_service: CoordinatorStore, host: str = "127.0.0.1", port: int = 50051,
                max_workers: int = 8) -> grpc.Server:
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=max_workers),
@@ -374,8 +375,8 @@ def serve_grpc(coordinator_service: coordinatorService, host: str = "127.0.0.1",
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),
         ],
     )
-    batchflow_pb2_grpc.add_coordinatorServiceServicer_to_server(
-        coordinatorServiceServicer(coordinator_service),
+    batchflow_pb2_grpc.add_CoordinatorServiceServicer_to_server(
+        CoordinatorServiceServicer(coordinator_service),
         server,
     )
     server.add_insecure_port(f"{host}:{port}")

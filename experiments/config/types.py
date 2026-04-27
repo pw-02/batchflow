@@ -79,7 +79,7 @@ class BatchflowSystemConfig:
 
 
 @dataclass
-class coordinatorEndpointConfig:
+class CoordinatorEndpointConfig:
     host: str = "127.0.0.1"
     port: int = 50051
 
@@ -117,7 +117,7 @@ class WorkerNodeConfig:
 class BatchflowDeploymentConfig:
     mode: DeploymentMode = "local_embedded"
 
-    coordinator: coordinatorEndpointConfig = field(default_factory=coordinatorEndpointConfig)
+    coordinator: CoordinatorEndpointConfig = field(default_factory=CoordinatorEndpointConfig)
 
     coordinator_launch_mode: Literal["local_process", "ssh", "slurm", "k8s", "external"] = "local_process"
 

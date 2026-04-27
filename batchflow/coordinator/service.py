@@ -17,7 +17,7 @@ from batchflow.common.models import (
 )
 from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
 from batchflow.coordinator.scheduler import BatchflowScheduler
-from batchflow.coordinator.store import coordinatorStore, TaskState, TaskStatus
+from batchflow.coordinator.store import CoordinatorStore, CoordinatorStore, TaskState, TaskStatus
 
 
 @dataclass(frozen=True)
@@ -110,11 +110,11 @@ class FailTaskRequest:
     reason: str
 
 
-class coordinatorService:
+class CoordinatorService:
     def __init__(
         self,
         *,
-        store: coordinatorStore,
+        store: CoordinatorStore,
         batch_coordinator: RollingBatchcoordinator | None = None,
         scheduler: BatchflowScheduler | None = None,
         maintainer_interval_seconds: float = 0.01,
