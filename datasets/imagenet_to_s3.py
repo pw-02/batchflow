@@ -89,8 +89,8 @@ def main():
 
     os.makedirs(args.output_dir, exist_ok=True)
 
-    extract_train(args.train_tar, args.output_dir)
-    # prepare_val(args.val_tar, args.output_dir, args.val_map)
+    # extract_train(args.train_tar, args.output_dir)
+    prepare_val(args.val_tar, args.output_dir, args.val_map)
 
     # upload_to_s3(args.output_dir, args.s3_bucket, args.s3_prefix)
 
