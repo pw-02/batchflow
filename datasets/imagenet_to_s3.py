@@ -35,7 +35,6 @@ def extract_train(train_tar, out_dir):
 
     shutil.rmtree(tmp_dir)
 
-
 def prepare_val(val_tar, out_dir, val_map_file):
     tmp_dir = os.path.join(out_dir, "val_raw")
     extract_tar(val_tar, tmp_dir)
@@ -43,20 +42,29 @@ def prepare_val(val_tar, out_dir, val_map_file):
     val_out = os.path.join(out_dir, "val")
     os.makedirs(val_out, exist_ok=True)
 
-    # Load mapping (image → class)
+    # Each line is the synset label for:
+    # ILSVRC2012_val_00000001.JPEG, ..., ILSVRC2012_val_00050000.JPEG
     with open(val_map_file) as f:
-        lines = [line.strip().split() for line in f]
+        synsets = [line.strip() for line in f if line.strip()]
 
-    for filename, synset in lines:
+    print("Processing validation set...")
+
+    for idx, synset in enumerate(synsets, start=1):
+        filename = f"ILSVRC2012_val_{idx:08d}.JPEG"
+
         src = os.path.join(tmp_dir, filename)
         dst_dir = os.path.join(val_out, synset)
+        dst = os.path.join(dst_dir, filename)
+
         os.makedirs(dst_dir, exist_ok=True)
 
-        if os.path.exists(src):
-            shutil.move(src, os.path.join(dst_dir, filename))
+        if not os.path.exists(src):
+            print(f"Warning: missing {filename}")
+            continue
+
+        shutil.move(src, dst)
 
     shutil.rmtree(tmp_dir)
-
 
 def upload_to_s3(local_dir, bucket, prefix, workers=8):
     s3 = boto3.client("s3")
