@@ -82,7 +82,7 @@ def main():
     parser.add_argument("--val_tar", required=True)
     parser.add_argument("--val_map", required=True,
                         help="File mapping val images to synsets")
-    parser.add_argument("--output_dir", default="./imagenet_imagefolder")
+    parser.add_argument("--output_dir", default="./imagenet")
     parser.add_argument("--s3_bucket", required=True)
     parser.add_argument("--s3_prefix", default="imagenet")
     args = parser.parse_args()
@@ -90,9 +90,9 @@ def main():
     os.makedirs(args.output_dir, exist_ok=True)
 
     extract_train(args.train_tar, args.output_dir)
-    prepare_val(args.val_tar, args.output_dir, args.val_map)
+    # prepare_val(args.val_tar, args.output_dir, args.val_map)
 
-    upload_to_s3(args.output_dir, args.s3_bucket, args.s3_prefix)
+    # upload_to_s3(args.output_dir, args.s3_bucket, args.s3_prefix)
 
     print("Done!")
 

@@ -26,6 +26,7 @@ python imagenet_to_s3.py \
   --s3_bucket <bucket> \
   --s3_prefix imagenet-1k
 ```
+---
 
 
 ### COCO (Retrieval / Karpathy Split)
@@ -49,7 +50,6 @@ Download the Karpathy split annotations used for retrieval tasks:
 wget https://storage.googleapis.com/sfr-pcl-data-research/ALBEF/data.tar.gz
 tar -xvzf data.tar.gz
 ```
-
 ---
 
 #### 2. Expected structure
@@ -59,5 +59,15 @@ coco/
   val2014/
   dataset_coco.json
 ```
-
 ---
+
+#### 3. Upload to S3
+```bash
+pip install boto3
+aws configure
+
+python upload_folder_to_s3.py \
+  --local_dir ./coco \
+  --s3_bucket <bucket> \
+  --s3_prefix coco
+```
