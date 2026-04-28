@@ -1,6 +1,19 @@
 name: single_job_simulated
-
 results_dir: results
+
+# BatchFlow client behavior for this workload.
+batchflow_client:
+  prefetch_batches: 4
+  request_poll_interval_seconds: 0.05
+  fetch_timeout_seconds: 30.0
+  coordinator_timeout_seconds: 5.0
+  queue_get_timeout_seconds: 0.5
+  pin_memory: true
+  
+# PyTorch DataLoader behavior for this workload.
+pytorch:
+  num_workers: 4
+  persistent_workers: true
 
 job_defaults:
   dataset_name: cifar10

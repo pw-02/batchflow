@@ -173,7 +173,7 @@ class ExperimentReporter:
         )
 
     def save_resolved_config(self) -> None:
-        config_path = self.workload_dir / "resolved_config.yaml"
+        config_path = self.workload_dir / "exp_config.yaml"
         OmegaConf.save(config=self.cfg, f=str(config_path), resolve=True)
 
     def _base_meta(self, *, num_jobs: int) -> dict[str, Any]:

@@ -1,0 +1,4 @@
+name: batchflow
+
+client:
+  coordinator_addr: 127.0.0.1:50051

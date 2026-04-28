@@ -12,15 +12,12 @@ from omegaconf import DictConfig, OmegaConf
 from experiments.common.reporting import ExperimentReporter
 from experiments.config.types import (
     BatchflowClientConfig,
-    BatchflowDeploymentConfig,
-    BatchflowSystemConfig,
     JobConfig,
-    CoordinatorEndpointConfig,
     PytorchSystemConfig,
-    WorkerNodeConfig,
 )
 from experiments.runners.batchflow_runner import run_batchflow_jobs
 from experiments.runners.pytorch_runner import run_pytorch_jobs
+
 
 logging.basicConfig(
     level=logging.INFO,
@@ -33,32 +30,31 @@ LOGGER = logging.getLogger("experiments.run_experiment")
 def _to_plain_dict(cfg: DictConfig | dict[str, Any] | None) -> dict[str, Any]:
     if cfg is None:
         return {}
+
     if isinstance(cfg, DictConfig):
         return OmegaConf.to_container(cfg, resolve=True)  # type: ignore[return-value]
+
     return dict(cfg)
 
 
-def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    out = dict(base)
-    for key, value in override.items():
-        if key in out and isinstance(out[key], dict) and isinstance(value, dict):
-            out[key] = _deep_merge(out[key], value)
-        else:
-            out[key] = value
-    return out
-
-
-def _build_batchflow_client(cfg: dict[str, Any] | None) -> BatchflowClientConfig | None:
-    if cfg is None:
-        return None
+def _build_batchflow_client_config(cfg: DictConfig) -> BatchflowClientConfig:
+    system_client = _to_plain_dict(cfg.system.get("client"))
+    workload_client = _to_plain_dict(cfg.workload.get("batchflow_client"))
 
     return BatchflowClientConfig(
-        prefetch_batches=int(cfg["prefetch_batches"]),
-        request_poll_interval_seconds=float(cfg["request_poll_interval_seconds"]),
-        fetch_timeout_seconds=float(cfg["fetch_timeout_seconds"]),
-        coordinator_timeout_seconds=float(cfg["coordinator_timeout_seconds"]),
-        queue_get_timeout_seconds=float(cfg["queue_get_timeout_seconds"]),
-        pin_memory=bool(cfg["pin_memory"]),
+        **{
+            **system_client,
+            **workload_client,
+        }
+    )
+
+
+def _build_pytorch_config(cfg: DictConfig) -> PytorchSystemConfig:
+    workload_pytorch = _to_plain_dict(cfg.workload.get("pytorch"))
+
+    return PytorchSystemConfig(
+        name="pytorch",
+        **workload_pytorch,
     )
 
 
@@ -81,97 +77,78 @@ def _build_job(cfg: dict[str, Any]) -> JobConfig:
         drop_last=bool(cfg.get("drop_last", False)),
         device=str(cfg.get("device", "auto")),
         use_amp=cfg.get("use_amp"),
-        simulated_processing_delay_ms=float(cfg.get("simulated_processing_delay_ms", 0.0) or 0.0),
-        simulated_compute_time_s=float(cfg.get("simulated_compute_time_s", 0.0) or 0.0),
-        batchflow_client=_build_batchflow_client(cfg.get("batchflow_client")),
+        simulated_processing_delay_ms=float(
+            cfg.get("simulated_processing_delay_ms", 0.0) or 0.0
+        ),
+        simulated_compute_time_s=float(
+            cfg.get("simulated_compute_time_s", 0.0) or 0.0
+        ),
     )
 
 
 def _build_jobs(cfg: DictConfig) -> tuple[JobConfig, ...]:
-    defaults_dict = _to_plain_dict(cfg.workload.get("job_defaults"))
-    jobs: list[JobConfig] = []
+    job_defaults = _to_plain_dict(cfg.workload.get("job_defaults"))
 
-    for job_cfg in cfg.workload.jobs:
-        job_dict = _to_plain_dict(job_cfg)
-        merged = _deep_merge(defaults_dict, job_dict)
-        jobs.append(_build_job(merged))
+    jobs = tuple(
+        _build_job(
+            {
+                **job_defaults,
+                **_to_plain_dict(job_cfg),
+            }
+        )
+        for job_cfg in cfg.workload.jobs
+    )
 
     if not jobs:
         raise ValueError("workload must contain at least one job")
 
-    return tuple(jobs)
+    return jobs
 
 
-def _build_system(cfg: DictConfig) -> tuple[str, Any]:
-    system_name = str(cfg.system.name)
+def _write_results(
+    *,
+    reporter: ExperimentReporter,
+    result,
+) -> None:
+    if len(result.per_job_results) == 1:
+        job_name, job_result = next(iter(result.per_job_results.items()))
 
-    if system_name == "pytorch":
-        return system_name, PytorchSystemConfig(
-            name="pytorch",
-            num_workers=int(cfg.system.num_workers),
-            persistent_workers=bool(cfg.system.persistent_workers),
+        reporter.write_single_job_run(
+            job_name=job_name,
+            step_rows=job_result.step_rows,
+            summary_row=job_result.summary_row,
+        )
+        return
+
+    per_job_payload: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+    aggregate_samples_per_sec = 0.0
+    aggregate_batches_per_sec = 0.0
+
+    for job_name, job_result in result.per_job_results.items():
+        per_job_payload[job_name] = (
+            job_result.step_rows,
+            job_result.summary_row,
         )
 
-    if system_name == "batchflow":
-        return system_name, BatchflowSystemConfig(
-            name="batchflow",
-            coordinator_grpc_max_workers=int(cfg.system.coordinator_grpc_max_workers),
-            coordinator_lookahead_default=int(cfg.system.coordinator_lookahead_default),
-            scheduler_mode=str(cfg.system.scheduler_mode),
-            scheduler_candidate_window_size=int(cfg.system.scheduler_candidate_window_size),
-            scheduler_reuse_threshold=float(cfg.system.scheduler_reuse_threshold),
-            scheduler_cache_cost_threshold=float(cfg.system.scheduler_cache_cost_threshold),
-            scheduler_target_ready_batches=int(cfg.system.scheduler_target_ready_batches),
-            scheduling_trainer_bottleneck_weight=float(cfg.system.scheduling_trainer_bottleneck_weight),
-            worker_count=int(cfg.system.worker_count),
-            worker_s3_fetch_threads=int(cfg.system.worker_s3_fetch_threads),
-            worker_decode_threads=int(cfg.system.worker_decode_threads),
-            worker_poll_interval_seconds=float(cfg.system.worker_poll_interval_seconds),
-            worker_transient_storage=str(cfg.system.worker_transient_storage),
+        aggregate_samples_per_sec += float(
+            job_result.summary_row.get("samples_per_sec", 0.0) or 0.0
+        )
+        aggregate_batches_per_sec += float(
+            job_result.summary_row.get("batches_per_sec", 0.0) or 0.0
         )
 
-    raise ValueError(f"unsupported system.name={system_name!r}")
+    aggregate_summary = {
+        "aggregate_samples_per_sec": aggregate_samples_per_sec,
+        "aggregate_batches_per_sec": aggregate_batches_per_sec,
+        "mean_samples_per_sec_per_job": aggregate_samples_per_sec
+        / max(1, len(per_job_payload)),
+        "mean_batches_per_sec_per_job": aggregate_batches_per_sec
+        / max(1, len(per_job_payload)),
+    }
 
-
-def _build_deployment(cfg: DictConfig) -> BatchflowDeploymentConfig:
-    coordinator_cfg = cfg.deployment.coordinator
-
-    worker_nodes: list[WorkerNodeConfig] = []
-    for node_cfg in cfg.deployment.worker_nodes:
-        worker_nodes.append(
-            WorkerNodeConfig(
-                name=str(node_cfg.name),
-                host=str(node_cfg.host),
-                worker_count=int(node_cfg.worker_count),
-                worker_port_start=int(node_cfg.worker_port_start),
-                cache_dir=str(node_cfg.cache_dir),
-                launch_mode=str(node_cfg.launch_mode),
-                ssh_user=node_cfg.get("ssh_user"),
-                ssh_port=int(node_cfg.get("ssh_port", 22)),
-                ssh_key_path=node_cfg.get("ssh_key_path"),
-                slurm_partition=node_cfg.get("slurm_partition"),
-                slurm_account=node_cfg.get("slurm_account"),
-                slurm_time_limit=node_cfg.get("slurm_time_limit"),
-                k8s_namespace=node_cfg.get("k8s_namespace"),
-                k8s_image=node_cfg.get("k8s_image"),
-                extra_env=_to_plain_dict(node_cfg.get("extra_env")),
-            )
-        )
-
-    return BatchflowDeploymentConfig(
-        mode=str(cfg.deployment.mode),
-        coordinator=CoordinatorEndpointConfig(
-            host=str(coordinator_cfg.host),
-            port=int(coordinator_cfg.port),
-        ),
-        coordinator_launch_mode=str(cfg.deployment.coordinator_launch_mode),
-        coordinator_work_dir=str(cfg.deployment.coordinator_work_dir),
-        coordinator_log_dir=str(cfg.deployment.coordinator_log_dir),
-        remote_launcher=str(cfg.deployment.remote_launcher),
-        worker_nodes=worker_nodes,
-        startup_timeout_seconds=float(cfg.deployment.startup_timeout_seconds),
-        shutdown_timeout_seconds=float(cfg.deployment.shutdown_timeout_seconds),
-        verify_connectivity=bool(cfg.deployment.verify_connectivity),
+    reporter.write_multi_job_run(
+        per_job_results=per_job_payload,
+        aggregate_summary=aggregate_summary,
     )
 
 
@@ -179,14 +156,8 @@ def _build_deployment(cfg: DictConfig) -> BatchflowDeploymentConfig:
 def main(cfg: DictConfig) -> None:
     mp.freeze_support()
 
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
-
     jobs = _build_jobs(cfg)
-    system_name, system = _build_system(cfg)
-    deployment = _build_deployment(cfg) if system_name == "batchflow" else None
+    system_name = str(cfg.system.name)
 
     workload_name = str(cfg.workload.name)
     run_id = f"run_{time.strftime('%Y%m%d_%H%M%S')}"
@@ -212,53 +183,29 @@ def main(cfg: DictConfig) -> None:
     if system_name == "pytorch":
         result = run_pytorch_jobs(
             job_configs=jobs,
-            pytorch_config=system,
+            pytorch_config=_build_pytorch_config(cfg),
             run_name=workload_name,
         )
+
     elif system_name == "batchflow":
         result = run_batchflow_jobs(
             job_configs=jobs,
-            batchflow_config=system,
-            deployment_config=deployment,
+            batchflow_client_config=_build_batchflow_client_config(cfg),
             run_name=workload_name,
         )
+
     else:
-        raise ValueError(f"unsupported system_name={system_name!r}")
+        raise ValueError(f"unsupported system.name={system_name!r}")
 
-    if len(jobs) == 1:
-        job_name, job_result = next(iter(result.per_job_results.items()))
-        reporter.write_single_job_run(
-            job_name=job_name,
-            step_rows=job_result.step_rows,
-            summary_row=job_result.summary_row,
-        )
-    else:
-        per_job_payload: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
-        aggregate_samples_per_sec = 0.0
-        aggregate_batches_per_sec = 0.0
+    _write_results(
+        reporter=reporter,
+        result=result,
+    )
 
-        for job_name, job_result in result.per_job_results.items():
-            per_job_payload[job_name] = (
-                job_result.step_rows,
-                job_result.summary_row,
-            )
-
-            aggregate_samples_per_sec += float(job_result.summary_row.get("samples_per_sec", 0.0) or 0.0)
-            aggregate_batches_per_sec += float(job_result.summary_row.get("batches_per_sec", 0.0) or 0.0)
-
-        aggregate_summary = {
-            "aggregate_samples_per_sec": aggregate_samples_per_sec,
-            "aggregate_batches_per_sec": aggregate_batches_per_sec,
-            "mean_samples_per_sec_per_job": aggregate_samples_per_sec / max(1, len(per_job_payload)),
-            "mean_batches_per_sec_per_job": aggregate_batches_per_sec / max(1, len(per_job_payload)),
-        }
-
-        reporter.write_multi_job_run(
-            per_job_results=per_job_payload,
-            aggregate_summary=aggregate_summary,
-        )
-
-    LOGGER.info("all experiments complete. results in %s", reporter.workload_dir.resolve())
+    LOGGER.info(
+        "all experiments complete. results in %s",
+        reporter.workload_dir.resolve(),
+    )
 
 
 if __name__ == "__main__":

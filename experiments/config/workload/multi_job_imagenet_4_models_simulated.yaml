@@ -1,37 +1,38 @@
 name: imagenet_4_models_single_node_simulated
 results_dir: results
-job_launch_mode: process
 
-defaults:
+# Shared configuration applied to all jobs below.
+# Any field can be overridden per-job.
+job_defaults:
+  # Dataset configuration
   dataset_name: imagenet1k-sdl
   dataset_version: v1
   dataset_uri: s3://imagenet1k-sdl
   split: train
   region_name: us-west-2
+
+  # Training configuration
   batch_size: 128
   num_steps: 200
   warmup_steps: 10
   learning_rate: 0.001
   shuffle: true
   drop_last: false
-  device: cpu
-  use_amp: null
-  simulated_processing_delay_ms: 0.0
-  
-  batchflow_client:
-    prefetch_batches: 16
-    request_poll_interval_seconds: 0.05
-    fetch_timeout_seconds: 30.0
-    coordinator_timeout_seconds: 50.0
-    queue_get_timeout_seconds: 0.5
-    pin_memory: false
 
+  # Device configuration
+  device: cpu          # use "cuda" or "auto" for GPU
+  use_amp: null        # set to true to enable mixed precision
+
+  # Simulation controls (used for controlled performance experiments)
+  simulated_processing_delay_ms: 0.0  # artificial data loading delay
+
+# Each entry defines a separate training job.
 jobs:
   - name: resnet18
     model_name: resnet18
     transform_name: imagenet_train
     seed: 123
-    simulated_compute_time_s: 0.012
+    simulated_compute_time_s: 0.012   # simulated model compute time per step
 
   - name: mobilenet_v3_small
     model_name: mobilenet_v3_small

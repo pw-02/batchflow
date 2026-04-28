@@ -1,6 +1,16 @@
 name: imagenet_resnet18
 results_dir: results
-job_launch_mode: process
+
+# BatchFlow client settings for this workload.
+# These control how trainers request, prefetch, and fetch batches
+# from an already-running BatchFlow coordinator.
+batchflow_client:
+  prefetch_batches: 2
+  request_poll_interval_seconds: 0.05
+  fetch_timeout_seconds: 30.0
+  coordinator_timeout_seconds: 50.0
+  queue_get_timeout_seconds: 0.5
+  pin_memory: true
 
 jobs:
   - name: resnet18
@@ -22,11 +32,3 @@ jobs:
     use_amp: null
     simulated_processing_delay_ms: 0.0
     simulated_compute_time_s: 0.0
-    
-    batchflow_client:
-      prefetch_batches: 2
-      request_poll_interval_seconds: 0.05
-      fetch_timeout_seconds: 30.0
-      coordinator_timeout_seconds: 50.0
-      queue_get_timeout_seconds: 0.5
-      pin_memory: true

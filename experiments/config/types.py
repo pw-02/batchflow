@@ -12,12 +12,13 @@ DeploymentMode = Literal["local_embedded", "external_existing", "remote_managed"
 
 @dataclass
 class BatchflowClientConfig:
+    coordinator_addr: str = "127.0.0.1:50051"
     prefetch_batches: int = 2
     request_poll_interval_seconds: float = 0.05
     fetch_timeout_seconds: float = 30.0
     coordinator_timeout_seconds: float = 50.0
     queue_get_timeout_seconds: float = 0.5
-    pin_memory: bool = True if torch.cuda.is_available() else False
+    pin_memory: bool = field(default_factory=lambda: torch.cuda.is_available())
 
 
 @dataclass
@@ -46,8 +47,6 @@ class JobConfig:
 
     simulated_processing_delay_ms: float = 0.0
     simulated_compute_time_s: float = 0.0
-
-    batchflow_client: BatchflowClientConfig | None = None
 
 
 @dataclass
