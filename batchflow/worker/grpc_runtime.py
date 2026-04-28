@@ -389,6 +389,7 @@ class WorkerRuntime:
         self,
         spec: batchflow_pb2.BatchSpec,
     ) -> tuple[bytes, str]:
+        
         if self.config.enable_simulated_delay and self.config.records_per_second > 0:
             simulated_delay = len(spec.ordered_samples) / self.config.records_per_second
             time.sleep(simulated_delay)
@@ -403,12 +404,21 @@ class WorkerRuntime:
             and meta.get("format") == "image"
             for sample, meta in zip(spec.ordered_samples, sample_metas)
         )
+        all_memory_demo = all(
+            str(sample.source_uri).startswith("memory://")
+            for sample in spec.ordered_samples
+        )
 
         if all_image_s3:
             return self._materialize_image_batch_binary(spec, sample_metas), "torch_image_batch_v1"
-        else:
-            raise NotImplementedError("only image batches from S3 are supported in this worker")
 
+        if all_memory_demo:
+            return self._materialize_demo_json_batch(spec), "json_demo_batch_v1"
+
+        raise NotImplementedError("only image batches from S3 or memory:// demo batches are supported in this worker")
+    
+    
+    
     def _fetch_one_sample(
         self,
         sample: batchflow_pb2.SampleRef,
@@ -570,7 +580,28 @@ class WorkerRuntime:
         buf = io.BytesIO()
         torch.save(batch_payload, buf)
         return buf.getvalue()
+    
+    
+    def _materialize_demo_json_batch(
+        self,
+        spec: batchflow_pb2.BatchSpec,
+    ) -> bytes:
+        rows = []
+        
+        for sample in spec.ordered_samples:
+            rows.append(
+                {
+                    "sample_id": sample.sample_id,
+                    "source_uri": sample.source_uri,
+                    "batch_id": spec.batch_id,
+                    "batch_index": int(spec.batch_index),
+                    "job_id": spec.job_id,
+                    "epoch": int(spec.epoch),
+                    "rank": int(spec.rank),
+                }
+            )
 
+        return json.dumps(rows, separators=(",", ":")).encode("utf-8")
 
 def _storage_class_proto_to_model(value: int):
     if value == batchflow_pb2.STORAGE_CLASS_REUSABLE:

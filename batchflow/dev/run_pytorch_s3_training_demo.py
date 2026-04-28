@@ -1,3 +1,13 @@
+"""
+PyTorch training demo for BatchFlow.
+
+- Spins up a local coordinator
+- Registers an S3 image-folder manifest
+- Starts local gRPC workers
+- Trains a tiny PyTorch model through BatchFlowIterableDataset
+- Logs throughput and timing metrics
+"""
+
 from __future__ import annotations
 
 import logging
@@ -8,44 +18,62 @@ from pathlib import Path
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
+
 from batchflow.common.utils import CsvLogger, SmoothedMeter
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
-from batchflow.coordinator.manifest_builder import build_demo_manifest
 from batchflow.coordinator.grpc_service import serve_grpc
+from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.coordinator.service import coordinatorService
-from batchflow.coordinator.store import coordinatorStore
-from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
+from batchflow.coordinator.service import CoordinatorService
+from batchflow.coordinator.store import CoordinatorStore
+from batchflow.config.config_types import WorkerRuntimeConfig
+from batchflow.trainer.pytorch_dataset import (
+    BatchFlowIterableDataset,
+    BatchFlowTorchConfig,
+)
 from batchflow.worker.grpc_runtime import make_worker
 
 
-LOGGER = logging.getLogger("batchflow.demo")
+LOGGER = logging.getLogger("batchflow.dev.pytorch_training_demo")
 
-class TinyModel(nn.Module):
-    def __init__(self) -> None:
+
+class TinyImageModel(nn.Module):
+    def __init__(self, num_classes: int = 1000) -> None:
         super().__init__()
+
         self.net = nn.Sequential(
-            nn.Linear(2, 16),
+            nn.Conv2d(3, 16, kernel_size=3, stride=2, padding=1),
             nn.ReLU(),
-            nn.Linear(16, 3),
+            nn.Conv2d(16, 32, kernel_size=3, stride=2, padding=1),
+            nn.ReLU(),
+            nn.AdaptiveAvgPool2d((1, 1)),
+            nn.Flatten(),
+            nn.Linear(32, num_classes),
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x)
 
+
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s [%(name)s] %(message)s",)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
 
     coordinator_addr = "127.0.0.1:50051"
     run_id = time.strftime("%Y%m%d_%H%M%S")
+
     warmup_steps = 2
     max_steps = 10
-    # -------------------------------------------------------------------------
-    # Start coordinator
-    # -------------------------------------------------------------------------
+    total_steps = warmup_steps + max_steps
 
-    store = coordinatorStore()
-    batch_coordinator = BatchCoordinator(lookahead_default=16)
+    store = CoordinatorStore()
+
+    batch_coordinator = BatchCoordinator(
+        default_lookahead=16,
+    )
+
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             candidate_window_size=8,
@@ -54,27 +82,30 @@ def main() -> None:
             target_ready_batches=4,
         )
     )
-    coordinator_service = coordinatorService(
+
+    coordinator_service = CoordinatorService(
         store=store,
         batch_coordinator=batch_coordinator,
         scheduler=scheduler,
     )
 
-    manifest = build_demo_manifest(
-        dataset_id="demo-dataset",
+    manifest = build_s3_imagefolder_manifest(
+        dataset_id="cifar10-s3",
         dataset_version="v1",
-        num_shards=8,
-        records_per_shard=16,
-        source_prefix="memory://demo",
+        prefix_uri="s3://sdl-cifar10",
+        split="train",
+        region_name="us-west-2",
     )
     coordinator_service.register_dataset(manifest)
 
-    server = serve_grpc(coordinator_service, host="127.0.0.1", port=50051)
-    LOGGER.info("coordinator gRPC server started at %s", coordinator_addr)
+    num_classes = int(manifest.metadata.get("num_classes", 1000))
 
-    # -------------------------------------------------------------------------
-    # Start workers
-    # -------------------------------------------------------------------------
+    server = serve_grpc(
+        coordinator_service,
+        host="127.0.0.1",
+        port=50051,
+    )
+    LOGGER.info("coordinator gRPC server started at %s", coordinator_addr)
 
     cache_root = Path("tmp") / f"batchflow_torch_demo_cache_{run_id}"
     if cache_root.exists():
@@ -83,18 +114,22 @@ def main() -> None:
 
     workers = [
         make_worker(
-            coordinator_addr=coordinator_addr,
-            cache_root=str(cache_root),
-            worker_id="worker-a",
-            fetch_host="127.0.0.1",
-            fetch_port=60061,
+            config=WorkerRuntimeConfig(
+                worker_id="worker-a",
+                coordinator_addr=coordinator_addr,
+                fetch_host="127.0.0.1",
+                fetch_port=60061,
+            ),
+            cache_root=str(cache_root / "worker-a"),
         ),
         make_worker(
-            coordinator_addr=coordinator_addr,
-            cache_root=str(cache_root),
-            worker_id="worker-b",
-            fetch_host="127.0.0.1",
-            fetch_port=60062,
+            config=WorkerRuntimeConfig(
+                worker_id="worker-b",
+                coordinator_addr=coordinator_addr,
+                fetch_host="127.0.0.1",
+                fetch_port=60062,
+            ),
+            cache_root=str(cache_root / "worker-b"),
         ),
     ]
 
@@ -103,28 +138,24 @@ def main() -> None:
 
     time.sleep(0.5)
 
-    # -------------------------------------------------------------------------
-    # PyTorch integration
-    # -------------------------------------------------------------------------
-
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
             coordinator_addr=coordinator_addr,
             job_id="",
-            dataset_id="demo-dataset",
+            dataset_id="cifar10-s3",
             dataset_version="v1",
-            pipeline_id="demo-pipeline",
+            pipeline_id="imagefolder-s3-pipeline",
             pipeline_version="v1",
             epoch=0,
             rank=0,
             world_size=1,
-            batch_size=4,
+            batch_size=1,
+            drop_last=False,
+            shuffle=True,
+            seed=123,
             lookahead_batches=16,
             request_poll_interval_seconds=0.05,
-            coordinator_timeout_seconds=5.0,
-            fetch_timeout_seconds=5.0,
-            prefetch_batches=4,
-            queue_get_timeout_seconds=0.5,
+            fetch_timeout_seconds=30.0,
         )
     )
 
@@ -134,56 +165,45 @@ def main() -> None:
         num_workers=0,
     )
 
-    # -------------------------------------------------------------------------
-    # Model / optimizer
-    # -------------------------------------------------------------------------
-
-    model = TinyModel()
+    model = TinyImageModel(num_classes=num_classes)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
     criterion = nn.CrossEntropyLoss()
-
-    # -------------------------------------------------------------------------
-    # Metrics
-    # -------------------------------------------------------------------------
 
     data_time_meter = SmoothedMeter(window_size=20)
     compute_time_meter = SmoothedMeter(window_size=20)
     step_time_meter = SmoothedMeter(window_size=20)
     throughput_meter = SmoothedMeter(window_size=20)
 
-    metrics_path = Path("artifacts") / f"metrics_{run_id}.csv"
+    metrics_path = Path("demo_results") / f"metrics_{run_id}.csv"
     csv_logger = CsvLogger(metrics_path)
+
     LOGGER.info("writing trainer metrics to %s", metrics_path.resolve())
 
-    # -------------------------------------------------------------------------
-    # Training loop
-    # -------------------------------------------------------------------------
+    loader_iter = None
 
     try:
         model.train()
         loader_iter = iter(loader)
-        step = 0
 
-        while True:
+        for step in range(total_steps):
             step_start = time.perf_counter()
 
             data_start = time.perf_counter()
+
             try:
                 batch = next(loader_iter)
             except StopIteration:
                 break
+
             data_time_sec = time.perf_counter() - data_start
+
+            images = batch["image"]
+            labels = batch["label"]
 
             compute_start = time.perf_counter()
 
-            x = torch.stack(
-                [batch["x"].float(), batch["x2"].float()],
-                dim=1,
-            )
-            y = batch["label"].long()
-
-            logits = model(x)
-            loss = criterion(logits, y)
+            logits = model(images)
+            loss = criterion(logits, labels)
 
             optimizer.zero_grad()
             loss.backward()
@@ -192,8 +212,8 @@ def main() -> None:
             compute_time_sec = time.perf_counter() - compute_start
             step_time_sec = time.perf_counter() - step_start
 
-            batch_size = int(x.shape[0])
-            samples_per_sec = batch_size / max(step_time_sec, 1e-12)
+            current_batch_size = int(images.shape[0])
+            samples_per_sec = current_batch_size / max(step_time_sec, 1e-12)
             current_lr = float(optimizer.param_groups[0]["lr"])
             is_warmup = step < warmup_steps
 
@@ -204,14 +224,15 @@ def main() -> None:
 
             LOGGER.info(
                 (
-                    "step=%s batch_index=%s batch_size=%s warmup=%s "
+                    "step=%s batch_size=%s warmup=%s "
                     "loss=%.4f lr=%.6f "
-                    "data_time=%.4fs compute_time=%.4fs step_time=%.4fs samples_per_sec=%.2f "
-                    "avg_data_time=%.4fs avg_compute_time=%.4fs avg_step_time=%.4fs avg_samples_per_sec=%.2f"
+                    "data_time=%.4fs compute_time=%.4fs "
+                    "step_time=%.4fs samples_per_sec=%.2f "
+                    "avg_data_time=%.4fs avg_compute_time=%.4fs "
+                    "avg_step_time=%.4fs avg_samples_per_sec=%.2f"
                 ),
                 step,
-                batch["batch_index"],
-                batch_size,
+                current_batch_size,
                 is_warmup,
                 float(loss.item()),
                 current_lr,
@@ -232,10 +253,7 @@ def main() -> None:
                     "step": step,
                     "warmup": int(is_warmup),
                     "epoch": 0,
-                    "batch_index": int(batch["batch_index"]),
-                    "batch_id": str(batch.get("batch_id", "")),
-                    "job_id": str(batch.get("job_id", "")),
-                    "batch_size": batch_size,
+                    "batch_size": current_batch_size,
                     "loss": float(loss.item()),
                     "lr": current_lr,
                     "data_time_sec": data_time_sec,
@@ -252,19 +270,13 @@ def main() -> None:
             if step > 0 and step % 10 == 0:
                 csv_logger.flush()
 
-            step += 1
-            if step >= max_steps:
-                break
-
         csv_logger.flush()
 
-        # ---------------------------------------------------------------------
-        # coordinator-side summary metrics
-        # ---------------------------------------------------------------------
-
         LOGGER.info("coordinator-side metrics summary:")
+
         for job in store.list_jobs():
             metrics = store.get_job_metrics(job.job_id)
+
             LOGGER.info(
                 (
                     "job_id=%s status=%s "
@@ -284,12 +296,14 @@ def main() -> None:
         LOGGER.info("cache_root=%s", cache_root.resolve())
 
     finally:
-        close_fn = getattr(loader_iter, "close", None)
-        if callable(close_fn):
-            close_fn()
         csv_logger.close()
+
+        if loader_iter is not None:
+            del loader_iter
+
         for worker in workers:
             worker.stop()
+
         server.stop(0)
 
 

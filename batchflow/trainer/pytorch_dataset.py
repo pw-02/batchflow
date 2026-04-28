@@ -334,6 +334,10 @@ def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def pin_memory_batch(obj: Any) -> Any:
+    #only pin ig gpu is available; otherwise just return the original batch
+    if not torch.cuda.is_available():
+        return obj
+
     if torch.is_tensor(obj):
         return obj.pin_memory()
     if isinstance(obj, dict):

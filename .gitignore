@@ -15,3 +15,5 @@ backup/
 figures
 useful.txt
 worker_cache
+batchflow\dev
+backup
