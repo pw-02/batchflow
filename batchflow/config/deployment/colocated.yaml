@@ -3,18 +3,16 @@ mode: co-located
 coordinator:
   host: 127.0.0.1
   port: 50051
-  work_dir: coordinator_runtime
-  log_dir: coordinator_logs
   grpc_max_workers: 8
   default_lookahead: 32
 
-scheduler:
-  scheduling_strategy: adaptive  # Defines how the scheduler prioritizes and selects batches or tasks.
-  candidate_window_size: 32  # Number of upcoming batches considered when selecting the next batch.
-  reuse_threshold: 1.0  # Cache a batch if at least this many other jobs can reuse it in future.
-  cache_cost_threshold: 8.0  # Cache the batch if its materialization cost exceeds this threshold.
-  target_ready_batches: 16  # Aim to keep this many batches ready ahead of the trainer.
-  trainer_bottleneck_weight: 0.5  # How strongly to prioritize jobs that are bottlenecked on data.
+  scheduler:
+    scheduling_strategy: adaptive  # Defines how the scheduler prioritizes and selects batches or tasks.
+    candidate_window_size: 32  # Number of upcoming batches considered when selecting the next batch.
+    reuse_threshold: 1.0  # Cache a batch if at least this many other jobs can reuse it in future.
+    cache_cost_threshold: 8.0  # Cache the batch if its materialization cost exceeds this threshold.
+    target_ready_batches: 16  # Aim to keep this many batches ready ahead of the trainer.
+    trainer_bottleneck_weight: 0.5  # How strongly to prioritize jobs that are bottlenecked on data.
 
 worker_nodes:
   - name: local-node

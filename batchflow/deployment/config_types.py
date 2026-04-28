@@ -32,13 +32,8 @@ class SchedulerConfig:
 class CoordinatorConfig:
     host: str = "127.0.0.1"
     port: int = 50051
-
-    work_dir: str = "coordinator_runtime"
-    log_dir: str = "coordinator_logs"
-
     grpc_max_workers: int = 8
     default_lookahead: int = 32
-
     scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
 
     @property

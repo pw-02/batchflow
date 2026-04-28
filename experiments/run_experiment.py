@@ -160,7 +160,7 @@ def _build_deployment(cfg: DictConfig) -> BatchflowDeploymentConfig:
 
     return BatchflowDeploymentConfig(
         mode=str(cfg.deployment.mode),
-        coordinator=coordinatorEndpointConfig(
+        coordinator=CoordinatorEndpointConfig(
             host=str(coordinator_cfg.host),
             port=int(coordinator_cfg.port),
         ),
