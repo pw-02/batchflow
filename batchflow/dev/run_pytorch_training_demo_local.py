@@ -1,5 +1,7 @@
 """
 PyTorch demo for BatchFlow using the synthetic demo dataset.
+
+Supports one or more concurrent trainer jobs.
 """
 
 from __future__ import annotations
@@ -7,6 +9,7 @@ from __future__ import annotations
 import argparse
 import logging
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -61,6 +64,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-shuffle", dest="shuffle", action="store_false")
     parser.add_argument("--seed", type=int, default=123)
 
+    parser.add_argument("--num-trainers", type=int, default=2)
+
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--worker-start-port", type=int, default=60061)
 
@@ -75,6 +80,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cache-root", default="")
     parser.add_argument("--results-dir", default="demo_results")
     parser.add_argument("--keep-cache", action="store_true")
+
+    parser.add_argument("--fetch-timeout-seconds", type=float, default=5.0)
+    parser.add_argument("--coordinator-timeout-seconds", type=float, default=5.0)
+    parser.add_argument("--request-poll-interval-seconds", type=float, default=0.05)
+    parser.add_argument("--prefetch-batches", type=int, default=4)
+    parser.add_argument("--queue-get-timeout-seconds", type=float, default=0.5)
 
     return parser.parse_args()
 
@@ -106,12 +117,201 @@ def make_workers(
     return workers
 
 
+def run_trainer(
+    *,
+    trainer_index: int,
+    args: argparse.Namespace,
+    coordinator_addr: str,
+    run_id: str,
+) -> None:
+    trainer_name = f"trainer-{trainer_index}"
+    job_id = f"torch-job-{trainer_index}"
+
+    logger = logging.getLogger(f"batchflow.dev.pytorch_demo_dataset.{trainer_name}")
+
+    dataset = BatchFlowIterableDataset(
+        BatchFlowTorchConfig(
+            coordinator_addr=coordinator_addr,
+            job_id=job_id,
+            dataset_id="demo-dataset",
+            dataset_version="v1",
+            pipeline_id="demo-pipeline",
+            pipeline_version="v1",
+            epoch=0,
+            rank=trainer_index,
+            world_size=args.num_trainers,
+            batch_size=args.batch_size,
+            drop_last=False,
+            shuffle=args.shuffle,
+            seed=args.seed,
+            lookahead_batches=args.lookahead,
+            request_poll_interval_seconds=args.request_poll_interval_seconds,
+            coordinator_timeout_seconds=args.coordinator_timeout_seconds,
+            fetch_timeout_seconds=args.fetch_timeout_seconds,
+            prefetch_batches=args.prefetch_batches,
+            queue_get_timeout_seconds=args.queue_get_timeout_seconds,
+        )
+    )
+
+    loader = DataLoader(
+        dataset,
+        batch_size=None,
+        num_workers=0,
+    )
+
+    model = TinyModel()
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+    criterion = nn.CrossEntropyLoss()
+
+    data_time_meter = SmoothedMeter(window_size=20)
+    compute_time_meter = SmoothedMeter(window_size=20)
+    step_time_meter = SmoothedMeter(window_size=20)
+    throughput_meter = SmoothedMeter(window_size=20)
+
+    metrics_path = (
+        Path(args.results_dir)
+        / f"demo_dataset_metrics_{run_id}"
+    )
+    metrics_path = Path.joinpath(metrics_path, f"{trainer_name}_metrics.csv")
+    # Ensure the parent directory exists before creating the CsvLogger
+    metrics_path.parent.mkdir(parents=True, exist_ok=True)
+    csv_logger = CsvLogger(metrics_path)
+
+    logger.info(
+        "starting trainer=%s job_id=%s metrics_path=%s",
+        trainer_name,
+        job_id,
+        metrics_path.resolve(),
+    )
+
+    loader_iter = None
+
+    try:
+        model.train()
+        loader_iter = iter(loader)
+
+        for step in range(args.max_steps):
+            step_start = time.perf_counter()
+
+            data_start = time.perf_counter()
+            try:
+                batch = next(loader_iter)
+            except StopIteration:
+                break
+            data_time_sec = time.perf_counter() - data_start
+
+            compute_start = time.perf_counter()
+
+            x = torch.stack(
+                [
+                    batch["x"].float(),
+                    batch["x2"].float(),
+                ],
+                dim=1,
+            )
+            y = batch["label"].long()
+
+            logits = model(x)
+            loss = criterion(logits, y)
+
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+            compute_time_sec = time.perf_counter() - compute_start
+            step_time_sec = time.perf_counter() - step_start
+
+            current_batch_size = int(x.shape[0])
+            samples_per_sec = current_batch_size / max(step_time_sec, 1e-12)
+            current_lr = float(optimizer.param_groups[0]["lr"])
+            is_warmup = step < args.warmup_steps
+
+            data_time_meter.update(data_time_sec)
+            compute_time_meter.update(compute_time_sec)
+            step_time_meter.update(step_time_sec)
+            throughput_meter.update(samples_per_sec)
+
+            logger.info(
+                (
+                    "trainer=%s step=%s batch_index=%s batch_size=%s warmup=%s "
+                    "loss=%.4f lr=%.6f "
+                    "data_time=%.4fs compute_time=%.4fs "
+                    "step_time=%.4fs samples_per_sec=%.2f "
+                    "avg_data_time=%.4fs avg_compute_time=%.4fs "
+                    "avg_step_time=%.4fs avg_samples_per_sec=%.2f"
+                ),
+                trainer_name,
+                step,
+                batch["batch_index"],
+                current_batch_size,
+                is_warmup,
+                float(loss.item()),
+                current_lr,
+                data_time_sec,
+                compute_time_sec,
+                step_time_sec,
+                samples_per_sec,
+                data_time_meter.avg,
+                compute_time_meter.avg,
+                step_time_meter.avg,
+                throughput_meter.avg,
+            )
+
+            csv_logger.log(
+                {
+                    "timestamp_unix": time.time(),
+                    "run_id": run_id,
+                    "trainer_index": trainer_index,
+                    "trainer_name": trainer_name,
+                    "job_id": job_id,
+                    "step": step,
+                    "warmup": int(is_warmup),
+                    "epoch": 0,
+                    "rank": trainer_index,
+                    "world_size": args.num_trainers,
+                    "batch_index": int(batch["batch_index"]),
+                    "batch_id": str(batch.get("batch_id", "")),
+                    "batch_size": current_batch_size,
+                    "loss": float(loss.item()),
+                    "lr": current_lr,
+                    "data_time_sec": data_time_sec,
+                    "compute_time_sec": compute_time_sec,
+                    "step_time_sec": step_time_sec,
+                    "samples_per_sec": samples_per_sec,
+                    "avg_data_time_sec": data_time_meter.avg,
+                    "avg_compute_time_sec": compute_time_meter.avg,
+                    "avg_step_time_sec": step_time_meter.avg,
+                    "avg_samples_per_sec": throughput_meter.avg,
+                }
+            )
+
+            if step > 0 and step % 10 == 0:
+                csv_logger.flush()
+
+        if loader_iter is not None:
+            close_fn = getattr(loader_iter, "close", None)
+            if callable(close_fn):
+                close_fn()
+
+        csv_logger.flush()
+        logger.info("trainer=%s finished", trainer_name)
+
+    finally:
+        if loader_iter is not None:
+            close_fn = getattr(loader_iter, "close", None)
+            if callable(close_fn):
+                close_fn()
+            del loader_iter
+
+        csv_logger.close()
+
+
 def main() -> None:
     args = parse_args()
 
     logging.basicConfig(
         level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        format="%(asctime)s %(levelname)s [%(threadName)s] [%(name)s] %(message)s",
     )
 
     coordinator_addr = f"{args.host}:{args.coordinator_port}"
@@ -175,155 +375,41 @@ def main() -> None:
 
     time.sleep(0.5)
 
-    dataset = BatchFlowIterableDataset(
-        BatchFlowTorchConfig(
-            coordinator_addr=coordinator_addr,
-            job_id="",
-            dataset_id="demo-dataset",
-            dataset_version="v1",
-            pipeline_id="demo-pipeline",
-            pipeline_version="v1",
-            epoch=0,
-            rank=0,
-            world_size=1,
-            batch_size=args.batch_size,
-            drop_last=False,
-            shuffle=args.shuffle,
-            seed=args.seed,
-            lookahead_batches=args.lookahead,
-            request_poll_interval_seconds=0.05,
-            coordinator_timeout_seconds=5.0,
-            fetch_timeout_seconds=5.0,
-            prefetch_batches=4,
-            queue_get_timeout_seconds=0.5,
+    trainer_errors: list[BaseException] = []
+    trainer_errors_lock = threading.Lock()
+
+    def _run_trainer_with_error_capture(trainer_index: int) -> None:
+        try:
+            run_trainer(
+                trainer_index=trainer_index,
+                args=args,
+                coordinator_addr=coordinator_addr,
+                run_id=run_id,
+            )
+        except BaseException as exc:
+            LOGGER.exception("trainer-%s failed", trainer_index)
+            with trainer_errors_lock:
+                trainer_errors.append(exc)
+
+    trainer_threads = [
+        threading.Thread(
+            target=_run_trainer_with_error_capture,
+            args=(trainer_index,),
+            name=f"trainer-{trainer_index}",
+            daemon=False,
         )
-    )
-
-    loader = DataLoader(
-        dataset,
-        batch_size=None,
-        num_workers=0,
-    )
-
-    model = TinyModel()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
-    criterion = nn.CrossEntropyLoss()
-
-    data_time_meter = SmoothedMeter(window_size=20)
-    compute_time_meter = SmoothedMeter(window_size=20)
-    step_time_meter = SmoothedMeter(window_size=20)
-    throughput_meter = SmoothedMeter(window_size=20)
-
-    metrics_path = Path(args.results_dir) / f"demo_dataset_metrics_{run_id}.csv"
-    csv_logger = CsvLogger(metrics_path)
-
-    LOGGER.info("writing trainer metrics to %s", metrics_path.resolve())
-
-    loader_iter = None
+        for trainer_index in range(args.num_trainers)
+    ]
 
     try:
-        model.train()
-        loader_iter = iter(loader)
+        for thread in trainer_threads:
+            thread.start()
 
-        for step in range(args.max_steps):
-            step_start = time.perf_counter()
+        for thread in trainer_threads:
+            thread.join()
 
-            data_start = time.perf_counter()
-            try:
-                batch = next(loader_iter)
-            except StopIteration:
-                break
-            data_time_sec = time.perf_counter() - data_start
-
-            compute_start = time.perf_counter()
-
-            x = torch.stack(
-                [
-                    batch["x"].float(),
-                    batch["x2"].float(),
-                ],
-                dim=1,
-            )
-            y = batch["label"].long()
-
-            logits = model(x)
-            loss = criterion(logits, y)
-
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-
-            compute_time_sec = time.perf_counter() - compute_start
-            step_time_sec = time.perf_counter() - step_start
-
-            batch_size = int(x.shape[0])
-            samples_per_sec = batch_size / max(step_time_sec, 1e-12)
-            current_lr = float(optimizer.param_groups[0]["lr"])
-            is_warmup = step < args.warmup_steps
-
-            data_time_meter.update(data_time_sec)
-            compute_time_meter.update(compute_time_sec)
-            step_time_meter.update(step_time_sec)
-            throughput_meter.update(samples_per_sec)
-
-            LOGGER.info(
-                (
-                    "step=%s batch_index=%s batch_size=%s warmup=%s "
-                    "loss=%.4f lr=%.6f "
-                    "data_time=%.4fs compute_time=%.4fs "
-                    "step_time=%.4fs samples_per_sec=%.2f "
-                    "avg_data_time=%.4fs avg_compute_time=%.4fs "
-                    "avg_step_time=%.4fs avg_samples_per_sec=%.2f"
-                ),
-                step,
-                batch["batch_index"],
-                batch_size,
-                is_warmup,
-                float(loss.item()),
-                current_lr,
-                data_time_sec,
-                compute_time_sec,
-                step_time_sec,
-                samples_per_sec,
-                data_time_meter.avg,
-                compute_time_meter.avg,
-                step_time_meter.avg,
-                throughput_meter.avg,
-            )
-
-            csv_logger.log(
-                {
-                    "timestamp_unix": time.time(),
-                    "run_id": run_id,
-                    "step": step,
-                    "warmup": int(is_warmup),
-                    "epoch": 0,
-                    "batch_index": int(batch["batch_index"]),
-                    "batch_id": str(batch.get("batch_id", "")),
-                    "job_id": str(batch.get("job_id", "")),
-                    "batch_size": batch_size,
-                    "loss": float(loss.item()),
-                    "lr": current_lr,
-                    "data_time_sec": data_time_sec,
-                    "compute_time_sec": compute_time_sec,
-                    "step_time_sec": step_time_sec,
-                    "samples_per_sec": samples_per_sec,
-                    "avg_data_time_sec": data_time_meter.avg,
-                    "avg_compute_time_sec": compute_time_meter.avg,
-                    "avg_step_time_sec": step_time_meter.avg,
-                    "avg_samples_per_sec": throughput_meter.avg,
-                }
-            )
-
-            if step > 0 and step % 10 == 0:
-                csv_logger.flush()
-
-        if loader_iter is not None:
-            close_fn = getattr(loader_iter, "close", None)
-            if callable(close_fn):
-                close_fn()
-
-        csv_logger.flush()
+        if trainer_errors:
+            raise RuntimeError(f"{len(trainer_errors)} trainer(s) failed") from trainer_errors[0]
 
         LOGGER.info("coordinator-side metrics summary:")
 
@@ -349,14 +435,6 @@ def main() -> None:
         LOGGER.info("cache_root=%s", cache_root.resolve())
 
     finally:
-        if loader_iter is not None:
-            close_fn = getattr(loader_iter, "close", None)
-            if callable(close_fn):
-                close_fn()
-            del loader_iter
-
-        csv_logger.close()
-
         for worker in workers:
             worker.stop()
 
