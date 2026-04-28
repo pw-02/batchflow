@@ -525,13 +525,13 @@ class _MultiThreadPrefetchWorker:
                     self._task_queue.maxsize,
                 )
                 continue
-
+    
     def _decode_payload(self, payload: bytes, payload_format: str) -> dict[str, Any]:
         if payload_format == "torch_image_batch_v1":
             buf = io.BytesIO(payload)
             return torch.load(buf, map_location="cpu")
 
-        if payload_format == "json_rows_v1":
+        if payload_format in {"json_rows_v1", "json_demo_batch_v1"}:
             decoded = json.loads(payload.decode("utf-8"))
             if not isinstance(decoded, list):
                 raise TypeError(f"expected list payload, got {type(decoded).__name__}")

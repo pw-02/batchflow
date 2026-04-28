@@ -94,7 +94,6 @@ def main() -> None:
         dataset_version="v1",
         prefix_uri="s3://sdl-cifar10",
         split="train",
-        region_name="us-west-2",
     )
     coordinator_service.register_dataset(manifest)
 
@@ -149,7 +148,7 @@ def main() -> None:
             epoch=0,
             rank=0,
             world_size=1,
-            batch_size=1,
+            batch_size=8,
             drop_last=False,
             shuffle=True,
             seed=123,
@@ -305,6 +304,36 @@ def main() -> None:
             worker.stop()
 
         server.stop(0)
+
+import argparse
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+
+    # --- general training ---
+    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--max-steps", type=int, default=10)
+    parser.add_argument("--lookahead", type=int, default=16)
+    parser.add_argument("--shuffle", action="store_true")
+
+    # --- workers ---
+    parser.add_argument("--num-workers", type=int, default=2)
+    parser.add_argument("--worker-start-port", type=int, default=60061)
+
+    # --- scheduler ---
+    parser.add_argument("--reuse-threshold", type=float, default=1.0)
+    parser.add_argument("--cache-cost-threshold", type=float, default=8.0)
+    parser.add_argument("--target-ready-batches", type=int, default=4)
+
+    # --- runtime ---
+    parser.add_argument("--cache-root", type=str, default="tmp/batchflow_cache")
+
+    # --- s3 only ---
+    parser.add_argument("--prefix-uri", type=str, default=None)
+    parser.add_argument("--region", type=str, default="us-west-2")
+
+    return parser.parse_args()
 
 
 if __name__ == "__main__":

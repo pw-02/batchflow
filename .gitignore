@@ -11,9 +11,11 @@ batch_reuse_distances.csv
 tmp
 artifacts
 results
-backup/
 figures
 useful.txt
 worker_cache
 batchflow\dev
 backup
+demo_results
+batchflow/prototype
+batchflow/simulation

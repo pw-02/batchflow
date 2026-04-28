@@ -581,18 +581,27 @@ class WorkerRuntime:
         torch.save(batch_payload, buf)
         return buf.getvalue()
     
-    
     def _materialize_demo_json_batch(
         self,
         spec: batchflow_pb2.BatchSpec,
     ) -> bytes:
         rows = []
-        
+
         for sample in spec.ordered_samples:
+            shard_suffix = int(sample.shard_id.split("-")[-1])
+            x = int(sample.offset) + shard_suffix * 1000
+
             rows.append(
                 {
                     "sample_id": sample.sample_id,
                     "source_uri": sample.source_uri,
+                    "shard_id": sample.shard_id,
+                    "offset": int(sample.offset),
+
+                    "x": x,
+                    "x2": x * 2,
+                    "label": x % 3,
+
                     "batch_id": spec.batch_id,
                     "batch_index": int(spec.batch_index),
                     "job_id": spec.job_id,
