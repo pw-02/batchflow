@@ -55,11 +55,11 @@ class WorkerRuntimeConfig:
     poll_interval_seconds: float = 0.02
     heartbeat_interval_seconds: float = 2.0
 
-    s3_threads: int = 4
-    decode_transform_threads: int = 4
+    s3_fetch_threads: int = 4
+    decode_threads: int = 4
 
-    transient_ttl_seconds: int = 60
-    transient_storage_backend: str = "memory"
+    transient_ttl: int = 60
+    transient_storage: str = "memory"
 
     enable_simulated_delay: bool = False
     records_per_second: float = 0.0
@@ -71,8 +71,8 @@ class WorkerNodeConfig:
     host: str = "127.0.0.1"
 
     worker_count: int = 1
-    fetch_ports_start: int = 60061
-    cache_root_dir: str = "worker_cache"
+    worker_port_start: int = 60061
+    cache_dir: str = "worker_cache"
 
     runtime: WorkerRuntimeConfig = field(default_factory=WorkerRuntimeConfig)
 
@@ -80,7 +80,7 @@ class WorkerNodeConfig:
     ssh_key_path: str | None = None
 
     def worker_port(self, worker_index: int) -> int:
-        return self.fetch_ports_start + worker_index
+        return self.worker_port_start + worker_index
 
 
 @dataclass
@@ -107,7 +107,6 @@ def merge_dataclass(cls: type[T], cfg: DictConfig | dict) -> T:
 def parse_deployment_config(cfg: DictConfig) -> DeploymentConfig:
     return merge_dataclass(DeploymentConfig, cfg.deployment)
 
-
 def make_worker_runtime_config(
     node: WorkerNodeConfig,
     worker_index: int,
@@ -124,10 +123,10 @@ def make_worker_runtime_config(
         fetch_port=node.worker_port(worker_index),
         poll_interval_seconds=base.poll_interval_seconds,
         heartbeat_interval_seconds=base.heartbeat_interval_seconds,
-        s3_threads=base.s3_threads,
-        decode_transform_threads=base.decode_transform_threads,
-        transient_ttl_seconds=base.transient_ttl_seconds,
-        transient_storage_backend=base.transient_storage_backend,
+        s3_fetch_threads=base.s3_fetch_threads,
+        decode_threads=base.decode_threads,
+        transient_ttl=base.transient_ttl,
+        transient_storage=base.transient_storage,
         enable_simulated_delay=base.enable_simulated_delay,
         records_per_second=base.records_per_second,
     )

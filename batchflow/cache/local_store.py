@@ -51,11 +51,11 @@ class LocalCacheStore:
         *,
         root_dir: str | Path,
         worker_id: str,
-        transient_storage_backend: TransientStorageBackend = "disk",
+        transient_storage: TransientStorageBackend = "disk",
     ) -> None:
         self.root_dir = Path(root_dir)
         self.worker_id = worker_id
-        self.transient_storage_backend = transient_storage_backend
+        self.transient_storage = transient_storage
 
         self.worker_root = self.root_dir / worker_id
         self.reusable_root = self.worker_root / "reusable"
@@ -110,17 +110,17 @@ class LocalCacheStore:
         expires_at_ms = _now_ms() + max(0, int(ttl_seconds)) * 1000
 
         with self._lock:
-            if self.transient_storage_backend == "memory":
+            if self.transient_storage == "memory":
                 location = self._memory_location(key)
                 self._transient_payloads[location] = payload
-            elif self.transient_storage_backend == "disk":
+            elif self.transient_storage == "disk":
                 path = self._transient_file_path(key)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(payload)
                 location = str(path)
             else:
                 raise ValueError(
-                    f"unknown transient_storage_backend={self.transient_storage_backend}"
+                    f"unknown transient_storage={self.transient_storage}"
                 )
 
             record = CacheRecord(

@@ -17,8 +17,8 @@ worker_nodes:
   - name: worker-a
     host: worker-a
     worker_count: 4
-    fetch_ports_start: 60061
-    cache_root_dir: /tmp/batchflow_cache
+    worker_port_start: 60061
+    cache_dir: /tmp/batchflow_cache
     launch_mode: ssh
     ssh_user: ubuntu
     ssh_port: 22
@@ -27,8 +27,8 @@ worker_nodes:
   - name: worker-b
     host: worker-b
     worker_count: 4
-    fetch_ports_start: 60161
-    cache_root_dir: /tmp/batchflow_cache
+    worker_port_start: 60161
+    cache_dir: /tmp/batchflow_cache
     launch_mode: ssh
     ssh_user: ubuntu
     ssh_port: 22

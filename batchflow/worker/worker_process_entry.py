@@ -5,7 +5,7 @@ import multiprocessing as mp
 import time
 from dataclasses import dataclass
 
-from batchflow.worker.grpc_runtime import make_default_worker
+from batchflow.worker.grpc_runtime import make_worker
 
 LOGGER = logging.getLogger("batchflow.worker.process_entry")
 
@@ -21,10 +21,10 @@ class WorkerProcessConfig:
     simulated_processing_delay_ms: float
     enable_simulated_delay: bool
     records_per_second: float
-    s3_threads: int
-    decode_transform_threads: int
+    s3_fetch_threads: int
+    decode_threads: int
     poll_interval_seconds: float
-    transient_storage_backend: str
+    transient_storage: str
 
 
 def worker_process_main(
@@ -36,7 +36,7 @@ def worker_process_main(
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
 
-    worker = make_default_worker(
+    worker = make_worker(
         coordinator_addr=cfg.coordinator_addr,
         cache_root=cfg.cache_root,
         worker_id=cfg.worker_id,
@@ -46,10 +46,10 @@ def worker_process_main(
         simulated_processing_delay_ms=cfg.simulated_processing_delay_ms,
         enable_simulated_delay=cfg.enable_simulated_delay,
         records_per_second=cfg.records_per_second,
-        s3_threads=cfg.s3_threads,
-        decode_transform_threads=cfg.decode_transform_threads,
+        s3_fetch_threads=cfg.s3_fetch_threads,
+        decode_threads=cfg.decode_threads,
         poll_interval_seconds=cfg.poll_interval_seconds,
-        transient_storage_backend=cfg.transient_storage_backend,
+        transient_storage=cfg.transient_storage,
     )
 
     LOGGER.info(

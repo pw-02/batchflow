@@ -44,8 +44,8 @@ This benchmark removes those factors and focuses purely on:
     "How fast can a worker build a batch?"
 
 It also lets you compare:
-- sequential S3 fetch (s3_threads=1)
-- threaded S3 fetch (s3_threads > 1)
+- sequential S3 fetch (s3_fetch_threads=1)
+- threaded S3 fetch (s3_fetch_threads > 1)
 - isolated execution vs simulated CPU contention
 
 Key insight
@@ -267,7 +267,7 @@ def _materialize_batch_binary_threaded(
     transform_name: str,
     delay_ms: float,
     region_name: str | None,
-    s3_threads: int,
+    s3_fetch_threads: int,
 ) -> tuple[BatchTiming, bytes]:
     transform = build_image_transform(transform_name, delay_ms=delay_ms)
 
@@ -282,13 +282,13 @@ def _materialize_batch_binary_threaded(
 
     batch_start = time.perf_counter()
 
-    if s3_threads <= 1:
+    if s3_fetch_threads <= 1:
         fetched = [
             _fetch_one(sample, region_name=region_name)
             for sample in batch_samples
         ]
     else:
-        with ThreadPoolExecutor(max_workers=s3_threads) as executor:
+        with ThreadPoolExecutor(max_workers=s3_fetch_threads) as executor:
             fetched = list(
                 executor.map(
                     lambda s: _fetch_one(s, region_name=region_name),
@@ -384,7 +384,7 @@ def _run_benchmark(
     transform_name: str,
     delay_ms: float,
     region_name: str | None,
-    s3_threads: int,
+    s3_fetch_threads: int,
     warmup_batches: int,
 ) -> tuple[list[BatchTiming], ResourceSummary]:
     resource_monitor = ResourceMonitor(sample_interval_seconds=0.25)
@@ -398,7 +398,7 @@ def _run_benchmark(
                 transform_name=transform_name,
                 delay_ms=delay_ms,
                 region_name=region_name,
-                s3_threads=s3_threads,
+                s3_fetch_threads=s3_fetch_threads,
             )
             if i >= warmup_batches:
                 timings.append(timing)
@@ -491,18 +491,18 @@ def main(args) -> None:
         print(f"thread_options={args.thread_options}")
 
         all_results: dict[int, tuple[list[BatchTiming], ResourceSummary]] = {}
-        for s3_threads in args.thread_options:
+        for s3_fetch_threads in args.thread_options:
             timings, resource_summary = _run_benchmark(
                 batches=batches,
                 transform_name=args.transform_name,
                 delay_ms=args.delay_ms,
                 region_name=args.region_name,
-                s3_threads=s3_threads,
+                s3_fetch_threads=s3_fetch_threads,
                 warmup_batches=args.warmup_batches,
             )
-            all_results[s3_threads] = (timings, resource_summary)
+            all_results[s3_fetch_threads] = (timings, resource_summary)
             _print_report(
-                label=f"s3_threads={s3_threads}",
+                label=f"s3_fetch_threads={s3_fetch_threads}",
                 timings=timings,
                 resource_summary=resource_summary,
             )
@@ -512,12 +512,12 @@ def main(args) -> None:
                 t.batch_total_time_sec for t in all_results[1][0]
             )
             print()
-            print("=== relative speedups vs s3_threads=1 ===")
-            for s3_threads, (timings, _resource_summary) in all_results.items():
+            print("=== relative speedups vs s3_fetch_threads=1 ===")
+            for s3_fetch_threads, (timings, _resource_summary) in all_results.items():
                 mean_total = statistics.mean(t.batch_total_time_sec for t in timings)
                 speedup = baseline_mean / mean_total if mean_total > 0 else 0.0
                 print(
-                    f"s3_threads={s3_threads} "
+                    f"s3_fetch_threads={s3_fetch_threads} "
                     f"mean_batch_total={mean_total:.6f}s "
                     f"speedup_vs_1={speedup:.3f}x"
                 )

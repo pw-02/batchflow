@@ -17,6 +17,6 @@ worker_nodes:
   - name: local-node
     host: 127.0.0.1
     worker_count: 4
-    fetch_ports_start: 60061
-    cache_root_dir: worker_cache
+    worker_port_start: 60061
+    cache_dir: worker_cache
     launch_mode: local_process

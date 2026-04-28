@@ -73,9 +73,9 @@ class BatchflowSystemConfig:
 
     worker_count: int = 1
     worker_s3_fetch_threads: int = 4
-    worker_decode_transform_threads: int = 4
+    worker_decode_threads: int = 4
     worker_poll_interval_seconds: float = 0.02
-    worker_transient_storage_backend: str = "memory"
+    worker_transient_storage: str = "memory"
 
 
 @dataclass
@@ -94,8 +94,8 @@ class WorkerNodeConfig:
     host: str = "127.0.0.1"
 
     worker_count: int = 1
-    fetch_ports_start: int = 60061
-    cache_root_dir: str = "worker_cache"
+    worker_port_start: int = 60061
+    cache_dir: str = "worker_cache"
 
     launch_mode: Literal["local_process", "ssh", "slurm", "k8s", "external"] = "external"
 

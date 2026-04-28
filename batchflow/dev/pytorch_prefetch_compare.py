@@ -18,7 +18,7 @@ from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import coordinatorService
 from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
-from batchflow.worker.grpc_runtime import make_default_worker
+from batchflow.worker.grpc_runtime import make_worker
 
 
 LOGGER = logging.getLogger("batchflow.prefetch_compare")
@@ -73,14 +73,14 @@ def build_runtime(coordinator_port: int) -> tuple[coordinatorStore, Any, list[An
     cache_root.mkdir(parents=True, exist_ok=True)
 
     workers = [
-        make_default_worker(
+        make_worker(
             coordinator_addr=coordinator_addr,
             cache_root=str(cache_root),
             worker_id=f"worker-a-{coordinator_port}",
             fetch_host="127.0.0.1",
             fetch_port=coordinator_port + 1000,
         ),
-        make_default_worker(
+        make_worker(
             coordinator_addr=coordinator_addr,
             cache_root=str(cache_root),
             worker_id=f"worker-b-{coordinator_port}",

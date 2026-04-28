@@ -11,7 +11,7 @@ from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import coordinatorService
 from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.client import make_default_trainer
-from batchflow.worker.runtime import make_default_worker
+from batchflow.worker.runtime import make_worker
 
 
 def main() -> None:
@@ -66,8 +66,8 @@ def main() -> None:
     # -------------------------------------------------------------------------
 
     workers = [
-        make_default_worker(coordinator_service=coordinator_service, cache_root=str(cache_root), worker_id="worker-a"),
-        make_default_worker(coordinator_service=coordinator_service, cache_root=str(cache_root), worker_id="worker-b"),
+        make_worker(coordinator_service=coordinator_service, cache_root=str(cache_root), worker_id="worker-a"),
+        make_worker(coordinator_service=coordinator_service, cache_root=str(cache_root), worker_id="worker-b"),
     ]
 
     for worker in workers:

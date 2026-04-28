@@ -166,7 +166,7 @@ def build_batchflow_only_runtime_mp(
 
     for i in range(worker_count):
         worker_id = f"batchflow-mp-worker-{i}"
-        fetch_port = config.batchflow_worker_fetch_ports_start + i
+        fetch_port = config.batchflow_worker_worker_port_start + i
         stop_event = ctx.Event()
 
         worker_cfg = WorkerProcessConfig(
@@ -179,10 +179,10 @@ def build_batchflow_only_runtime_mp(
             simulated_processing_delay_ms=config.simulated_processing_delay_ms,
             enable_simulated_delay=False,
             records_per_second=0.0,
-            s3_threads=config.batchflow_s3_threads,
-            decode_transform_threads=config.batchflow_decode_transform_threads,
+            s3_fetch_threads=config.batchflow_s3_fetch_threads,
+            decode_threads=config.batchflow_decode_threads,
             poll_interval_seconds=config.batchflow_worker_poll_interval_seconds,
-            transient_storage_backend=config.transient_storage_backend,
+            transient_storage=config.transient_storage,
         )
 
         proc = ctx.Process(

@@ -17,7 +17,7 @@ from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import coordinatorService
 from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
-from batchflow.worker.grpc_runtime import make_default_worker
+from batchflow.worker.grpc_runtime import make_worker
 
 from experiments.common.io import ExperimentCsvWriters
 from experiments.common.job_types import JobSpec
@@ -138,20 +138,20 @@ def build_batchflow_only_runtime(
 
     workers = []
     for i in range(worker_count):
-        worker = make_default_worker(
+        worker = make_worker(
             coordinator_addr=config.coordinator_addr,
             cache_root=str(cache_root),
             worker_id=f"batchflow-only-worker-{i}",
             fetch_host="127.0.0.1",
-            fetch_port=config.batchflow_worker_fetch_ports_start + i,
+            fetch_port=config.batchflow_worker_worker_port_start + i,
             transform_name=transform_name,
             simulated_processing_delay_ms=config.simulated_processing_delay_ms,
             enable_simulated_delay=False,
             records_per_second=0.0,
-            s3_threads=config.batchflow_s3_threads,
-            decode_transform_threads=config.batchflow_decode_transform_threads,
+            s3_fetch_threads=config.batchflow_s3_fetch_threads,
+            decode_threads=config.batchflow_decode_threads,
             poll_interval_seconds=config.batchflow_worker_poll_interval_seconds,
-            transient_storage_backend=config.transient_storage_backend,
+            transient_storage=config.transient_storage,
         )
         workers.append(worker)
 

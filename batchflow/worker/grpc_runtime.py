@@ -21,7 +21,7 @@ from batchflow.common.models import StorageClass
 from batchflow.common.s3io import read_s3_bytes, get_s3_client
 from batchflow.common.transforms import build_image_transform
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-from batchflow.deployment.config_types import WorkerRuntimeConfig
+from batchflow.config.config_types import WorkerRuntimeConfig
 LOGGER = logging.getLogger("batchflow.worker.grpc")
 
 
@@ -211,9 +211,9 @@ class WorkerRuntime:
             metadata={
                 "fetch_host": self.config.fetch_host,
                 "fetch_port": str(self.config.fetch_port),
-                "s3_threads": str(self.config.s3_threads),
-                "decode_transform_threads": str(self.config.decode_transform_threads),
-                "transient_storage_backend": self.config.transient_storage_backend,
+                "s3_fetch_threads": str(self.config.s3_fetch_threads),
+                "decode_threads": str(self.config.decode_threads),
+                "transient_storage": self.config.transient_storage,
             },
         )
         # self.s3_client = get_s3_client()
@@ -226,12 +226,12 @@ class WorkerRuntime:
         self._thread.start()
 
         LOGGER.info(
-            "grpc worker started worker_id=%s fetch_addr=%s:%s s3_threads=%s decode_transform_threads=%s",
+            "grpc worker started worker_id=%s fetch_addr=%s:%s s3_fetch_threads=%s decode_threads=%s",
             self.config.worker_id,
             self.config.fetch_host,
             self.config.fetch_port,
-            self.config.s3_threads,
-            self.config.decode_transform_threads,
+            self.config.s3_fetch_threads,
+            self.config.decode_threads,
         )
 
     def stop(self) -> None:
@@ -309,7 +309,7 @@ class WorkerRuntime:
                     self.cache_store.put_transient(
                         spec.batch_id,
                         payload,
-                        ttl_seconds=self.config.transient_ttl_seconds,
+                        ttl_seconds=self.config.transient_ttl,
                         metadata={
                             "batch_id": spec.batch_id,
                             "job_id": spec.job_id,
@@ -457,13 +457,13 @@ class WorkerRuntime:
         transform = build_image_transform(transform_name)
 
         # Stage 1: fetch S3 bytes
-        if self.config.s3_threads <= 1:
+        if self.config.s3_fetch_threads <= 1:
             fetched = [
                 self._fetch_one_sample(sample)
                 for sample in spec.ordered_samples
             ]
         else:
-            with ThreadPoolExecutor(max_workers=self.config.s3_threads) as executor:
+            with ThreadPoolExecutor(max_workers=self.config.s3_fetch_threads) as executor:
                 fetched = list(
                     executor.map(self._fetch_one_sample, spec.ordered_samples)
                 )
@@ -479,7 +479,7 @@ class WorkerRuntime:
         ]
 
         # Stage 2: decode + transform
-        if self.config.decode_transform_threads <= 1:
+        if self.config.decode_threads <= 1:
             decoded_transformed = [
                 self._decode_transform_one_sample(
                     item,
@@ -490,7 +490,7 @@ class WorkerRuntime:
             ]
         else:
             with ThreadPoolExecutor(
-                max_workers=self.config.decode_transform_threads
+                max_workers=self.config.decode_threads
             ) as executor:
                 decoded_transformed = list(
                     executor.map(
@@ -580,17 +580,18 @@ def _storage_class_proto_to_model(value: int):
     raise ValueError(f"unknown storage_class={value}")
 
 
-def make_default_worker(
+def make_worker(
     *,
     config: WorkerRuntimeConfig,
     cache_root: str,
 ) -> "WorkerRuntime":
+    
     cache_store = LocalCacheStore(
         root_dir=cache_root,
         worker_id=config.worker_id,
-        transient_storage_backend=config.transient_storage_backend,
+        transient_storage=config.transient_storage,
     )
-
+    
     coordinator_client = CoordinatorGrpcClient(
         coordinator_addr=config.coordinator_addr,
     )
@@ -604,34 +605,34 @@ def make_default_worker(
 
 
 
-# def make_default_worker(
+# def make_worker(
 #     *,
 #     coordinator_addr: str,
 #     cache_root: str,
 #     worker_id: Optional[str] = None,
 #     fetch_host: str = "127.0.0.1",
 #     fetch_port: int = 60061,
-#     s3_threads: int = 4,
-#     decode_transform_threads: int = 4,
+#     s3_fetch_threads: int = 4,
+#     decode_threads: int = 4,
 #     poll_interval_seconds: float = 0.02,
-#     transient_storage_backend: str = "memory",
+#     transient_storage: str = "memory",
 # ) -> "WorkerRuntime":
 #     worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
     
 #     cache_store = LocalCacheStore(
 #         root_dir=cache_root,
 #         worker_id=worker_id,
-#         transient_storage_backend=transient_storage_backend,
+#         transient_storage=transient_storage,
 #     )
 #     config = WorkerRuntimeConfig(
 #         worker_id=worker_id,
 #         coordinator_addr=coordinator_addr,
 #         fetch_host=fetch_host,
 #         fetch_port=fetch_port,
-#         s3_threads=s3_threads,
-#         decode_transform_threads=decode_transform_threads,
+#         s3_fetch_threads=s3_fetch_threads,
+#         decode_threads=decode_threads,
 #         poll_interval_seconds=poll_interval_seconds,
-#         transient_storage_backend=transient_storage_backend,
+#         transient_storage=transient_storage,
 #     )
 #     coordinator_client = CoordinatorGrpcClient(coordinator_addr=coordinator_addr)
 

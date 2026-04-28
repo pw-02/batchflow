@@ -125,9 +125,9 @@ def _build_system(cfg: DictConfig) -> tuple[str, Any]:
             scheduling_trainer_bottleneck_weight=float(cfg.system.scheduling_trainer_bottleneck_weight),
             worker_count=int(cfg.system.worker_count),
             worker_s3_fetch_threads=int(cfg.system.worker_s3_fetch_threads),
-            worker_decode_transform_threads=int(cfg.system.worker_decode_transform_threads),
+            worker_decode_threads=int(cfg.system.worker_decode_threads),
             worker_poll_interval_seconds=float(cfg.system.worker_poll_interval_seconds),
-            worker_transient_storage_backend=str(cfg.system.worker_transient_storage_backend),
+            worker_transient_storage=str(cfg.system.worker_transient_storage),
         )
 
     raise ValueError(f"unsupported system.name={system_name!r}")
@@ -143,8 +143,8 @@ def _build_deployment(cfg: DictConfig) -> BatchflowDeploymentConfig:
                 name=str(node_cfg.name),
                 host=str(node_cfg.host),
                 worker_count=int(node_cfg.worker_count),
-                fetch_ports_start=int(node_cfg.fetch_ports_start),
-                cache_root_dir=str(node_cfg.cache_root_dir),
+                worker_port_start=int(node_cfg.worker_port_start),
+                cache_dir=str(node_cfg.cache_dir),
                 launch_mode=str(node_cfg.launch_mode),
                 ssh_user=node_cfg.get("ssh_user"),
                 ssh_port=int(node_cfg.get("ssh_port", 22)),

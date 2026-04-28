@@ -12,7 +12,7 @@ from typing import Any, Protocol
 import hydra
 from omegaconf import DictConfig, OmegaConf
 
-from batchflow.deployment.config_types import (
+from batchflow.config.config_types import (
     CoordinatorConfig,
     DeploymentConfig,
     WorkerRuntimeConfig,
@@ -24,7 +24,7 @@ from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.scheduler import BatchflowScheduler
 from batchflow.coordinator.service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore
-from batchflow.worker.grpc_runtime import make_default_worker
+from batchflow.worker.grpc_runtime import make_worker
 
 
 LOGGER = logging.getLogger("batchflow.deployment.launch_batchflow")
@@ -173,11 +173,10 @@ def worker_process_entry(
         cache_root,
     )
 
-    worker = make_default_worker(
+    worker = make_worker(
         config=worker_config,
         cache_root=cache_root,
     )
-
     worker.start()
 
     try:
@@ -185,7 +184,6 @@ def worker_process_entry(
             time.sleep(3600)
     finally:
         worker.stop()
-
 
 def launch_local_worker_process(
     *,
@@ -245,7 +243,7 @@ def launch_batchflow(
 
             worker_handle = launch_local_worker_process(
                 worker_config=worker_config,
-                cache_root=Path(node.cache_root_dir) / worker_config.worker_id,
+                cache_root=Path(node.cache_dir) / worker_config.worker_id,
                 run_dir=run_dir,
             )
 

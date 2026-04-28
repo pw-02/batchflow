@@ -13,7 +13,7 @@ from batchflow.common.models import (
     now_ms,
 )
 from batchflow.coordinator.store import CoordinatorStore, TaskState, TaskStatus
-from batchflow.deployment.config_types import SchedulerConfig
+from batchflow.config.config_types import SchedulerConfig
 
 
 class BatchflowScheduler:

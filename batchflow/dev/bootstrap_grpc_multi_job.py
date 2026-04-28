@@ -13,7 +13,7 @@ from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import coordinatorService
 from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.grpc_client import make_default_trainer
-from batchflow.worker.grpc_runtime import make_default_worker
+from batchflow.worker.grpc_runtime import make_worker
 
 
 def run_trainer_thread(trainer, name: str) -> None:
@@ -65,14 +65,14 @@ def main() -> None:
     cache_root.mkdir(parents=True, exist_ok=True)
 
     workers = [
-        make_default_worker(
+        make_worker(
             coordinator_addr=coordinator_addr,
             cache_root=str(cache_root),
             worker_id="worker-a",
             fetch_host="127.0.0.1",
             fetch_port=60061,
         ),
-        make_default_worker(
+        make_worker(
             coordinator_addr=coordinator_addr,
             cache_root=str(cache_root),
             worker_id="worker-b",
