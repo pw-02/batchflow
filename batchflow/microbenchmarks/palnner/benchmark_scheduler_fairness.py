@@ -12,8 +12,8 @@ stays under steady pressure.
 Use this to answer questions like:
 - Does trainer_feedback over-focus on the most data-bottlenecked job?
 - Do some jobs get starved?
-- How does trainer_feedback_weight change selection share?
-- How different are fifo_static, coordinator_adaptive, and trainer_feedback?
+- How does trainer_bottleneck_weight change selection share?
+- How different are fifo, adaptive, and trainer_feedback?
 
 Outputs
 -------
@@ -122,7 +122,7 @@ def make_task(job_id: str, batch_index: int, priority: float, created_at_ms: int
 def simulate(
     *,
     mode: str,
-    trainer_feedback_weight: float,
+    trainer_bottleneck_weight: float,
     bottlenecks: dict[str, float],
     base_priorities: dict[str, float],
     iterations: int,
@@ -154,7 +154,7 @@ def simulate(
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             scheduling_mode=mode,
-            trainer_feedback_weight=trainer_feedback_weight,
+            trainer_bottleneck_weight=trainer_bottleneck_weight,
         )
     )
 
@@ -192,7 +192,7 @@ def simulate(
         next_batch_idx[chosen_job] += 1
         created_at_ms += 1
 
-    print(f"\nmode={mode} trainer_feedback_weight={trainer_feedback_weight}")
+    print(f"\nmode={mode} trainer_bottleneck_weight={trainer_bottleneck_weight}")
     total = sum(selection_counts.values())
     for job_id in jobs.keys():
         count = selection_counts[job_id]
@@ -225,10 +225,10 @@ def main() -> None:
         "med": 50.0,
         "slow": 50.0,
     }
-    for mode in ("fifo_static", "coordinator_adaptive", "trainer_feedback"):
+    for mode in ("fifo", "adaptive", "trainer_feedback"):
         simulate(
             mode=mode,
-            trainer_feedback_weight=100.0,
+            trainer_bottleneck_weight=100.0,
             bottlenecks=bottlenecks,
             base_priorities=base_priorities,
             iterations=iterations,
@@ -247,7 +247,7 @@ def main() -> None:
     for weight in (0.0, 10.0, 50.0, 100.0, 200.0):
         simulate(
             mode="trainer_feedback",
-            trainer_feedback_weight=weight,
+            trainer_bottleneck_weight=weight,
             bottlenecks=bottlenecks,
             base_priorities=base_priorities,
             iterations=iterations,

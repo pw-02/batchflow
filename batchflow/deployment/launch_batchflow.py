@@ -5,6 +5,7 @@ import multiprocessing as mp
 import signal
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -18,7 +19,7 @@ from batchflow.deployment.config_types import (
     make_worker_runtime_config,
     parse_deployment_config,
 )
-from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.scheduler import BatchflowScheduler
 from batchflow.coordinator.service import CoordinatorService
@@ -29,31 +30,13 @@ from batchflow.worker.grpc_runtime import make_default_worker
 LOGGER = logging.getLogger("batchflow.deployment.launch_batchflow")
 
 
-def setup_logging(log_dir: str | Path = "logs") -> None:
-    log_dir = Path(log_dir).resolve()
-    log_dir.mkdir(parents=True, exist_ok=True)
+def setup_logging(base_dir: str | Path = "logs") -> Path:
+    base_dir = Path(base_dir).resolve()
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    run_dir = base_dir / timestamp
+    run_dir.mkdir(parents=True, exist_ok=True)
 
-    log_file = log_dir / "batchflow.log"
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format=(
-            "%(asctime)s | %(levelname)s | %(processName)s | "
-            "%(name)s | %(message)s"
-        ),
-        handlers=[
-            logging.StreamHandler(),
-            logging.FileHandler(log_file, mode="a", encoding="utf-8"),
-        ],
-        force=True,
-    )
-
-    logging.getLogger(__name__).info("logging to %s", log_file)
-
-
-def setup_worker_logging(worker_id: str, cache_root: str | Path) -> None:
-    log_dir = Path(cache_root) / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = run_dir / "batchflow.log"
 
     logging.basicConfig(
         level=logging.INFO,
@@ -63,10 +46,51 @@ def setup_worker_logging(worker_id: str, cache_root: str | Path) -> None:
         ),
         handlers=[
             logging.StreamHandler(),
-            logging.FileHandler(log_dir / f"{worker_id}.log"),
+            logging.FileHandler(log_file, mode="w", encoding="utf-8"),
         ],
         force=True,
     )
+
+    for logger_name in list(logging.root.manager.loggerDict):
+        logger = logging.getLogger(logger_name)
+        logger.disabled = False
+        logger.propagate = True
+
+    LOGGER.disabled = False
+    LOGGER.setLevel(logging.INFO)
+
+    # LOGGER.info("logging to %s", log_file)
+    return run_dir
+
+
+def setup_worker_logging(worker_id: str, run_dir: str | Path) -> None:
+    run_dir = Path(run_dir).resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    log_file = run_dir / f"worker-{worker_id}.log"
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format=(
+            "%(asctime)s | %(levelname)s | %(processName)s | "
+            "%(name)s | %(message)s"
+        ),
+        handlers=[
+            logging.StreamHandler(),
+            logging.FileHandler(log_file, mode="w", encoding="utf-8"),
+        ],
+        force=True,
+    )
+
+    for logger_name in list(logging.root.manager.loggerDict):
+        logger = logging.getLogger(logger_name)
+        logger.disabled = False
+        logger.propagate = True
+
+    LOGGER.disabled = False
+    LOGGER.setLevel(logging.INFO)
+
+    LOGGER.info("worker logging to %s", log_file)
 
 
 class RuntimeHandle(Protocol):
@@ -105,12 +129,9 @@ class ManagedProcessHandle:
 def start_local_coordinator(
     coordinator_config: CoordinatorConfig,
 ) -> LocalCoordinatorHandle:
+    
     store = CoordinatorStore()
-
-    batch_coordinator = RollingBatchcoordinator(
-        lookahead_default=coordinator_config.lookahead_default,
-    )
-
+    batch_coordinator = BatchCoordinator(default_lookahead=coordinator_config.default_lookahead)
     scheduler = BatchflowScheduler(coordinator_config.scheduler)
 
     coordinator_service = CoordinatorService(
@@ -139,8 +160,9 @@ def start_local_coordinator(
 def worker_process_entry(
     worker_config: WorkerRuntimeConfig,
     cache_root: str,
+    run_dir: str,
 ) -> None:
-    setup_worker_logging(worker_config.worker_id, cache_root)
+    setup_worker_logging(worker_config.worker_id, run_dir)
 
     LOGGER.info(
         "Starting worker process worker_id=%s coordinator=%s fetch_addr=%s:%s cache_root=%s",
@@ -169,6 +191,7 @@ def launch_local_worker_process(
     *,
     worker_config: WorkerRuntimeConfig,
     cache_root: Path,
+    run_dir: Path,
 ) -> ManagedProcessHandle:
     cache_root.mkdir(parents=True, exist_ok=True)
 
@@ -176,7 +199,7 @@ def launch_local_worker_process(
 
     process = ctx.Process(
         target=worker_process_entry,
-        args=(worker_config, str(cache_root)),
+        args=(worker_config, str(cache_root), str(run_dir)),
         name=worker_config.worker_id,
         daemon=True,
     )
@@ -184,13 +207,14 @@ def launch_local_worker_process(
     process.start()
 
     LOGGER.info(
-        "Started worker process worker_id=%s pid=%s fetch_addr=%s:%s coordinator=%s cache_root=%s",
+        "Started worker process worker_id=%s pid=%s fetch_addr=%s:%s coordinator=%s cache_root=%s log_dir=%s",
         worker_config.worker_id,
         process.pid,
         worker_config.fetch_host,
         worker_config.fetch_port,
         worker_config.coordinator_addr,
         cache_root,
+        run_dir,
     )
 
     return ManagedProcessHandle(
@@ -201,14 +225,9 @@ def launch_local_worker_process(
 
 def launch_batchflow(
     deployment_config: DeploymentConfig,
+    run_dir: Path,
 ) -> list[RuntimeHandle]:
     handles: list[RuntimeHandle] = []
-
-    if deployment_config.coordinator.launch_mode != "local_process":
-        raise NotImplementedError(
-            f"Unsupported coordinator launch_mode: "
-            f"{deployment_config.coordinator.launch_mode}"
-        )
 
     coordinator_handle = start_local_coordinator(deployment_config.coordinator)
     handles.append(coordinator_handle)
@@ -216,10 +235,6 @@ def launch_batchflow(
     time.sleep(1.0)
 
     for node in deployment_config.worker_nodes:
-        if node.launch_mode != "local_process":
-            raise NotImplementedError(
-                f"Unsupported worker launch_mode: {node.launch_mode}"
-            )
 
         for worker_index in range(node.worker_count):
             worker_config = make_worker_runtime_config(
@@ -231,6 +246,7 @@ def launch_batchflow(
             worker_handle = launch_local_worker_process(
                 worker_config=worker_config,
                 cache_root=Path(node.cache_root_dir) / worker_config.worker_id,
+                run_dir=run_dir,
             )
 
             handles.append(worker_handle)
@@ -252,10 +268,15 @@ def stop_all(handles: list[RuntimeHandle]) -> None:
 
 @hydra.main(config_path="../config", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
-    setup_logging("logs")
+    run_dir = setup_logging("logs")
 
-    LOGGER.info("Starting BatchFlow with configuration:")
-    LOGGER.info("\n%s", OmegaConf.to_yaml(cfg))
+    # LOGGER.info("Starting BatchFlow with configuration:")
+    # LOGGER.info("\n%s", OmegaConf.to_yaml(cfg))
+
+    (run_dir / "config.yaml").write_text(
+        OmegaConf.to_yaml(cfg),
+        encoding="utf-8",
+    )
 
     deployment_config = parse_deployment_config(cfg)
     handles: list[RuntimeHandle] = []
@@ -269,7 +290,7 @@ def main(cfg: DictConfig) -> None:
     signal.signal(signal.SIGTERM, handle_shutdown_signal)
 
     try:
-        handles = launch_batchflow(deployment_config)
+        handles = launch_batchflow(deployment_config, run_dir)
         LOGGER.info("BatchFlow is running. Press Ctrl+C to stop.")
 
         while True:

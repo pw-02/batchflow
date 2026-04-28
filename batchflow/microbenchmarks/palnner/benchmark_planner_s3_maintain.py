@@ -31,7 +31,7 @@ import statistics
 import time
 from typing import Any
 
-from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import OpenJobRequest, coordinatorService
@@ -53,17 +53,17 @@ def _format_stats(name: str, values: list[float]) -> str:
 def _build_service(
     *,
     lookahead_default: int,
-    lookahead_candidate_window: int,
-    ready_ahead_target: int,
+    candidate_window_size: int,
+    target_ready_batches: int,
 ) -> tuple[coordinatorService, coordinatorStore]:
     store = coordinatorStore()
-    batch_coordinator = RollingBatchcoordinator(lookahead_default=lookahead_default)
+    batch_coordinator = BatchCoordinator(lookahead_default=lookahead_default)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            lookahead_candidate_window=lookahead_candidate_window,
-            reusable_reuse_threshold=1.0,
-            reusable_cost_threshold=8.0,
-            ready_ahead_target=ready_ahead_target,
+            candidate_window_size=candidate_window_size,
+            reuse_threshold=1.0,
+            cache_cost_threshold=8.0,
+            target_ready_batches=target_ready_batches,
         )
     )
     service = coordinatorService(
@@ -108,8 +108,8 @@ def _open_job(
 def main(args: Any) -> None:
     service, store = _build_service(
         lookahead_default=args.lookahead_default,
-        lookahead_candidate_window=args.lookahead_candidate_window,
-        ready_ahead_target=args.ready_ahead_target,
+        candidate_window_size=args.candidate_window_size,
+        target_ready_batches=args.target_ready_batches,
     )
 
     try:
@@ -167,8 +167,8 @@ def main(args: Any) -> None:
         print(f"batch_size={args.batch_size}")
         print(f"lookahead_batches={args.lookahead_batches}")
         print(f"lookahead_default={args.lookahead_default}")
-        print(f"lookahead_candidate_window={args.lookahead_candidate_window}")
-        print(f"ready_ahead_target={args.ready_ahead_target}")
+        print(f"candidate_window_size={args.candidate_window_size}")
+        print(f"target_ready_batches={args.target_ready_batches}")
         print(f"transform_name={args.transform_name}")
         print(f"iterations={args.iterations}")
         print(f"warmup_iterations={args.warmup_iterations}")
@@ -205,8 +205,8 @@ if __name__ == "__main__":
             batch_size = 16
             lookahead_batches = 32
             lookahead_default = 32
-            lookahead_candidate_window = 8
-            ready_ahead_target = 8
+            candidate_window_size = 8
+            target_ready_batches = 8
 
             transform_name = "imagenet_train"
 

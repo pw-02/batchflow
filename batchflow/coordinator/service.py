@@ -15,7 +15,7 @@ from batchflow.common.models import (
     StorageClass,
     now_ms,
 )
-from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.scheduler import BatchflowScheduler
 from batchflow.coordinator.store import CoordinatorStore, CoordinatorStore, TaskState, TaskStatus
 
@@ -115,12 +115,12 @@ class CoordinatorService:
         self,
         *,
         store: CoordinatorStore,
-        batch_coordinator: RollingBatchcoordinator | None = None,
+        batch_coordinator: BatchCoordinator | None = None,
         scheduler: BatchflowScheduler | None = None,
         maintainer_interval_seconds: float = 0.01,
     ) -> None:
         self.store = store
-        self.batch_coordinator = batch_coordinator or RollingBatchcoordinator()
+        self.batch_coordinator = batch_coordinator or BatchCoordinator()
         self.scheduler = scheduler or BatchflowScheduler()
 
         self._maintainer_interval_seconds = maintainer_interval_seconds
@@ -382,7 +382,7 @@ class CoordinatorService:
                 ready_or_inflight += 1
                 continue
 
-            if ready_or_inflight >= self.scheduler.config.ready_ahead_target:
+            if ready_or_inflight >= self.scheduler.config.target_ready_batches:
                 break
 
             if self.scheduler.should_materialize(spec, self.store):

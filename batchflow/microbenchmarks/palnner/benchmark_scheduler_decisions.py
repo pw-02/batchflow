@@ -11,7 +11,7 @@ would choose next.
 
 Use this to answer questions like:
 - Does trainer_feedback prefer the most data-bottlenecked job?
-- How strong is the effect of trainer_feedback_weight?
+- How strong is the effect of trainer_bottleneck_weight?
 - When does base task priority still dominate?
 - priority is here the score the scheduler computed earlier using score_batch(...)
 - What does each policy choose in easy-to-understand scenarios?
@@ -19,8 +19,8 @@ Use this to answer questions like:
 Outputs
 -------
 Prints per-scenario rankings and selected jobs/tasks for:
-- fifo_static
-- coordinator_adaptive
+- fifo
+- adaptive
 - trainer_feedback
 """
 
@@ -109,7 +109,7 @@ class FakeStore:
     def get_job_metrics(self, job_id: str) -> FakeJobMetrics:
         return self._metrics[job_id]
 
-    # Methods below are only needed if you use coordinator_adaptive task creation paths.
+    # Methods below are only needed if you use adaptive task creation paths.
     def list_active_jobs(self) -> list[FakeJob]:
         return list(self._jobs.values())
 
@@ -156,15 +156,15 @@ def run_scenario(
     jobs: dict[str, FakeJob],
     metrics: dict[str, FakeJobMetrics],
     pending_tasks: list[FakeTaskState],
-    trainer_feedback_weight: float = 100.0,
+    trainer_bottleneck_weight: float = 100.0,
 ) -> None:
     print(f"\n=== {scenario_name} ===")
 
-    for mode in ("fifo_static", "coordinator_adaptive", "trainer_feedback"):
+    for mode in ("fifo", "adaptive", "trainer_feedback"):
         scheduler = BatchflowScheduler(
             SchedulerConfig(
                 scheduling_mode=mode,
-                trainer_feedback_weight=trainer_feedback_weight,
+                trainer_bottleneck_weight=trainer_bottleneck_weight,
             )
         )
         store = FakeStore(jobs=jobs, metrics=metrics, pending_tasks=pending_tasks)
@@ -234,7 +234,7 @@ def main() -> None:
         jobs=jobs,
         metrics=metrics_2,
         pending_tasks=tasks_2,
-        trainer_feedback_weight=100.0,
+        trainer_bottleneck_weight=100.0,
     )
 
     # Scenario 3: three jobs, mixed priorities and bottlenecks.

@@ -9,7 +9,7 @@ This isolates the cost of choose_next_task_for_worker() and score_pending_task()
 without running workers or training.
 
 Use this to answer questions like:
-- Is trainer_feedback materially slower than coordinator_adaptive?
+- Is trainer_feedback materially slower than adaptive?
 - How does decision latency scale with pending task count?
 - Do we need a more efficient data structure later?
 
@@ -144,7 +144,7 @@ def benchmark_mode(
     scheduler = BatchflowScheduler(
         SchedulerConfig(
             scheduling_mode=mode,
-            trainer_feedback_weight=100.0,
+            trainer_bottleneck_weight=100.0,
         )
     )
     store = build_state(num_jobs=num_jobs, num_tasks=num_tasks)
@@ -169,7 +169,7 @@ def benchmark_mode(
 def main() -> None:
     num_jobs_options = [2, 8, 32]
     num_tasks_options = [10, 100, 1000, 5000]
-    modes = ["fifo_static", "coordinator_adaptive", "trainer_feedback"]
+    modes = ["fifo", "adaptive", "trainer_feedback"]
     repeats = 200
 
     print("=== scheduler overhead benchmark ===")

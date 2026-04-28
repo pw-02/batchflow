@@ -10,7 +10,7 @@ from typing import Any
 from torch import nn
 import torch
 
-from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
@@ -39,8 +39,8 @@ class BatchflowRunSpec:
     job_spec: JobSpec
     transform_name: str | None = None
     batchflow_worker_count: int = 1
-    scheduler_mode: str = "coordinator_adaptive"   # "fifo_static" | "coordinator_adaptive" | "trainer_feedback"
-    trainer_feedback_weight: float = 100.0
+    scheduler_mode: str = "adaptive"   # "fifo" | "adaptive" | "trainer_feedback"
+    trainer_bottleneck_weight: float = 100.0
 
 
 @dataclass(frozen=True)
@@ -88,7 +88,7 @@ def build_batchflow_only_runtime(
     worker_count: int,
     transform_name: str,
     scheduler_mode: str,
-    trainer_feedback_weight: float,
+    trainer_bottleneck_weight: float,
 ) -> tuple[BatchflowRuntime, int]:
     
     cache_root = config.tmp_dir / f"batchflow_only_cache_{time.strftime('%Y%m%d_%H%M%S')}"
@@ -111,15 +111,15 @@ def build_batchflow_only_runtime(
     num_classes = int(manifest.metadata.get("num_classes", 1000))
 
     store = coordinatorStore()
-    batch_coordinator = RollingBatchcoordinator(
+    batch_coordinator = BatchCoordinator(
         lookahead_default=config.batchflow_lookahead_batches
     )
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            lookahead_candidate_window=8,
-            reusable_reuse_threshold=1.0,
-            reusable_cost_threshold=8.0,
-            ready_ahead_target=getattr(config, "scheduler_ready_ahead_target", 8),
+            candidate_window_size=8,
+            reuse_threshold=1.0,
+            cache_cost_threshold=8.0,
+            target_ready_batches=getattr(config, "scheduler_target_ready_batches", 8),
             scheduling_mode=scheduler_mode,        )
     )
     coordinator_service = coordinatorService(
@@ -233,7 +233,7 @@ def run_batchflow_only_single_job(
         "batchflow_worker_count": run_spec.batchflow_worker_count,
         "transform_name": transform_name,
         "scheduler_mode": run_spec.scheduler_mode,
-        "trainer_feedback_weight": run_spec.trainer_feedback_weight,
+        "trainer_bottleneck_weight": run_spec.trainer_bottleneck_weight,
         "device": str(device),
         "use_amp": int(use_amp),
     }
@@ -320,7 +320,7 @@ def main() -> None:
             transform_name="imagenet_train",
             batchflow_worker_count=48,
             # scheduler_mode="trainer_feedback",
-            trainer_feedback_weight=100.0,
+            trainer_bottleneck_weight=100.0,
         ),
         # Add more scratch runs here as needed.
     ]
@@ -353,7 +353,7 @@ def main() -> None:
             worker_count=run_spec.batchflow_worker_count,
             transform_name=transform_name,
             scheduler_mode=run_spec.scheduler_mode,
-            trainer_feedback_weight=run_spec.trainer_feedback_weight,
+            trainer_bottleneck_weight=run_spec.trainer_bottleneck_weight,
         )
         try:
             result = run_batchflow_only_single_job(

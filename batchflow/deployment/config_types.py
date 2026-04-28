@@ -12,7 +12,7 @@ T = TypeVar("T")
 
 @dataclass
 class SchedulerConfig:
-    lookahead_candidate_window: int = 8
+    candidate_window_size: int = 8
     transient_default_ttl_seconds: int = 120
 
     urgency_weight: float = 8.0
@@ -25,12 +25,12 @@ class SchedulerConfig:
     default_materialization_cost: float = 1.0
     default_batch_size_penalty: float = 1.0
 
-    reusable_reuse_threshold: float = 1.5
-    reusable_cost_threshold: float = 1.0
-    ready_ahead_target: int = 4
+    reuse_threshold: float = 1.5
+    cache_cost_threshold: float = 1.0
+    target_ready_batches: int = 4
 
-    scheduling_mode: str = "coordinator_adaptive"
-    trainer_feedback_weight: float = 0.5
+    scheduling_mode: str = "adaptive"
+    trainer_bottleneck_weight: float = 0.5
 
 
 @dataclass
@@ -38,12 +38,11 @@ class CoordinatorConfig:
     host: str = "127.0.0.1"
     port: int = 50051
 
-    launch_mode: str = "local_process"
     work_dir: str = "coordinator_runtime"
     log_dir: str = "coordinator_logs"
 
     grpc_max_workers: int = 8
-    lookahead_default: int = 32
+    default_lookahead: int = 32
 
     scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
 
@@ -80,7 +79,6 @@ class WorkerRuntimeConfig:
 class WorkerNodeConfig:
     name: str = "local-node"
     host: str = "127.0.0.1"
-    launch_mode: str = "local_process"
 
     worker_count: int = 1
     fetch_ports_start: int = 60061

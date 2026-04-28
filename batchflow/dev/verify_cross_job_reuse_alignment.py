@@ -4,7 +4,7 @@ import argparse
 from dataclasses import dataclass
 from typing import Any
 
-from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.manifest_builder import build_demo_manifest, build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import OpenJobRequest, coordinatorService
@@ -21,13 +21,13 @@ class BatchSignature:
 
 def _build_service() -> tuple[coordinatorService, coordinatorStore]:
     store = coordinatorStore()
-    batch_coordinator = RollingBatchcoordinator(lookahead_default=64)
+    batch_coordinator = BatchCoordinator(lookahead_default=64)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            lookahead_candidate_window=8,
-            reusable_reuse_threshold=1.0,
-            reusable_cost_threshold=8.0,
-            ready_ahead_target=8,
+            candidate_window_size=8,
+            reuse_threshold=1.0,
+            cache_cost_threshold=8.0,
+            target_ready_batches=8,
         )
     )
     service = coordinatorService(

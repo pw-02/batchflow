@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 
-from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.manifest_builder import build_demo_manifest
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
@@ -34,13 +34,13 @@ def main() -> None:
     coordinator_addr = "127.0.0.1:50051"
 
     store = coordinatorStore()
-    batch_coordinator = RollingBatchcoordinator(lookahead_default=16)
+    batch_coordinator = BatchCoordinator(lookahead_default=16)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            lookahead_candidate_window=8,
-            reusable_reuse_threshold=1.0,   # lower threshold so reuse/cache behavior appears
-            reusable_cost_threshold=8.0,
-            ready_ahead_target=4,
+            candidate_window_size=8,
+            reuse_threshold=1.0,   # lower threshold so reuse/cache behavior appears
+            cache_cost_threshold=8.0,
+            target_ready_batches=4,
         )
     )
     coordinator_service = coordinatorService(

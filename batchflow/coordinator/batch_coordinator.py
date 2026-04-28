@@ -37,23 +37,15 @@ class EpochPlan:
     batch_groups: List[List[SampleRef]]
 
 
-class RollingBatchcoordinator:
+class BatchCoordinator:
     """
     Rolling coordinator with cached per-epoch batch grouping.
-
-    Compared with the earlier version, this coordinator avoids rebuilding:
-    - ordered sample list
-    - batch groups
-
-    on every plan_window() call.
-
-    Instead:
     - build epoch plan once per (dataset/job-shape/epoch)
     - slice the already prepared batch_groups for the rolling window
     """
 
-    def __init__(self, lookahead_default: int = 32) -> None:
-        self.lookahead_default = lookahead_default
+    def __init__(self, default_lookahead: int = 32) -> None:
+        self.default_lookahead = default_lookahead
         self._epoch_plans: dict[EpochPlanKey, EpochPlan] = {}
         self._lock = threading.RLock()
 
@@ -65,7 +57,7 @@ class RollingBatchcoordinator:
     ) -> List[BatchSpec]:
         epoch_plan = self._get_or_build_epoch_plan(manifest=manifest, job=job)
 
-        lookahead = max(1, job.lookahead_batches or self.lookahead_default)
+        lookahead = max(1, job.lookahead_batches or self.default_lookahead)
         start = max(0, job.cursor.next_batch_index)
         end = min(len(epoch_plan.batch_groups), start + lookahead)
 

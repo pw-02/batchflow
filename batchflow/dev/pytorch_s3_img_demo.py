@@ -10,7 +10,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from batchflow.common.utils import CsvLogger, SmoothedMeter
-from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator
+from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
@@ -52,13 +52,13 @@ def main() -> None:
     total_steps = warmup_steps + max_steps
 
     store = coordinatorStore()
-    batch_coordinator = RollingBatchcoordinator(lookahead_default=16)
+    batch_coordinator = BatchCoordinator(lookahead_default=16)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            lookahead_candidate_window=8,
-            reusable_reuse_threshold=1.0,
-            reusable_cost_threshold=8.0,
-            ready_ahead_target=4,
+            candidate_window_size=8,
+            reuse_threshold=1.0,
+            cache_cost_threshold=8.0,
+            target_ready_batches=4,
         )
     )
     coordinator_service = coordinatorService(

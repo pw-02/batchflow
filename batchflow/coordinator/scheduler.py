@@ -20,9 +20,9 @@ from batchflow.deployment.config_types import SchedulerConfig
 
 
 class BatchflowScheduler:
-    def __init__(self, config: SchedulerConfig | None = None) -> None:
+    def __init__(self,  config: SchedulerConfig | None = None) -> None:
+        
         self.config = config or SchedulerConfig()
-
     # -------------------------------------------------------------------------
     # scoring / planning helpers
     # -------------------------------------------------------------------------
@@ -40,7 +40,7 @@ class BatchflowScheduler:
             elif store.is_batch_in_progress(spec.batch_id):
                 ready_ahead += 1
 
-        deficit = max(0, self.config.ready_ahead_target - ready_ahead)
+        deficit = max(0, self.config.target_ready_batches - ready_ahead)
 
         metrics = store.get_job_metrics(job.job_id)
         now = now_ms()
@@ -119,7 +119,7 @@ class BatchflowScheduler:
         if not candidates:
             return None
 
-        window = candidates[: max(1, self.config.lookahead_candidate_window)]
+        window = candidates[: max(1, self.config.candidate_window_size)]
         scored = [(self.score_batch(spec, job, store), spec) for spec in window]
         scored.sort(key=lambda x: x[0], reverse=True)
         return scored[0][1]
@@ -196,10 +196,10 @@ class BatchflowScheduler:
         reuse = self.estimate_reuse_potential(spec, store)
         cost = self.estimate_materialization_cost(spec, store)
 
-        if reuse >= self.config.reusable_reuse_threshold:
+        if reuse >= self.config.reuse_threshold:
             return StorageClass.REUSABLE
 
-        if cost >= self.config.reusable_cost_threshold and reuse > 0:
+        if cost >= self.config.cache_cost_threshold and reuse > 0:
             return StorageClass.REUSABLE
 
         return StorageClass.TRANSIENT
@@ -228,14 +228,13 @@ class BatchflowScheduler:
         """
         task = task_state.task
 
-        if self.config.scheduling_mode == "fifo_static":
-            # True simple baseline: oldest task first.
-            # Higher score = better, so use negative created_at_ms.
+        if self.config.scheduling_mode == "fifo":
+            # simple baseline: oldest task first.
             return -float(task.created_at_ms)
 
         base_score = float(task.priority)
 
-        if self.config.scheduling_mode == "coordinator_adaptive":
+        if self.config.scheduling_mode == "adaptive":
             return base_score
 
         if self.config.scheduling_mode == "trainer_feedback":
@@ -243,7 +242,7 @@ class BatchflowScheduler:
             data_bottleneck_percent = float(
                 getattr(metrics, "data_bottleneck_percent", 0.0)
             )
-            return base_score + self.config.trainer_feedback_weight * data_bottleneck_percent
+            return base_score + self.config.trainer_bottleneck_weight * data_bottleneck_percent
 
         raise ValueError(f"unknown scheduling_mode={self.config.scheduling_mode}")
 

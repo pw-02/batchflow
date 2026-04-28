@@ -34,7 +34,7 @@ from batchflow.common.models import (
     StorageClass,
 )
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-from batchflow.coordinator.batch_coordinator import RollingBatchcoordinator, build_demo_manifest
+from batchflow.coordinator.batch_coordinator import BatchCoordinator, build_demo_manifest
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import OpenJobRequest, coordinatorService
@@ -58,17 +58,17 @@ def _build_service_and_server(
     host: str,
     port: int,
     lookahead_default: int,
-    lookahead_candidate_window: int,
-    ready_ahead_target: int,
+    candidate_window_size: int,
+    target_ready_batches: int,
 ) -> tuple[coordinatorService, coordinatorStore, grpc.Server]:
     store = coordinatorStore()
-    batch_coordinator = RollingBatchcoordinator(lookahead_default=lookahead_default)
+    batch_coordinator = BatchCoordinator(lookahead_default=lookahead_default)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            lookahead_candidate_window=lookahead_candidate_window,
-            reusable_reuse_threshold=1.0,
-            reusable_cost_threshold=8.0,
-            ready_ahead_target=ready_ahead_target,
+            candidate_window_size=candidate_window_size,
+            reuse_threshold=1.0,
+            cache_cost_threshold=8.0,
+            target_ready_batches=target_ready_batches,
         )
     )
     service = coordinatorService(
@@ -212,8 +212,8 @@ def main(args: Any) -> None:
         host=args.host,
         port=args.port,
         lookahead_default=args.lookahead_default,
-        lookahead_candidate_window=args.lookahead_candidate_window,
-        ready_ahead_target=args.ready_ahead_target,
+        candidate_window_size=args.candidate_window_size,
+        target_ready_batches=args.target_ready_batches,
     )
 
     try:
@@ -234,8 +234,8 @@ def main(args: Any) -> None:
         print(f"batch_size={args.batch_size}")
         print(f"lookahead_batches={args.lookahead_batches}")
         print(f"lookahead_default={args.lookahead_default}")
-        print(f"lookahead_candidate_window={args.lookahead_candidate_window}")
-        print(f"ready_ahead_target={args.ready_ahead_target}")
+        print(f"candidate_window_size={args.candidate_window_size}")
+        print(f"target_ready_batches={args.target_ready_batches}")
         print(f"run_ready_case={args.run_ready_case}")
         print(f"run_pending_case={args.run_pending_case}")
 
@@ -286,8 +286,8 @@ if __name__ == "__main__":
             batch_size = 16
             lookahead_batches = 32
             lookahead_default = 32
-            lookahead_candidate_window = 8
-            ready_ahead_target = 8
+            candidate_window_size = 8
+            target_ready_batches = 8
 
             run_ready_case = True
             run_pending_case = True

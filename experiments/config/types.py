@@ -64,12 +64,12 @@ class BatchflowSystemConfig:
     coordinator_grpc_max_workers: int = 8
     coordinator_lookahead_default: int = 64
 
-    scheduler_mode: str = "coordinator_adaptive"
-    scheduler_lookahead_candidate_window: int = 32
-    scheduler_reusable_reuse_threshold: float = 1.0
-    scheduler_reusable_cost_threshold: float = 8.0
-    scheduler_ready_ahead_target: int = 16
-    scheduling_trainer_feedback_weight: float = 0.5
+    scheduler_mode: str = "adaptive"
+    scheduler_candidate_window_size: int = 32
+    scheduler_reuse_threshold: float = 1.0
+    scheduler_cache_cost_threshold: float = 8.0
+    scheduler_target_ready_batches: int = 16
+    scheduling_trainer_bottleneck_weight: float = 0.5
 
     worker_count: int = 1
     worker_s3_fetch_threads: int = 4

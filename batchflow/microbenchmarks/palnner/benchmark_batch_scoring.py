@@ -330,7 +330,7 @@ def scenario_ready_bonus() -> None:
 def scenario_urgency() -> None:
     print("\n=== scenario: urgency / starvation ===")
 
-    scheduler = BatchflowScheduler(SchedulerConfig(ready_ahead_target=4))
+    scheduler = BatchflowScheduler(SchedulerConfig(target_ready_batches=4))
 
     starved_job = make_job("starved", next_batch_index=100)
     healthy_job = make_job("healthy", next_batch_index=100)
@@ -439,7 +439,7 @@ def benchmark_choose_next_batch_for_job(
 ) -> dict[str, float]:
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            lookahead_candidate_window=candidate_window_size,
+            candidate_window_size=candidate_window_size,
         )
     )
 

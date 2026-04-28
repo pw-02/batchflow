@@ -28,8 +28,8 @@ def main() -> None:
     ]
 
     scheduler_modes = [
-        "fifo_static",
-        "coordinator_adaptive",
+        "fifo",
+        "adaptive",
         "trainer_feedback",
     ]
 
