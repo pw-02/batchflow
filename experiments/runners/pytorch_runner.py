@@ -5,6 +5,7 @@ import multiprocessing as mp
 import queue
 import traceback
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -14,6 +15,10 @@ from torch.utils.data import DataLoader
 from experiments.baselines.pytorch_s3_dataset import S3ImageFolderDataset
 from experiments.common.model_zoo import build_model
 from experiments.config.types import JobConfig, PytorchSystemConfig
+from experiments.common.reporting import (
+    CsvStepWriter,
+    build_summary_from_steps_csv,
+)
 from experiments.runners.runner_core import (
     resolve_device_and_amp,
     run_training_loop,
@@ -25,7 +30,7 @@ LOGGER = logging.getLogger("experiments.runners.pytorch_runner")
 
 @dataclass(frozen=True)
 class PytorchJobResult:
-    step_rows: list[dict[str, Any]]
+    steps_path: Path
     summary_row: dict[str, Any]
 
 
@@ -65,14 +70,45 @@ def build_pytorch_dataloader(
     )
 
 
+def _make_extra_summary(
+    *,
+    job_config: JobConfig,
+    pytorch_config: PytorchSystemConfig,
+    run_name: str,
+    job_index: int,
+    device: torch.device,
+    use_amp: bool,
+) -> dict[str, Any]:
+    return {
+        "system": "pytorch",
+        "run_name": run_name,
+        "job_name": job_config.name,
+        "job_index": job_index,
+        "model_name": job_config.model_name,
+        "transform_name": job_config.transform_name,
+        "dataset_name": job_config.dataset_name,
+        "dataset_version": job_config.dataset_version,
+        "dataset_uri": job_config.dataset_uri,
+        "split": job_config.split,
+        "pytorch_num_workers": pytorch_config.num_workers,
+        "pytorch_persistent_workers": pytorch_config.persistent_workers,
+        "assigned_device": str(device),
+        "assigned_use_amp": use_amp,
+    }
+
+
 def _run_pytorch_job(
     *,
     job_config: JobConfig,
     pytorch_config: PytorchSystemConfig,
     run_name: str,
     job_index: int,
+    steps_path: Path,
+    base_meta: dict[str, Any],
+    num_jobs: int,
     pretrained: bool = False,
     show_progress: bool = False,
+    flush_every_steps: int = 10,
 ) -> PytorchJobResult:
     set_seed(job_config.seed)
 
@@ -106,39 +142,56 @@ def _run_pytorch_job(
     )
     criterion = nn.CrossEntropyLoss()
 
-    step_rows, summary_row = run_training_loop(
-        mode="pytorch",
-        batch_iter=dataloader,
-        model=model,
-        optimizer=optimizer,
-        criterion=criterion,
-        num_steps=job_config.num_steps,
-        warmup_steps=job_config.warmup_steps,
-        simulated_compute_time_s=job_config.simulated_compute_time_s,
-        extra_summary={
-            "system": "pytorch",
-            "run_name": run_name,
-            "job_name": job_config.name,
-            "job_index": job_index,
-            "model_name": job_config.model_name,
-            "transform_name": job_config.transform_name,
-            "dataset_name": job_config.dataset_name,
-            "dataset_version": job_config.dataset_version,
-            "dataset_uri": job_config.dataset_uri,
-            "split": job_config.split,
-            "pytorch_num_workers": pytorch_config.num_workers,
-            "pytorch_persistent_workers": pytorch_config.persistent_workers,
-            "assigned_device": str(device),
-            "assigned_use_amp": use_amp,
-        },
+    step_writer = CsvStepWriter(
+        path=steps_path,
+        base_meta=base_meta,
+        job_name=run_name,
+        flush_every_steps=flush_every_steps,
+    )
+
+    extra_summary = _make_extra_summary(
+        job_config=job_config,
+        pytorch_config=pytorch_config,
+        run_name=run_name,
+        job_index=job_index,
         device=device,
         use_amp=use_amp,
-        show_progress=show_progress,
-        progress_desc=run_name,
+    )
+
+    try:
+        runtime_summary = run_training_loop(
+            mode="pytorch",
+            batch_iter=dataloader,
+            model=model,
+            optimizer=optimizer,
+            criterion=criterion,
+            num_steps=job_config.num_steps,
+            warmup_steps=job_config.warmup_steps,
+            simulated_compute_time_s=job_config.simulated_compute_time_s,
+            device=device,
+            use_amp=use_amp,
+            show_progress=show_progress,
+            progress_desc=run_name,
+            on_step_end=step_writer.write_step,
+        )
+    finally:
+        step_writer.close()
+
+    summary_row = build_summary_from_steps_csv(
+        path=steps_path,
+        mode="pytorch",
+        warmup_steps=job_config.warmup_steps,
+        extra_summary={
+            **runtime_summary,
+            **extra_summary,
+            **base_meta,
+            "job_name": run_name,
+            "num_jobs": num_jobs,
+        },
     )
 
     return PytorchJobResult(
-        step_rows=step_rows,
+        steps_path=steps_path,
         summary_row=summary_row,
     )
 
@@ -150,7 +203,11 @@ def _job_process_main(
     pytorch_config: PytorchSystemConfig,
     run_name: str,
     job_index: int,
+    steps_path: Path,
+    base_meta: dict[str, Any],
+    num_jobs: int,
     pretrained: bool,
+    flush_every_steps: int,
 ) -> None:
     try:
         result = _run_pytorch_job(
@@ -158,8 +215,12 @@ def _job_process_main(
             pytorch_config=pytorch_config,
             run_name=run_name,
             job_index=job_index,
+            steps_path=steps_path,
+            base_meta=base_meta,
+            num_jobs=num_jobs,
             pretrained=pretrained,
             show_progress=False,
+            flush_every_steps=flush_every_steps,
         )
 
         result_queue.put(
@@ -195,7 +256,8 @@ def _collect_process_results(
             msg = result_queue.get(timeout=1.0)
         except queue.Empty:
             dead_without_result = [
-                proc for proc in processes
+                proc
+                for proc in processes
                 if not proc.is_alive() and proc.exitcode not in (None, 0)
             ]
 
@@ -240,27 +302,61 @@ def _collect_process_results(
     return results
 
 
+def _steps_path(
+    *,
+    workload_dir: Path,
+    run_name: str,
+    job_name: str,
+    num_jobs: int,
+) -> Path:
+    if num_jobs == 1:
+        return workload_dir / "steps.csv"
+
+    safe = "".join(
+        ch if ch.isalnum() or ch in ("-", "_", ".") else "_"
+        for ch in job_name
+    ).strip("_") or "job"
+
+    return workload_dir / f"steps_{safe}.csv"
+
+
 def run_pytorch_jobs(
     *,
     job_configs: tuple[JobConfig, ...],
     pytorch_config: PytorchSystemConfig,
     run_name: str,
+    workload_dir: Path,
+    base_meta: dict[str, Any],
     pretrained: bool = False,
+    flush_every_steps: int = 10,
 ) -> PytorchRunResult:
     if not job_configs:
         return PytorchRunResult(per_job_results={})
 
-    if len(job_configs) == 1:
+    workload_dir.mkdir(parents=True, exist_ok=True)
+    num_jobs = len(job_configs)
+
+    if num_jobs == 1:
         job_config = job_configs[0]
         job_run_name = run_name or job_config.name
+        steps_path = _steps_path(
+            workload_dir=workload_dir,
+            run_name=run_name,
+            job_name=job_run_name,
+            num_jobs=num_jobs,
+        )
 
         result = _run_pytorch_job(
             job_config=job_config,
             pytorch_config=pytorch_config,
             run_name=job_run_name,
             job_index=0,
+            steps_path=steps_path,
+            base_meta=base_meta,
+            num_jobs=num_jobs,
             pretrained=pretrained,
             show_progress=True,
+            flush_every_steps=flush_every_steps,
         )
 
         return PytorchRunResult(
@@ -273,6 +369,12 @@ def run_pytorch_jobs(
 
     for job_index, job_config in enumerate(job_configs):
         job_run_name = f"{run_name}_job{job_index}_{job_config.name}"
+        steps_path = _steps_path(
+            workload_dir=workload_dir,
+            run_name=run_name,
+            job_name=job_run_name,
+            num_jobs=num_jobs,
+        )
 
         proc = ctx.Process(
             target=_job_process_main,
@@ -282,7 +384,11 @@ def run_pytorch_jobs(
                 "pytorch_config": pytorch_config,
                 "run_name": job_run_name,
                 "job_index": job_index,
+                "steps_path": steps_path,
+                "base_meta": base_meta,
+                "num_jobs": num_jobs,
                 "pretrained": pretrained,
+                "flush_every_steps": flush_every_steps,
             },
             name=job_run_name,
             daemon=False,
