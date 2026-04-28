@@ -9,27 +9,22 @@ from omegaconf import DictConfig, OmegaConf
 
 T = TypeVar("T")
 
-
 @dataclass
 class SchedulerConfig:
     candidate_window_size: int = 8
-    transient_default_ttl_seconds: int = 120
 
-    urgency_weight: float = 8.0
-    proximity_weight: float = 4.0
+    job_urgency_weight: float = 8.0 #which job?
+    batch_proximity_weight: float = 4.0 #which batch within that job?
     reuse_weight: float = 3.0
-    cost_weight: float = 2.0
-    size_weight: float = 1.0
-    ready_bonus: float = 100.0
-
-    default_materialization_cost: float = 1.0
-    default_batch_size_penalty: float = 1.0
+    materialization_cost_weight: float = 1.0
+    # batch_size_penalty_weight: float = 1.0
+    ready_cache_bonus: float = 100.0
 
     reuse_threshold: float = 1.5
     cache_cost_threshold: float = 1.0
     target_ready_batches: int = 4
 
-    scheduling_mode: str = "adaptive"
+    scheduling_strategy: str = "adaptive"
     trainer_bottleneck_weight: float = 0.5
 
 

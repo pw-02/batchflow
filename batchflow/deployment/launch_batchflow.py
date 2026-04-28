@@ -151,7 +151,7 @@ def start_local_coordinator(
         "Coordinator started addr=%s max_workers=%s scheduler=%s",
         coordinator_config.addr,
         coordinator_config.grpc_max_workers,
-        coordinator_config.scheduler.scheduling_mode,
+        coordinator_config.scheduler.scheduling_strategy,
     )
 
     return LocalCoordinatorHandle(server=server)

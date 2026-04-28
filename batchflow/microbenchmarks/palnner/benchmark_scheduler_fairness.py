@@ -153,7 +153,7 @@ def simulate(
     store = FakeStore(jobs, metrics, pending_tasks)
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            scheduling_mode=mode,
+            scheduling_strategy=mode,
             trainer_bottleneck_weight=trainer_bottleneck_weight,
         )
     )

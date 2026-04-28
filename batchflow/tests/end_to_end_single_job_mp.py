@@ -144,7 +144,7 @@ def build_batchflow_only_runtime_mp(
             reuse_threshold=1.0,
             cache_cost_threshold=8.0,
             target_ready_batches=getattr(config, "scheduler_target_ready_batches", 8),
-            scheduling_mode=scheduler_mode,
+            scheduling_strategy=scheduler_mode,
         )
     )
     coordinator_service = coordinatorService(

@@ -163,7 +163,7 @@ def run_scenario(
     for mode in ("fifo", "adaptive", "trainer_feedback"):
         scheduler = BatchflowScheduler(
             SchedulerConfig(
-                scheduling_mode=mode,
+                scheduling_strategy=mode,
                 trainer_bottleneck_weight=trainer_bottleneck_weight,
             )
         )

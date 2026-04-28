@@ -9,7 +9,7 @@ coordinator:
   default_lookahead: 32
 
 scheduler:
-  scheduling_mode: adaptive #defines how the scheduler prioritizes and selects batches or tasks.
+  scheduling_strategy: adaptive  # Defines how the scheduler prioritizes and selects batches or tasks.
   candidate_window_size: 32  # Number of upcoming batches considered when selecting the next batch.
   reuse_threshold: 1.0  # Cache a batch if at least this many other jobs can reuse it in future.
   cache_cost_threshold: 8.0  # Cache the batch if its materialization cost exceeds this threshold.
