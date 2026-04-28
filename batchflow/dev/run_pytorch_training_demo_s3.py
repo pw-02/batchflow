@@ -1,17 +1,15 @@
 """
-PyTorch training demo for BatchFlow.
+PyTorch S3 training demo for BatchFlow.
 
-- Spins up a local coordinator
-- Registers an S3 image-folder manifest
-- Starts local gRPC workers
-- Trains a tiny PyTorch model through BatchFlowIterableDataset
-- Logs throughput and timing metrics
+Supports one or more concurrent trainer jobs.
 """
 
 from __future__ import annotations
 
+import argparse
 import logging
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -20,13 +18,13 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from batchflow.common.utils import CsvLogger, SmoothedMeter
+from batchflow.config.config_types import WorkerRuntimeConfig
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore
-from batchflow.config.config_types import WorkerRuntimeConfig
 from batchflow.trainer.pytorch_dataset import (
     BatchFlowIterableDataset,
     BatchFlowTorchConfig,
@@ -34,7 +32,7 @@ from batchflow.trainer.pytorch_dataset import (
 from batchflow.worker.grpc_runtime import make_worker
 
 
-LOGGER = logging.getLogger("batchflow.dev.pytorch_training_demo")
+LOGGER = logging.getLogger("batchflow.dev.pytorch_s3_training_demo")
 
 
 class TinyImageModel(nn.Module):
@@ -55,106 +53,109 @@ class TinyImageModel(nn.Module):
         return self.net(x)
 
 
-def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run a local PyTorch BatchFlow demo using an S3 image-folder dataset."
     )
 
-    coordinator_addr = "127.0.0.1:50051"
-    run_id = time.strftime("%Y%m%d_%H%M%S")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--coordinator-port", type=int, default=50051)
 
-    warmup_steps = 2
-    max_steps = 10
-    total_steps = warmup_steps + max_steps
+    parser.add_argument("--dataset-id", default="cifar10-s3")
+    parser.add_argument("--dataset-version", default="v1")
+    parser.add_argument("--pipeline-id", default="imagefolder-s3-pipeline")
+    parser.add_argument("--pipeline-version", default="v1")
 
-    store = CoordinatorStore()
+    parser.add_argument("--prefix-uri", default="s3://sdl-cifar10")
+    parser.add_argument("--split", default="train")
+    parser.add_argument("--region", default="us-west-2")
 
-    batch_coordinator = BatchCoordinator(
-        default_lookahead=16,
-    )
+    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--max-steps", type=int, default=10)
+    parser.add_argument("--warmup-steps", type=int, default=2)
+    parser.add_argument("--lookahead", type=int, default=16)
+    parser.add_argument("--shuffle", action="store_true", default=True)
+    parser.add_argument("--no-shuffle", dest="shuffle", action="store_false")
+    parser.add_argument("--seed", type=int, default=123)
 
-    scheduler = BatchflowScheduler(
-        SchedulerConfig(
-            candidate_window_size=8,
-            reuse_threshold=1.0,
-            cache_cost_threshold=8.0,
-            target_ready_batches=4,
+    parser.add_argument("--num-trainers", type=int, default=2)
+
+    parser.add_argument("--num-workers", type=int, default=2)
+    parser.add_argument("--worker-start-port", type=int, default=60061)
+
+    parser.add_argument("--candidate-window-size", type=int, default=8)
+    parser.add_argument("--reuse-threshold", type=float, default=1.0)
+    parser.add_argument("--cache-cost-threshold", type=float, default=8.0)
+    parser.add_argument("--target-ready-batches", type=int, default=4)
+
+    parser.add_argument("--cache-root", default="")
+    parser.add_argument("--results-dir", default="demo_results")
+    parser.add_argument("--keep-cache", action="store_true")
+
+    parser.add_argument("--fetch-timeout-seconds", type=float, default=30.0)
+    parser.add_argument("--request-poll-interval-seconds", type=float, default=0.05)
+
+    return parser.parse_args()
+
+
+def make_workers(
+    *,
+    args: argparse.Namespace,
+    coordinator_addr: str,
+    cache_root: Path,
+):
+    workers = []
+
+    for worker_idx in range(args.num_workers):
+        worker_id = f"worker-{worker_idx}"
+        fetch_port = args.worker_start_port + worker_idx
+
+        workers.append(
+            make_worker(
+                config=WorkerRuntimeConfig(
+                    worker_id=worker_id,
+                    coordinator_addr=coordinator_addr,
+                    fetch_host=args.host,
+                    fetch_port=fetch_port,
+                ),
+                cache_root=str(cache_root / worker_id),
+            )
         )
-    )
 
-    coordinator_service = CoordinatorService(
-        store=store,
-        batch_coordinator=batch_coordinator,
-        scheduler=scheduler,
-    )
+    return workers
 
-    manifest = build_s3_imagefolder_manifest(
-        dataset_id="cifar10-s3",
-        dataset_version="v1",
-        prefix_uri="s3://sdl-cifar10",
-        split="train",
-    )
-    coordinator_service.register_dataset(manifest)
 
-    num_classes = int(manifest.metadata.get("num_classes", 1000))
+def run_trainer(
+    *,
+    trainer_index: int,
+    args: argparse.Namespace,
+    coordinator_addr: str,
+    num_classes: int,
+    run_id: str,
+) -> None:
+    trainer_name = f"trainer-{trainer_index}"
+    job_id = f"torch-job-{trainer_index}"
 
-    server = serve_grpc(
-        coordinator_service,
-        host="127.0.0.1",
-        port=50051,
-    )
-    LOGGER.info("coordinator gRPC server started at %s", coordinator_addr)
-
-    cache_root = Path("tmp") / f"batchflow_torch_demo_cache_{run_id}"
-    if cache_root.exists():
-        shutil.rmtree(cache_root)
-    cache_root.mkdir(parents=True, exist_ok=True)
-
-    workers = [
-        make_worker(
-            config=WorkerRuntimeConfig(
-                worker_id="worker-a",
-                coordinator_addr=coordinator_addr,
-                fetch_host="127.0.0.1",
-                fetch_port=60061,
-            ),
-            cache_root=str(cache_root / "worker-a"),
-        ),
-        make_worker(
-            config=WorkerRuntimeConfig(
-                worker_id="worker-b",
-                coordinator_addr=coordinator_addr,
-                fetch_host="127.0.0.1",
-                fetch_port=60062,
-            ),
-            cache_root=str(cache_root / "worker-b"),
-        ),
-    ]
-
-    for worker in workers:
-        worker.start()
-
-    time.sleep(0.5)
+    logger = logging.getLogger(f"batchflow.dev.pytorch_s3_training_demo.{trainer_name}")
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
             coordinator_addr=coordinator_addr,
-            job_id="",
-            dataset_id="cifar10-s3",
-            dataset_version="v1",
-            pipeline_id="imagefolder-s3-pipeline",
-            pipeline_version="v1",
+            job_id=job_id,
+            dataset_id=args.dataset_id,
+            dataset_version=args.dataset_version,
+            pipeline_id=args.pipeline_id,
+            pipeline_version=args.pipeline_version,
             epoch=0,
-            rank=0,
-            world_size=1,
-            batch_size=8,
+            rank=trainer_index,
+            world_size=args.num_trainers,
+            batch_size=args.batch_size,
             drop_last=False,
-            shuffle=True,
-            seed=123,
-            lookahead_batches=16,
-            request_poll_interval_seconds=0.05,
-            fetch_timeout_seconds=30.0,
+            shuffle=args.shuffle,
+            seed=args.seed,
+            lookahead_batches=args.lookahead,
+            request_poll_interval_seconds=args.request_poll_interval_seconds,
+            fetch_timeout_seconds=args.fetch_timeout_seconds,
         )
     )
 
@@ -173,10 +174,18 @@ def main() -> None:
     step_time_meter = SmoothedMeter(window_size=20)
     throughput_meter = SmoothedMeter(window_size=20)
 
-    metrics_path = Path("demo_results") / f"metrics_{run_id}.csv"
+    metrics_path = (
+        Path(args.results_dir)
+        / f"s3_metrics_{run_id}_{trainer_name}.csv"
+    )
     csv_logger = CsvLogger(metrics_path)
 
-    LOGGER.info("writing trainer metrics to %s", metrics_path.resolve())
+    logger.info(
+        "starting trainer=%s job_id=%s metrics_path=%s",
+        trainer_name,
+        job_id,
+        metrics_path.resolve(),
+    )
 
     loader_iter = None
 
@@ -184,16 +193,16 @@ def main() -> None:
         model.train()
         loader_iter = iter(loader)
 
+        total_steps = args.warmup_steps + args.max_steps
+
         for step in range(total_steps):
             step_start = time.perf_counter()
 
             data_start = time.perf_counter()
-
             try:
                 batch = next(loader_iter)
             except StopIteration:
                 break
-
             data_time_sec = time.perf_counter() - data_start
 
             images = batch["image"]
@@ -214,22 +223,23 @@ def main() -> None:
             current_batch_size = int(images.shape[0])
             samples_per_sec = current_batch_size / max(step_time_sec, 1e-12)
             current_lr = float(optimizer.param_groups[0]["lr"])
-            is_warmup = step < warmup_steps
+            is_warmup = step < args.warmup_steps
 
             data_time_meter.update(data_time_sec)
             compute_time_meter.update(compute_time_sec)
             step_time_meter.update(step_time_sec)
             throughput_meter.update(samples_per_sec)
 
-            LOGGER.info(
+            logger.info(
                 (
-                    "step=%s batch_size=%s warmup=%s "
+                    "trainer=%s step=%s batch_size=%s warmup=%s "
                     "loss=%.4f lr=%.6f "
                     "data_time=%.4fs compute_time=%.4fs "
                     "step_time=%.4fs samples_per_sec=%.2f "
                     "avg_data_time=%.4fs avg_compute_time=%.4fs "
                     "avg_step_time=%.4fs avg_samples_per_sec=%.2f"
                 ),
+                trainer_name,
                 step,
                 current_batch_size,
                 is_warmup,
@@ -249,9 +259,14 @@ def main() -> None:
                 {
                     "timestamp_unix": time.time(),
                     "run_id": run_id,
+                    "trainer_index": trainer_index,
+                    "trainer_name": trainer_name,
+                    "job_id": job_id,
                     "step": step,
                     "warmup": int(is_warmup),
                     "epoch": 0,
+                    "rank": trainer_index,
+                    "world_size": args.num_trainers,
                     "batch_size": current_batch_size,
                     "loss": float(loss.item()),
                     "lr": current_lr,
@@ -269,7 +284,129 @@ def main() -> None:
             if step > 0 and step % 10 == 0:
                 csv_logger.flush()
 
+        if loader_iter is not None:
+            close_fn = getattr(loader_iter, "close", None)
+            if callable(close_fn):
+                close_fn()
+
         csv_logger.flush()
+        logger.info("trainer=%s finished", trainer_name)
+
+    finally:
+        if loader_iter is not None:
+            close_fn = getattr(loader_iter, "close", None)
+            if callable(close_fn):
+                close_fn()
+            del loader_iter
+
+        csv_logger.close()
+
+
+def main() -> None:
+    args = parse_args()
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(threadName)s] [%(name)s] %(message)s",
+    )
+
+    coordinator_addr = f"{args.host}:{args.coordinator_port}"
+    run_id = time.strftime("%Y%m%d_%H%M%S")
+
+    store = CoordinatorStore()
+
+    batch_coordinator = BatchCoordinator(
+        default_lookahead=args.lookahead,
+    )
+
+    scheduler = BatchflowScheduler(
+        SchedulerConfig(
+            candidate_window_size=args.candidate_window_size,
+            reuse_threshold=args.reuse_threshold,
+            cache_cost_threshold=args.cache_cost_threshold,
+            target_ready_batches=args.target_ready_batches,
+        )
+    )
+
+    coordinator_service = CoordinatorService(
+        store=store,
+        batch_coordinator=batch_coordinator,
+        scheduler=scheduler,
+    )
+
+    manifest = build_s3_imagefolder_manifest(
+        dataset_id=args.dataset_id,
+        dataset_version=args.dataset_version,
+        prefix_uri=args.prefix_uri,
+        split=args.split,
+    )
+    coordinator_service.register_dataset(manifest)
+
+    num_classes = int(manifest.metadata.get("num_classes", 1000))
+
+    server = serve_grpc(
+        coordinator_service,
+        host=args.host,
+        port=args.coordinator_port,
+    )
+    LOGGER.info("coordinator gRPC server started at %s", coordinator_addr)
+
+    if args.cache_root:
+        cache_root = Path(args.cache_root)
+    else:
+        cache_root = Path("tmp") / f"batchflow_torch_s3_demo_cache_{run_id}"
+
+    if cache_root.exists():
+        shutil.rmtree(cache_root)
+    cache_root.mkdir(parents=True, exist_ok=True)
+
+    workers = make_workers(
+        args=args,
+        coordinator_addr=coordinator_addr,
+        cache_root=cache_root,
+    )
+
+    for worker in workers:
+        worker.start()
+
+    time.sleep(0.5)
+
+    trainer_errors: list[BaseException] = []
+    trainer_errors_lock = threading.Lock()
+
+    def _run_trainer_with_error_capture(trainer_index: int) -> None:
+        try:
+            run_trainer(
+                trainer_index=trainer_index,
+                args=args,
+                coordinator_addr=coordinator_addr,
+                num_classes=num_classes,
+                run_id=run_id,
+            )
+        except BaseException as exc:
+            LOGGER.exception("trainer-%s failed", trainer_index)
+            with trainer_errors_lock:
+                trainer_errors.append(exc)
+
+    trainer_threads = [
+        threading.Thread(
+            target=_run_trainer_with_error_capture,
+            args=(trainer_index,),
+            name=f"trainer-{trainer_index}",
+            daemon=False,
+        )
+        for trainer_index in range(args.num_trainers)
+    ]
+
+    try:
+        for thread in trainer_threads:
+            thread.start()
+
+        for thread in trainer_threads:
+            thread.join()
+
+        if trainer_errors:
+            raise RuntimeError(f"{len(trainer_errors)} trainer(s) failed") from trainer_errors[0]
 
         LOGGER.info("coordinator-side metrics summary:")
 
@@ -295,45 +432,13 @@ def main() -> None:
         LOGGER.info("cache_root=%s", cache_root.resolve())
 
     finally:
-        csv_logger.close()
-
-        if loader_iter is not None:
-            del loader_iter
-
         for worker in workers:
             worker.stop()
 
         server.stop(0)
 
-import argparse
-
-
-def parse_args():
-    parser = argparse.ArgumentParser()
-
-    # --- general training ---
-    parser.add_argument("--batch-size", type=int, default=1)
-    parser.add_argument("--max-steps", type=int, default=10)
-    parser.add_argument("--lookahead", type=int, default=16)
-    parser.add_argument("--shuffle", action="store_true")
-
-    # --- workers ---
-    parser.add_argument("--num-workers", type=int, default=2)
-    parser.add_argument("--worker-start-port", type=int, default=60061)
-
-    # --- scheduler ---
-    parser.add_argument("--reuse-threshold", type=float, default=1.0)
-    parser.add_argument("--cache-cost-threshold", type=float, default=8.0)
-    parser.add_argument("--target-ready-batches", type=int, default=4)
-
-    # --- runtime ---
-    parser.add_argument("--cache-root", type=str, default="tmp/batchflow_cache")
-
-    # --- s3 only ---
-    parser.add_argument("--prefix-uri", type=str, default=None)
-    parser.add_argument("--region", type=str, default="us-west-2")
-
-    return parser.parse_args()
+        if cache_root.exists() and not args.keep_cache:
+            shutil.rmtree(cache_root)
 
 
 if __name__ == "__main__":

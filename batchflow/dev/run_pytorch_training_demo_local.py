@@ -1,15 +1,10 @@
 """
 PyTorch demo for BatchFlow using the synthetic demo dataset.
-
-- Spins up a local coordinator
-- Registers an in-memory demo manifest
-- Starts local gRPC workers
-- Trains a tiny PyTorch model through BatchFlowIterableDataset
-- Logs throughput and timing metrics
 """
 
 from __future__ import annotations
 
+import argparse
 import logging
 import shutil
 import time
@@ -20,13 +15,13 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from batchflow.common.utils import CsvLogger, SmoothedMeter
+from batchflow.config.config_types import WorkerRuntimeConfig
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.manifest_builder import build_demo_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore
-from batchflow.config.config_types import WorkerRuntimeConfig
 from batchflow.trainer.pytorch_dataset import (
     BatchFlowIterableDataset,
     BatchFlowTorchConfig,
@@ -40,7 +35,6 @@ LOGGER = logging.getLogger("batchflow.dev.pytorch_demo_dataset")
 class TinyModel(nn.Module):
     def __init__(self) -> None:
         super().__init__()
-
         self.net = nn.Sequential(
             nn.Linear(2, 16),
             nn.ReLU(),
@@ -51,30 +45,90 @@ class TinyModel(nn.Module):
         return self.net(x)
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run a local PyTorch BatchFlow demo using the synthetic dataset."
+    )
+
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--coordinator-port", type=int, default=50051)
+
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--max-steps", type=int, default=50)
+    parser.add_argument("--warmup-steps", type=int, default=2)
+    parser.add_argument("--lookahead", type=int, default=32)
+    parser.add_argument("--shuffle", action="store_true", default=True)
+    parser.add_argument("--no-shuffle", dest="shuffle", action="store_false")
+    parser.add_argument("--seed", type=int, default=123)
+
+    parser.add_argument("--num-workers", type=int, default=2)
+    parser.add_argument("--worker-start-port", type=int, default=60061)
+
+    parser.add_argument("--num-shards", type=int, default=1)
+    parser.add_argument("--records-per-shard", type=int, default=1000)
+
+    parser.add_argument("--candidate-window-size", type=int, default=8)
+    parser.add_argument("--reuse-threshold", type=float, default=1.0)
+    parser.add_argument("--cache-cost-threshold", type=float, default=8.0)
+    parser.add_argument("--target-ready-batches", type=int, default=4)
+
+    parser.add_argument("--cache-root", default="")
+    parser.add_argument("--results-dir", default="demo_results")
+    parser.add_argument("--keep-cache", action="store_true")
+
+    return parser.parse_args()
+
+
+def make_workers(
+    *,
+    args: argparse.Namespace,
+    coordinator_addr: str,
+    cache_root: Path,
+):
+    workers = []
+
+    for worker_idx in range(args.num_workers):
+        worker_id = f"worker-{worker_idx}"
+        fetch_port = args.worker_start_port + worker_idx
+
+        workers.append(
+            make_worker(
+                config=WorkerRuntimeConfig(
+                    worker_id=worker_id,
+                    coordinator_addr=coordinator_addr,
+                    fetch_host=args.host,
+                    fetch_port=fetch_port,
+                ),
+                cache_root=str(cache_root / worker_id),
+            )
+        )
+
+    return workers
+
+
 def main() -> None:
+    args = parse_args()
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
 
-    coordinator_addr = "127.0.0.1:50051"
+    coordinator_addr = f"{args.host}:{args.coordinator_port}"
     run_id = time.strftime("%Y%m%d_%H%M%S")
-
-    warmup_steps = 2
-    max_steps = 10
 
     store = CoordinatorStore()
 
     batch_coordinator = BatchCoordinator(
-        default_lookahead=16,
+        default_lookahead=args.lookahead,
     )
 
     scheduler = BatchflowScheduler(
         SchedulerConfig(
-            candidate_window_size=8,
-            reuse_threshold=1.0,
-            cache_cost_threshold=8.0,
-            target_ready_batches=4,
+            candidate_window_size=args.candidate_window_size,
+            reuse_threshold=args.reuse_threshold,
+            cache_cost_threshold=args.cache_cost_threshold,
+            target_ready_batches=args.target_ready_batches,
         )
     )
 
@@ -87,45 +141,34 @@ def main() -> None:
     manifest = build_demo_manifest(
         dataset_id="demo-dataset",
         dataset_version="v1",
-        num_shards=8,
-        records_per_shard=16,
+        num_shards=args.num_shards,
+        records_per_shard=args.records_per_shard,
         source_prefix="memory://demo",
     )
     coordinator_service.register_dataset(manifest)
 
     server = serve_grpc(
         coordinator_service,
-        host="127.0.0.1",
-        port=50051,
+        host=args.host,
+        port=args.coordinator_port,
     )
 
     LOGGER.info("coordinator gRPC server started at %s", coordinator_addr)
 
-    cache_root = Path("tmp") / f"batchflow_torch_demo_dataset_cache_{run_id}"
+    if args.cache_root:
+        cache_root = Path(args.cache_root)
+    else:
+        cache_root = Path("tmp") / f"batchflow_torch_demo_dataset_cache_{run_id}"
+
     if cache_root.exists():
         shutil.rmtree(cache_root)
     cache_root.mkdir(parents=True, exist_ok=True)
 
-    workers = [
-        make_worker(
-            config=WorkerRuntimeConfig(
-                worker_id="worker-a",
-                coordinator_addr=coordinator_addr,
-                fetch_host="127.0.0.1",
-                fetch_port=60061,
-            ),
-            cache_root=str(cache_root / "worker-a"),
-        ),
-        make_worker(
-            config=WorkerRuntimeConfig(
-                worker_id="worker-b",
-                coordinator_addr=coordinator_addr,
-                fetch_host="127.0.0.1",
-                fetch_port=60062,
-            ),
-            cache_root=str(cache_root / "worker-b"),
-        ),
-    ]
+    workers = make_workers(
+        args=args,
+        coordinator_addr=coordinator_addr,
+        cache_root=cache_root,
+    )
 
     for worker in workers:
         worker.start()
@@ -143,8 +186,11 @@ def main() -> None:
             epoch=0,
             rank=0,
             world_size=1,
-            batch_size=4,
-            lookahead_batches=16,
+            batch_size=args.batch_size,
+            drop_last=False,
+            shuffle=args.shuffle,
+            seed=args.seed,
+            lookahead_batches=args.lookahead,
             request_poll_interval_seconds=0.05,
             coordinator_timeout_seconds=5.0,
             fetch_timeout_seconds=5.0,
@@ -168,7 +214,7 @@ def main() -> None:
     step_time_meter = SmoothedMeter(window_size=20)
     throughput_meter = SmoothedMeter(window_size=20)
 
-    metrics_path = Path("demo_results") / f"demo_dataset_metrics_{run_id}.csv"
+    metrics_path = Path(args.results_dir) / f"demo_dataset_metrics_{run_id}.csv"
     csv_logger = CsvLogger(metrics_path)
 
     LOGGER.info("writing trainer metrics to %s", metrics_path.resolve())
@@ -179,16 +225,14 @@ def main() -> None:
         model.train()
         loader_iter = iter(loader)
 
-        for step in range(max_steps):
+        for step in range(args.max_steps):
             step_start = time.perf_counter()
 
             data_start = time.perf_counter()
-
             try:
                 batch = next(loader_iter)
             except StopIteration:
                 break
-
             data_time_sec = time.perf_counter() - data_start
 
             compute_start = time.perf_counter()
@@ -215,7 +259,7 @@ def main() -> None:
             batch_size = int(x.shape[0])
             samples_per_sec = batch_size / max(step_time_sec, 1e-12)
             current_lr = float(optimizer.param_groups[0]["lr"])
-            is_warmup = step < warmup_steps
+            is_warmup = step < args.warmup_steps
 
             data_time_meter.update(data_time_sec)
             compute_time_meter.update(compute_time_sec)
@@ -274,6 +318,11 @@ def main() -> None:
             if step > 0 and step % 10 == 0:
                 csv_logger.flush()
 
+        if loader_iter is not None:
+            close_fn = getattr(loader_iter, "close", None)
+            if callable(close_fn):
+                close_fn()
+
         csv_logger.flush()
 
         LOGGER.info("coordinator-side metrics summary:")
@@ -313,37 +362,9 @@ def main() -> None:
 
         server.stop(0)
 
-        #cleanup cache
-        if cache_root.exists():
+        if cache_root.exists() and not args.keep_cache:
             shutil.rmtree(cache_root)
 
-import argparse
-
-
-def parse_args():
-    parser = argparse.ArgumentParser()
-
-    # --- general training ---
-    parser.add_argument("--batch-size", type=int, default=1)
-    parser.add_argument("--max-steps", type=int, default=10)
-    parser.add_argument("--lookahead", type=int, default=16)
-    parser.add_argument("--shuffle", action="store_true")
-
-    # --- workers ---
-    parser.add_argument("--num-workers", type=int, default=2)
-    parser.add_argument("--worker-start-port", type=int, default=60061)
-
-    # --- scheduler ---
-    parser.add_argument("--reuse-threshold", type=float, default=1.0)
-    parser.add_argument("--cache-cost-threshold", type=float, default=8.0)
-    parser.add_argument("--target-ready-batches", type=int, default=4)
-
-    # --- runtime ---
-    parser.add_argument("--cache-root", type=str, default="tmp/batchflow_cache")
-
-
-
-    return parser.parse_args()
 
 if __name__ == "__main__":
     main()
