@@ -1,7 +1,7 @@
 # BatchFlow
 
 BatchFlow is a distributed data-loading and batch orchestration system for machine learning training pipelines.  
-It decouples data preparation from training, enabling scalable batch materialization, cross-job reuse, and efficient data delivery to trainers.
+It decouples data preparation from training, enabling scalable, on-demand batch generation, cross-job batch reuse, and efficient data delivery to training jobs (referred to as “trainers”).
 
 ---
 
@@ -18,7 +18,7 @@ These are intended to help you quickly understand the system and validate your s
 
 ### 1. Run with Local Demo Dataset
 
-    python run_pytorch_training_demo_local.py
+    python batchflow/dev/run_pytorch_training_demo_local.py
 
 #### What this does
 
@@ -33,7 +33,7 @@ These are intended to help you quickly understand the system and validate your s
 
 ### 2. Run with S3 Dataset
 
-    python run_pytorch_training_demo_s3.py \
+    python batchflow/dev/run_pytorch_training_demo_s3.py \
       --prefix-uri s3://your-bucket/path
 #### What this does
 
@@ -48,7 +48,7 @@ These are intended to help you quickly understand the system and validate your s
 
 ### 3. Run Multiple Trainers (Cache Reuse Demo)
 
-    python run_pytorch_training_demo_local.py \
+    python batchflow/dev/run_pytorch_training_demo_local.py \
       --num-trainers 2 \
       --num-workers 2
 
