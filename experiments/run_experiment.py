@@ -65,7 +65,6 @@ def _build_job(cfg: dict[str, Any]) -> JobConfig:
         dataset_version=str(cfg["dataset_version"]),
         dataset_uri=str(cfg["dataset_uri"]),
         split=str(cfg["split"]),
-        region_name=cfg.get("region_name"),
         model_name=str(cfg["model_name"]),
         transform_name=str(cfg["transform_name"]),
         batch_size=int(cfg["batch_size"]),

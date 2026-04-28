@@ -29,7 +29,6 @@ class JobConfig:
     dataset_version: str = "v1"
     dataset_uri: str = ""
     split: str = "train"
-    region_name: str | None = None
 
     model_name: str = ""
     transform_name: str = ""
