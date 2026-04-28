@@ -1,8 +1,7 @@
 defaults:
   - _self_
-  - system: pytorch # batchflow, pytorch, ray
-  - workload: single_job_imagenet_resnet18
-  - deployment: local_embedded
+  - system: pytorch # batchflow, pytorch
+  - workload: imagenet_resnet18
   - override hydra/hydra_logging: disabled
   - override hydra/job_logging: disabled
 
