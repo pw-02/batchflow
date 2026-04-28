@@ -45,7 +45,6 @@ def build_pytorch_dataloader(
         dataset_version=job_config.dataset_version,
         prefix_uri=job_config.dataset_uri,
         split=job_config.split,
-        region_name=job_config.region_name,
         transform_name=job_config.transform_name,
         simulated_processing_delay_ms=job_config.simulated_processing_delay_ms,
     )
