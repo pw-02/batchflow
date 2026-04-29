@@ -104,58 +104,11 @@ def _build_jobs(cfg: DictConfig) -> tuple[JobConfig, ...]:
     return jobs
 
 
-def _write_results(
-    *,
-    reporter: ExperimentReporter,
-    result,
-) -> None:
-    if len(result.per_job_results) == 1:
-        job_name, job_result = next(iter(result.per_job_results.items()))
-
-        reporter.write_single_job_run(
-            job_name=job_name,
-            step_rows=job_result.step_rows,
-            summary_row=job_result.summary_row,
-        )
-        return
-
-    per_job_payload: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {}
-    aggregate_samples_per_sec = 0.0
-    aggregate_batches_per_sec = 0.0
-
-    for job_name, job_result in result.per_job_results.items():
-        per_job_payload[job_name] = (
-            job_result.step_rows,
-            job_result.summary_row,
-        )
-
-        aggregate_samples_per_sec += float(
-            job_result.summary_row.get("samples_per_sec", 0.0) or 0.0
-        )
-        aggregate_batches_per_sec += float(
-            job_result.summary_row.get("batches_per_sec", 0.0) or 0.0
-        )
-
-    aggregate_summary = {
-        "aggregate_samples_per_sec": aggregate_samples_per_sec,
-        "aggregate_batches_per_sec": aggregate_batches_per_sec,
-        "mean_samples_per_sec_per_job": aggregate_samples_per_sec
-        / max(1, len(per_job_payload)),
-        "mean_batches_per_sec_per_job": aggregate_batches_per_sec
-        / max(1, len(per_job_payload)),
-    }
-
-    reporter.write_multi_job_run(
-        per_job_results=per_job_payload,
-        aggregate_summary=aggregate_summary,
-    )
-
-
 @hydra.main(config_path="./config", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
     mp.freeze_support()
 
-    jobs = _build_jobs(cfg)
+    job_configs = _build_jobs(cfg)
     system_name = str(cfg.system.name)
 
     workload_name = str(cfg.workload.name)
@@ -176,30 +129,35 @@ def main(cfg: DictConfig) -> None:
         "starting workload=%s system=%s num_jobs=%s",
         workload_name,
         system_name,
-        len(jobs),
+        len(job_configs),
     )
 
     if system_name == "pytorch":
-        result = run_pytorch_jobs(
-            job_configs=jobs,
-            pytorch_config=_build_pytorch_config(cfg),
-            run_name=workload_name,
+        run_pytorch_jobs(
+        job_configs=job_configs,
+        pytorch_config=_build_pytorch_config(cfg),
+        output_dir=reporter.workload_dir,)
+
+        reporter.write_summaries_from_step_files(
+            jobs=job_configs,
+            mode="pytorch",
         )
 
     elif system_name == "batchflow":
         result = run_batchflow_jobs(
-            job_configs=jobs,
+            job_configs=job_configs,
             batchflow_client_config=_build_batchflow_client_config(cfg),
             run_name=workload_name,
         )
 
+        reporter.write_single_job_run(
+            job_name=next(iter(result.per_job_results.keys())),
+            step_rows=next(iter(result.per_job_results.values())).step_rows,
+            summary_row=next(iter(result.per_job_results.values())).summary_row,
+        )
+
     else:
         raise ValueError(f"unsupported system.name={system_name!r}")
-
-    _write_results(
-        reporter=reporter,
-        result=result,
-    )
 
     LOGGER.info(
         "all experiments complete. results in %s",

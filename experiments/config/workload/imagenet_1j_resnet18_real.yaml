@@ -1,0 +1,38 @@
+name: imagenet_1j_resnet18_real
+results_dir: results
+
+batchflow_client:
+  prefetch_batches: 2
+  request_poll_interval_seconds: 0.05
+  fetch_timeout_seconds: 30.0
+  coordinator_timeout_seconds: 50.0
+  queue_get_timeout_seconds: 0.5
+  pin_memory: true
+
+pytorch:
+  num_workers: 4
+  persistent_workers: true
+
+job_defaults:
+  dataset_name: imagenet1k-sdl
+  dataset_version: v1
+  dataset_uri: s3://imagenet1k-sdl
+  split: train
+  region_name: us-west-2
+
+  model_name: resnet18
+  transform_name: imagenet_train
+
+  batch_size: 128
+  num_steps: 200
+  warmup_steps: 10
+  learning_rate: 0.001
+  shuffle: true
+  drop_last: false
+
+  device: auto
+  use_amp: null
+
+jobs:
+  - name: resnet18
+    seed: 123

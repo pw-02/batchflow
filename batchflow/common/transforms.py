@@ -101,7 +101,31 @@ def build_image_transform(
             transforms.ToTensor(),
             delay,
         ])
+    # -----------------------------------------------------------------
+    # CIFAR10 STYLE
+    # -----------------------------------------------------------------
 
+    elif name == "cifar10_train":
+        return transforms.Compose([
+            transforms.RandomCrop(32, padding=4),
+            transforms.RandomHorizontalFlip(),
+            transforms.ToTensor(),
+            delay,
+        ])
+
+    elif name == "cifar10_eval":
+        return transforms.Compose([
+            transforms.ToTensor(),
+            delay,
+        ])
+
+    elif name == "cifar10_train_uint8":
+        return transforms.Compose([
+            transforms.RandomCrop(32, padding=4),
+            transforms.RandomHorizontalFlip(),
+            transforms.PILToTensor(),
+            delay,
+        ])
     # -----------------------------------------------------------------
     # LIGHT AUGMENTATION
     # -----------------------------------------------------------------

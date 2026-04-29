@@ -1,0 +1,48 @@
+name: imagenet__4j__mixed__sim
+results_dir: results
+
+job_defaults:
+  dataset_name: imagenet1k-sdl
+  dataset_version: v1
+  dataset_uri: s3://imagenet1k-sdl
+  split: train
+  region_name: us-west-2
+
+  transform_name: imagenet_train
+
+  batch_size: 128
+  num_steps: 200
+  warmup_steps: 10
+  learning_rate: 0.001
+  shuffle: true
+  drop_last: false
+
+  device: cpu
+  use_amp: null
+
+  simulated_processing_delay_ms: 0.0
+
+pytorch:
+  num_workers: 1
+  persistent_workers: false
+
+jobs:
+  - name: resnet18
+    model_name: resnet18
+    seed: 123
+    simulated_compute_time_s: 0.012
+
+  - name: mobilenet_v3_small
+    model_name: mobilenet_v3_small
+    seed: 124
+    simulated_compute_time_s: 0.008
+
+  - name: resnet50
+    model_name: resnet50
+    seed: 125
+    simulated_compute_time_s: 0.025
+
+  - name: vgg16
+    model_name: vgg16
+    seed: 126
+    simulated_compute_time_s: 0.030

@@ -6,8 +6,6 @@ from typing import Any
 
 from omegaconf import OmegaConf
 
-from experiments.common.metrics import build_data_bottleneck_metrics
-
 
 SUMMARY_PREFERRED_COLUMN_ORDER = [
     "system_name",
@@ -16,42 +14,130 @@ SUMMARY_PREFERRED_COLUMN_ORDER = [
     "run_id",
     "run_timestamp",
     "num_jobs",
+
+    "mode",
     "steps_completed",
     "total_time_sec",
     "samples_per_sec",
     "batches_per_sec",
+
     "avg_step_time_sec",
     "avg_data_time_sec",
     "avg_compute_time_sec",
     "data_to_compute_ratio",
     "data_bottleneck_percent",
+
+    "avg_h2d_time_sec",
+    "avg_forward_time_sec",
+    "avg_backward_time_sec",
+    "avg_optimizer_step_time_sec",
+
+    "avg_baseline_io_time_sec",
+    "avg_baseline_decode_time_sec",
+    "avg_baseline_transform_time_sec",
+
+    "avg_batchflow_worker_io_time_sec",
+    "avg_batchflow_worker_decode_time_sec",
+    "avg_batchflow_worker_transform_time_sec",
+    "avg_batchflow_worker_stack_time_sec",
+    "avg_batchflow_worker_serialize_time_sec",
+
+    "avg_batchflow_fetch_time_sec",
+    "avg_batchflow_coordinator_rpc_time_sec",
+    "avg_batchflow_coordinator_sleep_time_sec",
+    "avg_batchflow_coordinator_wait_total_time_sec",
+    "avg_batchflow_coordinator_pending_polls",
+
+    "avg_trainer_decode_time_sec",
+    "avg_trainer_pin_time_sec",
+    "avg_prefetch_queue_size_before_put",
+    "avg_trainer_queue_size_after_get",
+    "avg_trainer_queue_empty_events",
+
+    "device",
+    "use_amp",
+
+    "model_name",
+    "transform_name",
+    "dataset_name",
+    "dataset_version",
+    "dataset_uri",
+    "split",
+
     "aggregate_samples_per_sec",
     "aggregate_batches_per_sec",
     "mean_samples_per_sec_per_job",
     "mean_batches_per_sec_per_job",
 ]
 
+
 STEP_PREFERRED_COLUMN_ORDER = [
-    "system_name",
-    "workload_name",
-    "job_name",
-    "run_id",
-    "run_timestamp",
-    "num_jobs",
     "step",
-    "global_step",
     "warmup",
+    "batch_size",
+    "loss",
+
     "step_time_sec",
     "data_time_sec",
     "compute_time_sec",
+    "h2d_time_sec",
+    "forward_time_sec",
+    "backward_time_sec",
+    "optimizer_step_time_sec",
+
     "samples_per_sec",
-    "batches_per_sec",
+    "rolling_samples_per_sec",
+    "avg_step_time_sec",
+    "avg_data_time_sec",
+    "avg_compute_time_sec",
+
+    "data_bottleneck_percent",
+    "avg_data_bottleneck_percent",
+
+    "baseline_io_time_sec",
+    "baseline_decode_time_sec",
+    "baseline_transform_time_sec",
+
+    "batchflow_worker_io_time_sec",
+    "batchflow_worker_decode_time_sec",
+    "batchflow_worker_transform_time_sec",
+    "batchflow_worker_stack_time_sec",
+    "batchflow_worker_serialize_time_sec",
+
+    "batchflow_fetch_time_sec",
+    "batchflow_coordinator_rpc_time_sec",
+    "batchflow_coordinator_sleep_time_sec",
+    "batchflow_coordinator_wait_total_time_sec",
+    "batchflow_coordinator_pending_polls",
+
+    "trainer_decode_time_sec",
+    "trainer_pin_time_sec",
+    "prefetch_queue_size_before_put",
+    "trainer_queue_size_after_get",
+    "trainer_queue_empty_events",
+
+    "batch_index",
+    "batch_id",
+    "job_id",
+
+    "elapsed_time_sec",
+    "simulated_compute_time_s",
+    "device",
+    "use_amp",
 ]
 
 
 def _sanitize_filename(name: str) -> str:
     safe = "".join(ch if ch.isalnum() or ch in ("-", "_", ".") else "_" for ch in name)
-    return safe.strip("_") or "run"
+    return safe.strip("_") or "job"
+
+
+def steps_path_for_job(
+    *,
+    workload_dir: Path,
+    job_name: str,
+) -> Path:
+    return workload_dir / f"steps_{_sanitize_filename(job_name)}.csv"
 
 
 def _collect_fieldnames(rows: list[dict[str, Any]]) -> list[str]:
@@ -74,8 +160,8 @@ def _order_fieldnames(
     if not preferred_order:
         return fieldnames
 
-    preferred = [f for f in preferred_order if f in fieldnames]
-    remaining = [f for f in fieldnames if f not in preferred]
+    preferred = [field for field in preferred_order if field in fieldnames]
+    remaining = [field for field in fieldnames if field not in preferred]
     return preferred + remaining
 
 
@@ -89,6 +175,7 @@ def write_rows_csv(
         return
 
     path.parent.mkdir(parents=True, exist_ok=True)
+
     fieldnames = _collect_fieldnames(rows)
     fieldnames = _order_fieldnames(fieldnames, preferred_order)
 
@@ -107,8 +194,7 @@ def append_row_csv(
     path.parent.mkdir(parents=True, exist_ok=True)
     file_exists = path.exists()
 
-    fieldnames = list(row.keys())
-    fieldnames = _order_fieldnames(fieldnames, preferred_order)
+    fieldnames = _order_fieldnames(list(row.keys()), preferred_order)
 
     if file_exists:
         with path.open("r", newline="") as f:
@@ -117,6 +203,7 @@ def append_row_csv(
 
         if existing_header:
             merged = list(existing_header)
+
             for key in fieldnames:
                 if key not in merged:
                     merged.append(key)
@@ -125,17 +212,14 @@ def append_row_csv(
 
             if merged != existing_header:
                 with path.open("r", newline="") as f:
-                    reader = csv.DictReader(f)
-                    existing_rows = list(reader)
+                    existing_rows = list(csv.DictReader(f))
 
                 with path.open("w", newline="") as f:
                     writer = csv.DictWriter(f, fieldnames=merged, extrasaction="ignore")
                     writer.writeheader()
                     writer.writerows(existing_rows)
 
-                fieldnames = merged
-            else:
-                fieldnames = existing_header
+            fieldnames = merged
 
     with path.open("a", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
@@ -144,6 +228,40 @@ def append_row_csv(
             writer.writeheader()
 
         writer.writerow(row)
+
+
+class CsvStepWriter:
+    def __init__(
+        self,
+        *,
+        path: Path,
+        flush_every_steps: int = 10,
+    ) -> None:
+        self.path = path
+        self.flush_every_steps = max(1, int(flush_every_steps))
+        self.buffer: list[dict[str, Any]] = []
+
+    def write_step(self, row: dict[str, Any]) -> None:
+        self.buffer.append(dict(row))
+
+        if len(self.buffer) >= self.flush_every_steps:
+            self.flush()
+
+    def flush(self) -> None:
+        if not self.buffer:
+            return
+
+        for row in self.buffer:
+            append_row_csv(
+                self.path,
+                row,
+                preferred_order=STEP_PREFERRED_COLUMN_ORDER,
+            )
+
+        self.buffer.clear()
+
+    def close(self) -> None:
+        self.flush()
 
 
 def read_rows_csv(path: Path) -> list[dict[str, Any]]:
@@ -168,48 +286,6 @@ def _avg_csv(rows: list[dict[str, Any]], key: str) -> float:
     return sum(_to_float(row, key) for row in rows) / len(rows)
 
 
-class CsvStepWriter:
-    def __init__(
-        self,
-        *,
-        path: Path,
-        base_meta: dict[str, Any],
-        job_name: str,
-        flush_every_steps: int = 10,
-    ) -> None:
-        self.path = path
-        self.base_meta = dict(base_meta)
-        self.job_name = job_name
-        self.flush_every_steps = max(1, int(flush_every_steps))
-        self.buffer: list[dict[str, Any]] = []
-
-    def write_step(self, row: dict[str, Any]) -> None:
-        out = dict(row)
-        out.update(self.base_meta)
-        out["job_name"] = self.job_name
-
-        self.buffer.append(out)
-
-        if len(self.buffer) >= self.flush_every_steps:
-            self.flush()
-
-    def flush(self) -> None:
-        if not self.buffer:
-            return
-
-        for row in self.buffer:
-            append_row_csv(
-                self.path,
-                row,
-                preferred_order=STEP_PREFERRED_COLUMN_ORDER,
-            )
-
-        self.buffer.clear()
-
-    def close(self) -> None:
-        self.flush()
-
-
 def build_summary_from_steps_csv(
     *,
     path: Path,
@@ -230,15 +306,16 @@ def build_summary_from_steps_csv(
         "mode": mode,
         "steps_completed": len(rows),
         "total_time_sec": total_time_sec,
-        **build_data_bottleneck_metrics(
-            avg_data_time_sec=avg_data_time_sec,
-            avg_compute_time_sec=avg_compute_time_sec,
-        ),
-        "batches_per_sec": len(valid_rows) / max(total_time_sec, 1e-12),
         "samples_per_sec": total_samples / max(total_time_sec, 1e-12),
+        "batches_per_sec": len(valid_rows) / max(total_time_sec, 1e-12),
+
+        "avg_step_time_sec": _avg_csv(valid_rows, "step_time_sec"),
         "avg_data_time_sec": avg_data_time_sec,
         "avg_compute_time_sec": avg_compute_time_sec,
-        "avg_step_time_sec": _avg_csv(valid_rows, "step_time_sec"),
+        "data_to_compute_ratio": avg_data_time_sec / max(avg_compute_time_sec, 1e-12),
+        "data_bottleneck_percent": avg_data_time_sec
+        / max(avg_data_time_sec + avg_compute_time_sec, 1e-12),
+
         "avg_h2d_time_sec": _avg_csv(valid_rows, "h2d_time_sec"),
         "avg_forward_time_sec": _avg_csv(valid_rows, "forward_time_sec"),
         "avg_backward_time_sec": _avg_csv(valid_rows, "backward_time_sec"),
@@ -246,12 +323,17 @@ def build_summary_from_steps_csv(
             valid_rows,
             "optimizer_step_time_sec",
         ),
+
         "avg_baseline_io_time_sec": _avg_csv(valid_rows, "baseline_io_time_sec"),
-        "avg_baseline_decode_time_sec": _avg_csv(valid_rows, "baseline_decode_time_sec"),
+        "avg_baseline_decode_time_sec": _avg_csv(
+            valid_rows,
+            "baseline_decode_time_sec",
+        ),
         "avg_baseline_transform_time_sec": _avg_csv(
             valid_rows,
             "baseline_transform_time_sec",
         ),
+
         "avg_batchflow_worker_io_time_sec": _avg_csv(
             valid_rows,
             "batchflow_worker_io_time_sec",
@@ -272,7 +354,11 @@ def build_summary_from_steps_csv(
             valid_rows,
             "batchflow_worker_serialize_time_sec",
         ),
-        "avg_batchflow_fetch_time_sec": _avg_csv(valid_rows, "batchflow_fetch_time_sec"),
+
+        "avg_batchflow_fetch_time_sec": _avg_csv(
+            valid_rows,
+            "batchflow_fetch_time_sec",
+        ),
         "avg_batchflow_coordinator_rpc_time_sec": _avg_csv(
             valid_rows,
             "batchflow_coordinator_rpc_time_sec",
@@ -289,6 +375,7 @@ def build_summary_from_steps_csv(
             valid_rows,
             "batchflow_coordinator_pending_polls",
         ),
+
         "avg_trainer_decode_time_sec": _avg_csv(
             valid_rows,
             "trainer_decode_time_sec",
@@ -337,7 +424,13 @@ class ExperimentReporter:
         self.run_id = run_id
         self.run_timestamp = run_timestamp
 
-        self.workload_dir = self.results_dir / self.workload_name
+        # self.workload_dir = self.results_dir / self.workload_name
+        self.workload_dir = (
+            self.results_dir
+            / self.workload_name
+            / self.system_name
+            / self.run_id
+        ) 
         self.workload_dir.mkdir(parents=True, exist_ok=True)
 
         self.all_single_job_summaries_path = (
@@ -360,93 +453,40 @@ class ExperimentReporter:
             "num_jobs": num_jobs,
         }
 
-    def steps_path_for_job(
+    def write_summaries_from_step_files(
         self,
         *,
-        job_name: str,
-        num_jobs: int,
-    ) -> Path:
-        if num_jobs == 1:
-            return self.workload_dir / "steps.csv"
-
-        return self.workload_dir / f"steps_{_sanitize_filename(job_name)}.csv"
-
-    def make_step_writer(
-        self,
-        *,
-        job_name: str,
-        num_jobs: int,
-        flush_every_steps: int = 10,
-    ) -> CsvStepWriter:
-        return CsvStepWriter(
-            path=self.steps_path_for_job(job_name=job_name, num_jobs=num_jobs),
-            base_meta=self._base_meta(num_jobs=num_jobs),
-            job_name=job_name,
-            flush_every_steps=flush_every_steps,
-        )
-
-    def write_single_job_summary_from_steps(
-        self,
-        *,
-        job_name: str,
+        jobs,
         mode: str,
-        warmup_steps: int,
-        extra_summary: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        path = self.steps_path_for_job(job_name=job_name, num_jobs=1)
-
-        summary = build_summary_from_steps_csv(
-            path=path,
-            mode=mode,
-            warmup_steps=warmup_steps,
-            extra_summary=extra_summary,
-        )
-
-        summary.update(self._base_meta(num_jobs=1))
-        summary["job_name"] = job_name
-
-        write_rows_csv(
-            self.workload_dir / "summary.csv",
-            [summary],
-            preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
-        )
-
-        append_row_csv(
-            self.all_single_job_summaries_path,
-            summary,
-            preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
-        )
-
-        return summary
-
-    def write_multi_job_summary_from_steps(
-        self,
-        *,
-        jobs: list[dict[str, Any]],
-    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    ) -> None:
         num_jobs = len(jobs)
-        meta = self._base_meta(num_jobs=num_jobs)
+        base_meta = self._base_meta(num_jobs=num_jobs)
 
         summary_rows: list[dict[str, Any]] = []
 
         for job in jobs:
-            job_name = str(job["job_name"])
-            mode = str(job["mode"])
-            warmup_steps = int(job["warmup_steps"])
-            extra_summary = job.get("extra_summary") or {}
-
-            path = self.steps_path_for_job(job_name=job_name, num_jobs=num_jobs)
-
-            summary = build_summary_from_steps_csv(
-                path=path,
-                mode=mode,
-                warmup_steps=warmup_steps,
-                extra_summary=extra_summary,
+            steps_path = steps_path_for_job(
+                workload_dir=self.workload_dir,
+                job_name=job.name,
             )
 
-            summary.update(meta)
-            summary["job_name"] = job_name
-            summary_rows.append(summary)
+            summary_row = build_summary_from_steps_csv(
+                path=steps_path,
+                mode=mode,
+                warmup_steps=job.warmup_steps,
+                extra_summary={
+                    **base_meta,
+                    "job_name": job.name,
+                    "model_name": job.model_name,
+                    "transform_name": job.transform_name,
+                    "dataset_name": job.dataset_name,
+                    "dataset_version": job.dataset_version,
+                    "dataset_uri": job.dataset_uri,
+                    "split": job.split,
+                },
+            )
+
+            summary_rows.append(summary_row)
 
         write_rows_csv(
             self.workload_dir / "summary.csv",
@@ -454,8 +494,30 @@ class ExperimentReporter:
             preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
         )
 
-        aggregate_summary = self._build_aggregate_summary(summary_rows)
-        aggregate_summary.update(meta)
+        if num_jobs == 1:
+            append_row_csv(
+                self.all_single_job_summaries_path,
+                summary_rows[0],
+                preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
+            )
+            return
+
+        aggregate_samples_per_sec = sum(
+            float(row.get("samples_per_sec", 0.0) or 0.0)
+            for row in summary_rows
+        )
+        aggregate_batches_per_sec = sum(
+            float(row.get("batches_per_sec", 0.0) or 0.0)
+            for row in summary_rows
+        )
+
+        aggregate_summary = {
+            **base_meta,
+            "aggregate_samples_per_sec": aggregate_samples_per_sec,
+            "aggregate_batches_per_sec": aggregate_batches_per_sec,
+            "mean_samples_per_sec_per_job": aggregate_samples_per_sec / max(1, num_jobs),
+            "mean_batches_per_sec_per_job": aggregate_batches_per_sec / max(1, num_jobs),
+        }
 
         write_rows_csv(
             self.workload_dir / "aggregate_summary.csv",
@@ -468,33 +530,3 @@ class ExperimentReporter:
             aggregate_summary,
             preferred_order=SUMMARY_PREFERRED_COLUMN_ORDER,
         )
-
-        return summary_rows, aggregate_summary
-
-    def _build_aggregate_summary(
-        self,
-        summary_rows: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        total_samples_per_sec = sum(
-            float(row.get("samples_per_sec", 0.0) or 0.0)
-            for row in summary_rows
-        )
-        total_batches_per_sec = sum(
-            float(row.get("batches_per_sec", 0.0) or 0.0)
-            for row in summary_rows
-        )
-
-        num_jobs = max(len(summary_rows), 1)
-
-        return {
-            "aggregate_samples_per_sec": total_samples_per_sec,
-            "aggregate_batches_per_sec": total_batches_per_sec,
-            "mean_samples_per_sec_per_job": total_samples_per_sec / num_jobs,
-            "mean_batches_per_sec_per_job": total_batches_per_sec / num_jobs,
-            "steps_completed": min(
-                int(float(row.get("steps_completed", 0) or 0))
-                for row in summary_rows
-            )
-            if summary_rows
-            else 0,
-        }
