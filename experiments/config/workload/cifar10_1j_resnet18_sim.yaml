@@ -39,3 +39,52 @@ job_defaults:
 jobs:
   - name: resnet18
     seed: 123
+
+
+# name: cifar10__1j__resnet18__sim
+# results_dir: results
+
+# batchflow_client:
+#   prefetch_batches: 4
+#   request_poll_interval_seconds: 0.05
+#   fetch_timeout_seconds: 30.0
+#   coordinator_timeout_seconds: 5.0
+#   queue_get_timeout_seconds: 0.5
+#   pin_memory: true
+
+# pytorch:
+#   num_workers: 1
+#   persistent_workers: false
+
+# job_defaults:
+#   # BatchFlow uses this only.
+#   # This must match the dataset registered when BatchFlow launches.
+#   batchflow_dataset_name: cifar10_train
+
+#   # PyTorch baseline uses this only.
+#   pytorch_dataset:
+#     dataset_name: cifar10
+#     dataset_version: v1
+#     dataset_uri: s3://sdl-cifar10
+#     split: train
+#     region_name: us-west-2
+#     transform_name: cifar10_train
+
+#   model_name: resnet18
+
+#   batch_size: 4
+#   num_steps: 10
+#   warmup_steps: 0
+#   learning_rate: 0.001
+#   shuffle: true
+#   drop_last: false
+
+#   device: cpu
+#   use_amp: null
+
+#   simulated_processing_delay_ms: 0.0
+#   simulated_compute_time_s: 0.05
+
+# jobs:
+#   - name: resnet18
+#     seed: 123
