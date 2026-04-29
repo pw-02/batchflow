@@ -142,18 +142,16 @@ def main(cfg: DictConfig) -> None:
             jobs=job_configs,
             mode="pytorch",
         )
-
     elif system_name == "batchflow":
-        result = run_batchflow_jobs(
+        run_batchflow_jobs(
             job_configs=job_configs,
             batchflow_client_config=_build_batchflow_client_config(cfg),
-            run_name=workload_name,
+            output_dir=reporter.workload_dir,
         )
 
-        reporter.write_single_job_run(
-            job_name=next(iter(result.per_job_results.keys())),
-            step_rows=next(iter(result.per_job_results.values())).step_rows,
-            summary_row=next(iter(result.per_job_results.values())).summary_row,
+        reporter.write_summaries_from_step_files(
+            jobs=job_configs,
+            mode="batchflow",
         )
 
     else:

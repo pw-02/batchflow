@@ -21,6 +21,7 @@ from batchflow.config.config_types import (
 )
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
+from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler
 from batchflow.coordinator.service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore
@@ -51,15 +52,6 @@ def setup_logging(base_dir: str | Path = "logs") -> Path:
         force=True,
     )
 
-    for logger_name in list(logging.root.manager.loggerDict):
-        logger = logging.getLogger(logger_name)
-        logger.disabled = False
-        logger.propagate = True
-
-    LOGGER.disabled = False
-    LOGGER.setLevel(logging.INFO)
-
-    # LOGGER.info("logging to %s", log_file)
     return run_dir
 
 
@@ -81,14 +73,6 @@ def setup_worker_logging(worker_id: str, run_dir: str | Path) -> None:
         ],
         force=True,
     )
-
-    for logger_name in list(logging.root.manager.loggerDict):
-        logger = logging.getLogger(logger_name)
-        logger.disabled = False
-        logger.propagate = True
-
-    LOGGER.disabled = False
-    LOGGER.setLevel(logging.INFO)
 
     LOGGER.info("worker logging to %s", log_file)
 
@@ -126,12 +110,58 @@ class ManagedProcessHandle:
             self.process.join(timeout=5.0)
 
 
+def register_dataset_from_config(
+    *,
+    store: CoordinatorStore,
+    cfg: DictConfig,
+) -> None:
+    dataset_cfg = cfg.dataset
+
+    dataset_id = str(dataset_cfg.name)
+    dataset_version = str(dataset_cfg.get("version", "v1"))
+    prefix_uri = str(dataset_cfg.path)
+    split = str(dataset_cfg.get("split", "train"))
+    transform_name = str(dataset_cfg.transform_name)
+
+    manifest = build_s3_imagefolder_manifest(
+        dataset_id=dataset_id,
+        dataset_version=dataset_version,
+        prefix_uri=prefix_uri,
+        split=split,
+        transform_name=transform_name,
+        # force_rebuild=True,
+        # extra_sample_metadata={
+        #         "transform_name": transform_name,
+        # },
+    )
+
+    store.register_dataset(manifest)
+
+    LOGGER.info(
+        "Registered dataset %s:%s samples=%s split=%s transform=%s path=%s",
+        dataset_id,
+        dataset_version,
+        len(manifest.samples),
+        split,
+        transform_name,
+        prefix_uri,
+    )
+
+
 def start_local_coordinator(
     coordinator_config: CoordinatorConfig,
+    cfg: DictConfig,
 ) -> LocalCoordinatorHandle:
-    
     store = CoordinatorStore()
-    batch_coordinator = BatchCoordinator(default_lookahead=coordinator_config.default_lookahead)
+
+    register_dataset_from_config(
+        store=store,
+        cfg=cfg,
+    )
+
+    batch_coordinator = BatchCoordinator(
+        default_lookahead=coordinator_config.default_lookahead
+    )
     scheduler = BatchflowScheduler(coordinator_config.scheduler)
 
     coordinator_service = CoordinatorService(
@@ -185,6 +215,7 @@ def worker_process_entry(
     finally:
         worker.stop()
 
+
 def launch_local_worker_process(
     *,
     worker_config: WorkerRuntimeConfig,
@@ -224,16 +255,19 @@ def launch_local_worker_process(
 def launch_batchflow(
     deployment_config: DeploymentConfig,
     run_dir: Path,
+    cfg: DictConfig,
 ) -> list[RuntimeHandle]:
     handles: list[RuntimeHandle] = []
 
-    coordinator_handle = start_local_coordinator(deployment_config.coordinator)
+    coordinator_handle = start_local_coordinator(
+        deployment_config.coordinator,
+        cfg,
+    )
     handles.append(coordinator_handle)
 
     time.sleep(1.0)
 
     for node in deployment_config.worker_nodes:
-
         for worker_index in range(node.worker_count):
             worker_config = make_worker_runtime_config(
                 node=node,
@@ -268,9 +302,6 @@ def stop_all(handles: list[RuntimeHandle]) -> None:
 def main(cfg: DictConfig) -> None:
     run_dir = setup_logging("logs")
 
-    # LOGGER.info("Starting BatchFlow with configuration:")
-    # LOGGER.info("\n%s", OmegaConf.to_yaml(cfg))
-
     (run_dir / "config.yaml").write_text(
         OmegaConf.to_yaml(cfg),
         encoding="utf-8",
@@ -288,7 +319,11 @@ def main(cfg: DictConfig) -> None:
     signal.signal(signal.SIGTERM, handle_shutdown_signal)
 
     try:
-        handles = launch_batchflow(deployment_config, run_dir)
+        handles = launch_batchflow(
+            deployment_config,
+            run_dir,
+            cfg,
+        )
         LOGGER.info("BatchFlow is running. Press Ctrl+C to stop.")
 
         while True:

@@ -17,7 +17,6 @@ from batchflow.coordinator.service import (
     CloseJobRequest,
     CommitBatchRequest,
     CompleteTaskRequest,
-    CoordinatorStore,
     FailTaskRequest,
     GetNextBatchRequest,
     OpenJobRequest,
@@ -366,7 +365,9 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
     
 
 
-def serve_grpc(coordinator_service: CoordinatorStore, host: str = "127.0.0.1", port: int = 50051,
+def serve_grpc(coordinator_service: CoordinatorStore, 
+               host: str = "127.0.0.1", 
+               port: int = 50051,
                max_workers: int = 8) -> grpc.Server:
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=max_workers),

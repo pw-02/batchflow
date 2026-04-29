@@ -18,26 +18,6 @@ from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.trainer.pytorch")
 
-"""
-the old single _PrefetchWorker thread is replaced by a coordinator + N fetch/decode workers
-the coordinator thread:
-opens the job
-polls coordinator
-turns ready handles into fetch tasks
-fetch/decode worker threads:
-fetch batch payload over gRPC
-decode payload
-optionally pin memory
-commit batch
-put ready batch into the final queue
-the iterator still consumes from one ready queue
-logging still reports:
-queue depth
-produced/consumed
-coordinator wait
-fetch/decode/pin timings
-
-"""
 
 @dataclass
 class TrainerRuntimeFeedbackState:
@@ -117,7 +97,7 @@ class BatchFlowTorchConfig:
     warn_on_queue_empty: bool = True
 
 
-class coordinatorGrpcClient:
+class CoordinatorGrpcClient:
     def __init__(self, coordinator_addr: str) -> None:
         self.coordinator_addr = coordinator_addr
         self.channel: Optional[grpc.Channel] = None
@@ -141,7 +121,7 @@ class coordinatorGrpcClient:
 
     def _require_stub(self) -> batchflow_pb2_grpc.CoordinatorServiceStub:
         if self.stub is None:
-            raise RuntimeError("coordinatorGrpcClient is not connected")
+            raise RuntimeError("CoordinatorGrpcClient is not connected")
         return self.stub
 
     def open_job(self, config: BatchFlowTorchConfig) -> batchflow_pb2.OpenJobResponse:
@@ -422,7 +402,7 @@ class _MultiThreadPrefetchWorker:
         self._coordinator_done = False
         self._end_sent = False
 
-        self._coordinator_client: Optional[coordinatorGrpcClient] = None
+        self._coordinator_client: Optional[CoordinatorGrpcClient] = None
         self._job_id: Optional[str] = None
         self._completed_normally = False
         self._cfg: Optional[BatchFlowTorchConfig] = None
@@ -571,7 +551,7 @@ class _MultiThreadPrefetchWorker:
             self._put_ready_item(_EndItem())
 
     def _coordinator_loop(self) -> None:
-        coordinator_client = coordinatorGrpcClient(self.config.coordinator_addr)
+        coordinator_client = CoordinatorGrpcClient(self.config.coordinator_addr)
         self._coordinator_client = coordinator_client
 
         try:
@@ -720,7 +700,7 @@ class _MultiThreadPrefetchWorker:
 
     def _fetch_worker_loop(self) -> None:
         worker_fetch_client = WorkerFetchClient()
-        coordinator_client = coordinatorGrpcClient(self.config.coordinator_addr)
+        coordinator_client = CoordinatorGrpcClient(self.config.coordinator_addr)
 
         try:
             coordinator_client.connect()

@@ -1,0 +1,5 @@
+name: cifar10
+version: v1
+path: s3://sdl-cifar10
+split: train
+transform_name: cifar10_train

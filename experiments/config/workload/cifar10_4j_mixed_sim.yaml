@@ -1,4 +1,4 @@
-name: cifar10_4j_mixed__sim
+name: cifar10_4j_mixed_sim
 results_dir: results
 
 job_defaults:
