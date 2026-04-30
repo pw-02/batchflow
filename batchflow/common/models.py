@@ -66,20 +66,17 @@ def stable_hash(parts: Iterable[Any]) -> str:
 @dataclass(frozen=True)
 class SampleRef:
     sample_id: str
-    shard_id: str
-    offset: int
     source_uri: str
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    label: int | None = None
+    class_name: str | None = None
+    transform_name: str | None = None
 
 
 @dataclass(frozen=True)
 class DatasetManifest:
     dataset_id: str
-    dataset_version: str
-    samples: List[SampleRef]
-    metadata: Dict[str, Any] = field(default_factory=dict)
-    num_classes: Optional[int] = None
-    num_samples: Optional[int] = None
+    samples: list[SampleRef]
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def sample_count(self) -> int:
         return len(self.samples)

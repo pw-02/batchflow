@@ -14,14 +14,14 @@ coordinator:
     target_ready_batches: 16  # Aim to keep this many batches ready ahead of the trainer.
     trainer_bottleneck_weight: 0.5  # How strongly to prioritize jobs that are bottlenecked on data.
 
-worker_nodes:
-  - name: local-node
-    host: 127.0.0.1
+worker_hosts:
+  - id: local-node
+    hostname: 127.0.0.1
     worker_count: 1
     worker_port_start: 60061
     cache_dir: worker_cache
 
-    runtime:
+    worker_config:
       poll_interval_seconds: 0.02
       heartbeat_interval_seconds: 2.0
       s3_fetch_threads: 4

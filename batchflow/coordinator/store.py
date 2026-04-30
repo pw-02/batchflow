@@ -111,15 +111,13 @@ class CoordinatorStore:
 
     def register_dataset(self, manifest: DatasetManifest) -> None:
         with self._lock:
-            key = (manifest.dataset_id, manifest.dataset_version)
-            self._datasets[key] = manifest
+            self._datasets[manifest.dataset_id] = manifest
 
-    def get_dataset(self, dataset_id: str, dataset_version: str) -> DatasetManifest:
+    def get_dataset(self, dataset_id: str) -> DatasetManifest:
         with self._lock:
-            key = (dataset_id, dataset_version)
-            if key not in self._datasets:
-                raise KeyError(f"unknown dataset {dataset_id}:{dataset_version}")
-            return self._datasets[key]
+            if dataset_id not in self._datasets:
+                raise KeyError(f"unknown dataset {dataset_id}")
+            return self._datasets[dataset_id]
 
     # -------------------------------------------------------------------------
     # Job management

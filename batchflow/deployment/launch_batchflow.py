@@ -14,9 +14,12 @@ from omegaconf import DictConfig, OmegaConf
 
 from batchflow.config.config_types import (
     CoordinatorConfig,
+    DatasetConfig,
     DeploymentConfig,
-    WorkerRuntimeConfig,
-    make_worker_runtime_config,
+    WorkerHostConfig,
+    WorkerConfig,
+
+    parse_dataset_config,
     parse_deployment_config,
 )
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
@@ -28,45 +31,58 @@ from batchflow.coordinator.store import CoordinatorStore
 from batchflow.worker.grpc_runtime import make_worker
 
 
-LOGGER = logging.getLogger("batchflow.deployment.launch_batchflow")
+LOGGER = logging.getLogger("batchflow.service")
 
 
-def setup_logging(base_dir: str | Path = "logs") -> Path:
+def _log_level(level: str | int) -> int:
+    if isinstance(level, int):
+        return level
+    return getattr(logging, level.upper(), logging.INFO)
+
+
+def setup_logging(
+    base_dir: str | Path = "logs",
+    level: str | int = "INFO",
+) -> Path:
     base_dir = Path(base_dir).resolve()
-    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    run_dir = base_dir / timestamp
+    # timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    # run_dir = base_dir / timestamp
+    run_dir = base_dir
     run_dir.mkdir(parents=True, exist_ok=True)
 
     log_file = run_dir / "batchflow.log"
+    log_level = _log_level(level)
 
     logging.basicConfig(
-        level=logging.INFO,
-        format=(
-            "%(asctime)s | %(levelname)s | %(processName)s | "
-            "%(name)s | %(message)s"
-        ),
+        level=log_level,
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+        # datefmt="%H:%M:%S",
         handlers=[
             logging.StreamHandler(),
             logging.FileHandler(log_file, mode="w", encoding="utf-8"),
         ],
         force=True,
     )
+
+    LOGGER.disabled = False
+    LOGGER.setLevel(log_level)
+    LOGGER.propagate = True
 
     return run_dir
 
 
-def setup_worker_logging(worker_id: str, run_dir: str | Path) -> None:
-    run_dir = Path(run_dir).resolve()
-    run_dir.mkdir(parents=True, exist_ok=True)
-
-    log_file = run_dir / f"worker-{worker_id}.log"
+def setup_worker_logging(
+    worker_id: str,
+    run_dir: str | Path,
+    level: str | int = "INFO",
+) -> None:
+    log_file = Path(run_dir).resolve() / f"worker-{worker_id}.log"
+    log_level = _log_level(level)
 
     logging.basicConfig(
-        level=logging.INFO,
-        format=(
-            "%(asctime)s | %(levelname)s | %(processName)s | "
-            "%(name)s | %(message)s"
-        ),
+        level=log_level,
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+        # datefmt="%H:%M:%S",
         handlers=[
             logging.StreamHandler(),
             logging.FileHandler(log_file, mode="w", encoding="utf-8"),
@@ -74,7 +90,11 @@ def setup_worker_logging(worker_id: str, run_dir: str | Path) -> None:
         force=True,
     )
 
-    LOGGER.info("worker logging to %s", log_file)
+    LOGGER.disabled = False
+    LOGGER.setLevel(log_level)
+    LOGGER.propagate = True
+
+    LOGGER.info("Worker log file: %s", log_file)
 
 
 class RuntimeHandle(Protocol):
@@ -89,6 +109,7 @@ class LocalCoordinatorHandle:
     def stop(self) -> None:
         LOGGER.info("Stopping coordinator")
         self.server.stop(0)
+        LOGGER.info("Coordinator stopped")
 
 
 @dataclass
@@ -97,7 +118,7 @@ class ManagedProcessHandle:
     process: mp.Process
 
     def stop(self) -> None:
-        LOGGER.info("Stopping worker process: %s", self.name)
+        LOGGER.info("Stopping worker: %s", self.name)
 
         if self.process.is_alive():
             self.process.terminate()
@@ -105,58 +126,58 @@ class ManagedProcessHandle:
         self.process.join(timeout=5.0)
 
         if self.process.is_alive():
-            LOGGER.warning("Force killing worker process: %s", self.name)
+            LOGGER.warning("Worker did not stop cleanly; killing: %s", self.name)
             self.process.kill()
             self.process.join(timeout=5.0)
+
+        LOGGER.info(
+            "Worker stopped: %s, exitcode=%s",
+            self.name,
+            self.process.exitcode,
+        )
 
 
 def register_dataset_from_config(
     *,
     store: CoordinatorStore,
-    cfg: DictConfig,
+    dataset_config: DatasetConfig,
 ) -> None:
-    dataset_cfg = cfg.dataset
-
-    dataset_id = str(dataset_cfg.name)
-    dataset_version = str(dataset_cfg.get("version", "v1"))
-    prefix_uri = str(dataset_cfg.path)
-    split = str(dataset_cfg.get("split", "train"))
-    transform_name = str(dataset_cfg.transform_name)
+    LOGGER.info("Preparing dataset %r", dataset_config.dataset_id)
+    LOGGER.info("  source:    %s", dataset_config.prefix_uri)
+    LOGGER.info("  split:     %s", dataset_config.split)
+    LOGGER.info("  transform: %s", dataset_config.transform_name)
 
     manifest = build_s3_imagefolder_manifest(
-        dataset_id=dataset_id,
-        dataset_version=dataset_version,
-        prefix_uri=prefix_uri,
-        split=split,
-        transform_name=transform_name,
-        # force_rebuild=True,
-        # extra_sample_metadata={
-        #         "transform_name": transform_name,
-        # },
+        dataset_id=str(dataset_config.dataset_id),
+        prefix_uri=str(dataset_config.prefix_uri),
+        split=str(dataset_config.split),
+        transform_name=dataset_config.transform_name,
+        force_rebuild=False,
     )
 
     store.register_dataset(manifest)
 
     LOGGER.info(
-        "Registered dataset %s:%s samples=%s split=%s transform=%s path=%s",
-        dataset_id,
-        dataset_version,
-        len(manifest.samples),
-        split,
-        transform_name,
-        prefix_uri,
+        "Dataset ready: %s, %s samples",
+        manifest.dataset_id,
+        manifest.sample_count(),
     )
 
 
-def start_local_coordinator(
+def start_coordinator(
     coordinator_config: CoordinatorConfig,
-    cfg: DictConfig,
+    dataset_config: DatasetConfig,
 ) -> LocalCoordinatorHandle:
+    LOGGER.info("Starting coordinator")
+    LOGGER.info("  address:     %s", coordinator_config.addr)
+    LOGGER.info("  max workers: %s", coordinator_config.grpc_max_workers)
+    LOGGER.info("  scheduler:   %s", coordinator_config.scheduler.scheduling_strategy)
+
     store = CoordinatorStore()
 
     register_dataset_from_config(
         store=store,
-        cfg=cfg,
+        dataset_config=dataset_config,
     )
 
     batch_coordinator = BatchCoordinator(
@@ -177,50 +198,53 @@ def start_local_coordinator(
         max_workers=coordinator_config.grpc_max_workers,
     )
 
-    LOGGER.info(
-        "Coordinator started addr=%s max_workers=%s scheduler=%s",
-        coordinator_config.addr,
-        coordinator_config.grpc_max_workers,
-        coordinator_config.scheduler.scheduling_strategy,
-    )
+    LOGGER.info("Coordinator ready")
 
     return LocalCoordinatorHandle(server=server)
 
 
 def worker_process_entry(
-    worker_config: WorkerRuntimeConfig,
+    worker_config: WorkerConfig,
     cache_root: str,
     run_dir: str,
+    log_level: str | int = "INFO",
 ) -> None:
-    setup_worker_logging(worker_config.worker_id, run_dir)
-
-    LOGGER.info(
-        "Starting worker process worker_id=%s coordinator=%s fetch_addr=%s:%s cache_root=%s",
-        worker_config.worker_id,
-        worker_config.coordinator_addr,
-        worker_config.fetch_host,
-        worker_config.fetch_port,
-        cache_root,
+    setup_worker_logging(
+        worker_id=worker_config.worker_id,
+        run_dir=run_dir,
+        level=log_level,
     )
+
+    LOGGER.info("Starting worker")
+    LOGGER.info("  id:          %s", worker_config.worker_id)
+    LOGGER.info("  coordinator: %s", worker_config.coordinator_addr)
+    LOGGER.info("  fetch:       %s:%s", worker_config.fetch_host, worker_config.fetch_port)
+    LOGGER.info("  cache:       %s", cache_root)
 
     worker = make_worker(
         config=worker_config,
         cache_root=cache_root,
     )
-    worker.start()
 
     try:
+        worker.start()
+        LOGGER.info("Worker ready: %s", worker_config.worker_id)
+
         while True:
             time.sleep(3600)
+
     finally:
+        LOGGER.info("Worker shutting down: %s", worker_config.worker_id)
         worker.stop()
+        LOGGER.info("Worker shutdown complete: %s", worker_config.worker_id)
 
 
 def launch_local_worker_process(
     *,
-    worker_config: WorkerRuntimeConfig,
+    worker_config: WorkerConfig,
     cache_root: Path,
     run_dir: Path,
+    log_level: str | int = "INFO",
 ) -> ManagedProcessHandle:
     cache_root.mkdir(parents=True, exist_ok=True)
 
@@ -228,7 +252,12 @@ def launch_local_worker_process(
 
     process = ctx.Process(
         target=worker_process_entry,
-        args=(worker_config, str(cache_root), str(run_dir)),
+        args=(
+            worker_config,
+            str(cache_root),
+            str(run_dir),
+            log_level,
+        ),
         name=worker_config.worker_id,
         daemon=True,
     )
@@ -236,14 +265,9 @@ def launch_local_worker_process(
     process.start()
 
     LOGGER.info(
-        "Started worker process worker_id=%s pid=%s fetch_addr=%s:%s coordinator=%s cache_root=%s log_dir=%s",
+        "Worker ready: %s, pid=%s",
         worker_config.worker_id,
         process.pid,
-        worker_config.fetch_host,
-        worker_config.fetch_port,
-        worker_config.coordinator_addr,
-        cache_root,
-        run_dir,
     )
 
     return ManagedProcessHandle(
@@ -252,37 +276,60 @@ def launch_local_worker_process(
     )
 
 
-def launch_batchflow(
+def launch_colocated_batchflow(
     deployment_config: DeploymentConfig,
+    dataset_config: DatasetConfig,
     run_dir: Path,
-    cfg: DictConfig,
+    log_level: str | int = "INFO",
 ) -> list[RuntimeHandle]:
+
+
     handles: list[RuntimeHandle] = []
 
-    coordinator_handle = start_local_coordinator(
+    coordinator_handle = start_coordinator(
         deployment_config.coordinator,
-        cfg,
+        dataset_config,
     )
     handles.append(coordinator_handle)
 
     time.sleep(1.0)
 
-    for node in deployment_config.worker_nodes:
-        for worker_index in range(node.worker_count):
-            worker_config = make_worker_runtime_config(
-                node=node,
-                worker_index=worker_index,
+    worker_count = sum(host.worker_count for host in deployment_config.worker_hosts)
+    LOGGER.info("Starting %s worker(s)", worker_count)
+    
+    for worker_host in deployment_config.worker_hosts:
+        LOGGER.info("Worker host: %s", worker_host.id)
+        LOGGER.info("  hostname:   %s", worker_host.hostname)
+        LOGGER.info("  workers:   %s", worker_host.worker_count)
+        LOGGER.info("  cache dir: %s", worker_host.cache_dir)
+
+        for worker_index in range(worker_host.worker_count):
+            worker_config = WorkerConfig(
+                worker_id=f"{worker_host.id}-worker-{worker_index}",
                 coordinator_addr=deployment_config.coordinator.addr,
+                hostname=worker_host.hostname,
+                fetch_port=worker_host.worker_port(worker_index),
+                poll_interval_seconds=worker_host.worker_config.poll_interval_seconds,
+                heartbeat_interval_seconds=worker_host.worker_config.heartbeat_interval_seconds,
+                s3_fetch_threads=worker_host.worker_config.s3_fetch_threads,
+                decode_threads=worker_host.worker_config.decode_threads,
+                transient_ttl=worker_host.worker_config.transient_ttl,
+                transient_storage=worker_host.worker_config.transient_storage,
+                enable_simulated_delay=worker_host.worker_config.enable_simulated_delay,
+                records_per_second=worker_host.worker_config.records_per_second,
             )
 
             worker_handle = launch_local_worker_process(
                 worker_config=worker_config,
-                cache_root=Path(node.cache_dir) / worker_config.worker_id,
+                cache_root=Path(worker_host.cache_dir) / worker_config.worker_id,
                 run_dir=run_dir,
+                log_level=log_level,
             )
-
             handles.append(worker_handle)
 
+
+
+    LOGGER.info("BatchFlow ready")
     return handles
 
 
@@ -293,25 +340,36 @@ def stop_all(handles: list[RuntimeHandle]) -> None:
         try:
             handle.stop()
         except Exception:
-            LOGGER.exception("Failed to stop runtime handle cleanly")
+            LOGGER.exception("Failed to stop runtime handle: %s", handle)
 
     LOGGER.info("BatchFlow stopped")
 
 
 @hydra.main(config_path="../config", config_name="config", version_base=None)
 def main(cfg: DictConfig) -> None:
-    run_dir = setup_logging("logs")
+    log_level = cfg.logging.level
+    
+    run_dir = setup_logging(
+        base_dir="batchflow/logs",
+        level=log_level,
+    )
 
-    (run_dir / "config.yaml").write_text(
+    config_path = run_dir / "config.yaml"
+    config_path.write_text(
         OmegaConf.to_yaml(cfg),
         encoding="utf-8",
     )
 
-    deployment_config = parse_deployment_config(cfg)
+    LOGGER.info("BatchFlow launch started")
+    LOGGER.info("Logs: %s", run_dir)
+    LOGGER.info("Config saved: %s", config_path)
+
+    deployment_config = parse_deployment_config(cfg.deployment)
+    dataset_config = parse_dataset_config(cfg.dataset)
     handles: list[RuntimeHandle] = []
 
     def handle_shutdown_signal(signum: int, frame: Any) -> None:
-        LOGGER.info("Received shutdown signal: %s", signum)
+        LOGGER.info("Shutdown signal received: %s", signum)
         stop_all(handles)
         raise SystemExit(0)
 
@@ -319,12 +377,14 @@ def main(cfg: DictConfig) -> None:
     signal.signal(signal.SIGTERM, handle_shutdown_signal)
 
     try:
-        handles = launch_batchflow(
-            deployment_config,
-            run_dir,
-            cfg,
+        handles = launch_colocated_batchflow(
+            deployment_config=deployment_config,
+            dataset_config=dataset_config,
+            run_dir=run_dir,
+            log_level=log_level,
         )
-        LOGGER.info("BatchFlow is running. Press Ctrl+C to stop.")
+
+        LOGGER.info("Press Ctrl+C to stop")
 
         while True:
             time.sleep(1.0)

@@ -21,7 +21,7 @@ from batchflow.common.models import StorageClass
 from batchflow.common.s3io import read_s3_bytes, get_s3_client
 from batchflow.common.transforms import build_image_transform
 from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-from batchflow.config.config_types import WorkerRuntimeConfig
+from batchflow.config.config_types import WorkerConfig
 LOGGER = logging.getLogger("batchflow.worker.grpc")
 
 
@@ -183,7 +183,7 @@ class WorkerRuntime:
     def __init__(
         self,
         *,
-        config: WorkerRuntimeConfig,
+        config: WorkerConfig,
         coordinator_client: CoordinatorGrpcClient,
         cache_store: LocalCacheStore,
     ) -> None:
@@ -206,8 +206,7 @@ class WorkerRuntime:
         self.coordinator_client.register_worker(
             worker_id=self.config.worker_id,
             hostname=self.config.hostname,
-            capabilities=self.config.capabilities
-            or ["image", "jsonl", "local-cache", "grpc-fetch"],
+            capabilities=["image", "jsonl", "local-cache", "grpc-fetch"],
             metadata={
                 "fetch_host": self.config.fetch_host,
                 "fetch_port": str(self.config.fetch_port),
@@ -622,7 +621,7 @@ def _storage_class_proto_to_model(value: int):
 
 def make_worker(
     *,
-    config: WorkerRuntimeConfig,
+    config: WorkerConfig,
     cache_root: str,
 ) -> "WorkerRuntime":
     
@@ -664,7 +663,7 @@ def make_worker(
 #         worker_id=worker_id,
 #         transient_storage=transient_storage,
 #     )
-#     config = WorkerRuntimeConfig(
+#     config = WorkerConfig(
 #         worker_id=worker_id,
 #         coordinator_addr=coordinator_addr,
 #         fetch_host=fetch_host,

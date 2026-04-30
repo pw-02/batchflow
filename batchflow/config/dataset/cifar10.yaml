@@ -1,5 +1,4 @@
-name: cifar10
-version: v1
-path: s3://sdl-cifar10
+dataset_id: cifar10
+prefix_uri: s3://cifar10-bf
 split: train
 transform_name: cifar10_train

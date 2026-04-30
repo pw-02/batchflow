@@ -42,12 +42,18 @@ class CoordinatorConfig:
 
 
 @dataclass
-class WorkerRuntimeConfig:
+class DatasetConfig:
+    dataset_id: str
+    prefix_uri: str
+    split: str
+    transform_name: str
+
+@dataclass
+class WorkerConfig:
     worker_id: str = "worker-0"
 
     coordinator_addr: str = "127.0.0.1:50051"
-    hostname: str = field(default_factory=socket.gethostname)
-    capabilities: list[str] | None = None
+    hostname: str = "127.0.0.1"
 
     fetch_host: str = "127.0.0.1"
     fetch_port: int = 0
@@ -64,17 +70,16 @@ class WorkerRuntimeConfig:
     enable_simulated_delay: bool = False
     records_per_second: float = 0.0
 
-
 @dataclass
-class WorkerNodeConfig:
-    name: str = "local-node"
-    host: str = "127.0.0.1"
+class WorkerHostConfig:
+    id: str = "local-node"
+    hostname: str = "127.0.0.1"
 
     worker_count: int = 1
     worker_port_start: int = 60061
     cache_dir: str = "worker_cache"
 
-    runtime: WorkerRuntimeConfig = field(default_factory=WorkerRuntimeConfig)
+    worker_config: WorkerConfig = field(default_factory=WorkerConfig)
 
     ssh_user: str | None = None
     ssh_key_path: str | None = None
@@ -82,13 +87,13 @@ class WorkerNodeConfig:
     def worker_port(self, worker_index: int) -> int:
         return self.worker_port_start + worker_index
 
-
 @dataclass
 class DeploymentConfig:
     mode: str = "co-located"
 
     coordinator: CoordinatorConfig = field(default_factory=CoordinatorConfig)
-    worker_nodes: list[WorkerNodeConfig] = field(default_factory=list)
+    worker_hosts: list[WorkerHostConfig] = field(default_factory=list)
+    # dataset: DatasetConfig = field(default_factory=DatasetConfig)
 
     startup_timeout_seconds: float = 30.0
     shutdown_timeout_seconds: float = 10.0
@@ -104,22 +109,27 @@ def merge_dataclass(cls: type[T], cfg: DictConfig | dict) -> T:
     )
 
 
-def parse_deployment_config(cfg: DictConfig) -> DeploymentConfig:
-    return merge_dataclass(DeploymentConfig, cfg.deployment)
 
-def make_worker_runtime_config(
-    node: WorkerNodeConfig,
+def parse_deployment_config(cfg: DictConfig) -> DeploymentConfig:
+    return merge_dataclass(DeploymentConfig, cfg)
+
+def parse_dataset_config(cfg: DictConfig) -> DatasetConfig:
+    return merge_dataclass(DatasetConfig, cfg)
+
+
+def make_worker_config(
+    *,
+    node: WorkerHostConfig,
     worker_index: int,
     coordinator_addr: str,
-) -> WorkerRuntimeConfig:
-    base = node.runtime
+) -> WorkerConfig:
+    base = node.worker_config
 
-    return WorkerRuntimeConfig(
-        worker_id=f"{node.name}-worker-{worker_index}",
+    return WorkerConfig(
+        worker_id=f"{node.id}-worker-{worker_index}",
         coordinator_addr=coordinator_addr,
-        hostname=node.host,
-        capabilities=base.capabilities,
-        fetch_host=node.host,
+        hostname=node.hostname,
+        fetch_host=node.hostname,
         fetch_port=node.worker_port(worker_index),
         poll_interval_seconds=base.poll_interval_seconds,
         heartbeat_interval_seconds=base.heartbeat_interval_seconds,

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Any
 
 from batchflow.common.models import DatasetManifest, SampleRef
 from batchflow.common.s3io import iter_s3_prefix, read_s3_json, write_s3_json
 
-LOGGER = logging.getLogger("batchflow.coordinator.manifest_builder")
-
+LOGGER = logging.getLogger("batchflow.service")
 
 IMAGE_EXTENSIONS: tuple[str, ...] = (
     ".jpg",
@@ -21,39 +21,30 @@ IMAGE_EXTENSIONS: tuple[str, ...] = (
 def build_demo_manifest(
     *,
     dataset_id: str = "demo-dataset",
-    dataset_version: str = "v1",
     num_shards: int = 8,
     records_per_shard: int = 16,
     source_prefix: str = "memory://demo",
+    transform_name: str | None = None,
 ) -> DatasetManifest:
     samples: list[SampleRef] = []
 
     for shard_idx in range(num_shards):
-        shard_id = f"shard-{shard_idx}"
-        source_uri = f"{source_prefix}/{shard_id}"
-
         for offset in range(records_per_shard):
             samples.append(
                 SampleRef(
-                    sample_id=f"{dataset_id}:{dataset_version}:{shard_id}:{offset}",
-                    shard_id=shard_id,
-                    offset=offset,
-                    source_uri=source_uri,
-                    metadata={
-                        "storage": "memory",
-                        "format": "demo",
-                    },
+                    sample_id=f"{dataset_id}:shard-{shard_idx}:{offset}",
+                    source_uri=f"{source_prefix}/shard-{shard_idx}",
+                    transform_name=transform_name,
                 )
             )
 
     return DatasetManifest(
         dataset_id=dataset_id,
-        dataset_version=dataset_version,
         samples=samples,
-        num_classes=None,
-        num_samples=len(samples),
         metadata={
             "source": "demo",
+            "storage": "memory",
+            "format": "demo",
             "num_shards": num_shards,
             "records_per_shard": records_per_shard,
             "num_samples": len(samples),
@@ -65,106 +56,39 @@ def _default_manifest_uri(
     *,
     prefix_uri: str,
     dataset_id: str,
-    dataset_version: str,
     split: str,
 ) -> str:
     base = prefix_uri.rstrip("/")
-    return (
-        f"{base}/_batchflow/manifests/"
-        f"{dataset_id}/{dataset_version}/{split}.manifest.json"
-    )
+    return f"{base}/batchflow/manifests/{dataset_id}_{split}.manifest.json"
 
 
-def _as_int(value: Any) -> int | None:
-    if value is None:
-        return None
-
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _infer_num_classes(samples: list[SampleRef]) -> int | None:
-    labels: set[int] = set()
-    class_names: set[str] = set()
-
-    for sample in samples:
-        label = sample.metadata.get("label")
-        if label is not None:
-            try:
-                labels.add(int(label))
-            except (TypeError, ValueError):
-                pass
-
-        class_name = sample.metadata.get("class_name")
-        if class_name:
-            class_names.add(str(class_name))
-
-    if class_names:
-        return len(class_names)
-
-    if labels:
-        return len(labels)
-
-    return None
-
-
-def _manifest_from_payload(payload: dict[str, Any]) -> DatasetManifest:
+def _manifest_from_payload(payload: dict[str, Any],transform_name: str | None = None,) -> DatasetManifest:
     metadata = dict(payload.get("metadata", {}))
-    sample_payloads = payload.get("samples", [])
-
     samples = [
         SampleRef(
             sample_id=str(item["sample_id"]),
-            shard_id=str(item["shard_id"]),
-            offset=int(item["offset"]),
             source_uri=str(item["source_uri"]),
-            metadata=dict(item.get("metadata", {})),
+            label=int(item["label"]) if item.get("label") is not None else None,
+            class_name=str(item["class_name"]) if item.get("class_name") is not None else None,
+            transform_name=transform_name,
         )
-        for item in sample_payloads
+        for item in payload.get("samples", [])
     ]
 
-    num_samples = (
-        _as_int(payload.get("num_samples"))
-        or _as_int(metadata.get("num_samples"))
-        or len(samples)
-    )
-
-    num_classes = _as_int(payload.get("num_classes"))
-    if num_classes is None:
-        num_classes = _as_int(metadata.get("num_classes"))
-
-    if num_classes is None:
-        class_to_idx = metadata.get("class_to_idx")
-        if isinstance(class_to_idx, dict):
-            num_classes = len(class_to_idx)
-
-    if num_classes is None:
-        class_names = metadata.get("class_names")
-        if isinstance(class_names, list):
-            num_classes = len(class_names)
-
-    if num_classes is None:
-        num_classes = _infer_num_classes(samples)
-
-    metadata["num_samples"] = num_samples
-    if num_classes is not None:
-        metadata["num_classes"] = num_classes
-
+    metadata["num_samples"] = len(samples)
     return DatasetManifest(
         dataset_id=str(payload["dataset_id"]),
-        dataset_version=str(payload["dataset_version"]),
         samples=samples,
-        num_classes=num_classes,
-        num_samples=num_samples,
         metadata=metadata,
     )
+
+
 
 
 def _load_manifest_from_s3(
     *,
     manifest_uri: str,
+    transform_name: str | None = None,
 ) -> DatasetManifest | None:
     try:
         payload = read_s3_json(manifest_uri)
@@ -181,7 +105,7 @@ def _load_manifest_from_s3(
         return None
 
     try:
-        manifest = _manifest_from_payload(payload)
+        manifest = _manifest_from_payload(payload, transform_name=transform_name)
     except Exception:
         LOGGER.exception("failed parsing manifest payload from %s", manifest_uri)
         return None
@@ -189,9 +113,10 @@ def _load_manifest_from_s3(
     LOGGER.info(
         "loaded cached manifest from %s num_samples=%s num_classes=%s",
         manifest_uri,
-        manifest.num_samples,
-        manifest.num_classes,
+        manifest.sample_count(),
+        manifest.metadata.get("num_classes"),
     )
+
     return manifest
 
 
@@ -202,17 +127,14 @@ def _save_manifest_to_s3(
 ) -> None:
     payload = {
         "dataset_id": manifest.dataset_id,
-        "dataset_version": manifest.dataset_version,
-        "num_classes": manifest.num_classes,
-        "num_samples": manifest.num_samples,
         "metadata": dict(manifest.metadata),
         "samples": [
             {
                 "sample_id": sample.sample_id,
-                "shard_id": sample.shard_id,
-                "offset": sample.offset,
                 "source_uri": sample.source_uri,
-                "metadata": dict(sample.metadata),
+                "label": sample.label,
+                "class_name": sample.class_name,
+                # transform_name intentionally not saved.
             }
             for sample in manifest.samples
         ],
@@ -221,16 +143,9 @@ def _save_manifest_to_s3(
     write_s3_json(manifest_uri, payload)
 
 
-def _is_image_uri(uri: str, extensions: tuple[str, ...]) -> bool:
-    normalized_uri = uri.lower()
-    normalized_extensions = tuple(ext.lower() for ext in extensions)
-    return normalized_uri.endswith(normalized_extensions)
-
-
 def build_s3_imagefolder_manifest(
     *,
     dataset_id: str,
-    dataset_version: str,
     prefix_uri: str,
     split: str = "train",
     extensions: tuple[str, ...] = IMAGE_EXTENSIONS,
@@ -239,7 +154,6 @@ def build_s3_imagefolder_manifest(
     use_cached_manifest: bool = True,
     write_manifest_if_missing: bool = True,
     force_rebuild: bool = False,
-    extra_sample_metadata: dict[str, str] | None = None,
 ) -> DatasetManifest:
     base = prefix_uri.rstrip("/")
     split_prefix = f"{base}/{split}/"
@@ -247,7 +161,6 @@ def build_s3_imagefolder_manifest(
     manifest_uri = manifest_uri or _default_manifest_uri(
         prefix_uri=prefix_uri,
         dataset_id=dataset_id,
-        dataset_version=dataset_version,
         split=split,
     )
 
@@ -256,36 +169,37 @@ def build_s3_imagefolder_manifest(
 
         cached = _load_manifest_from_s3(
             manifest_uri=manifest_uri,
+            transform_name=transform_name,
         )
         if cached is not None:
             return cached
 
-    LOGGER.info("building manifest from S3 prefix %s", split_prefix)
+    LOGGER.info("building manifest from S3 image folder prefix %s", split_prefix)
+
+    extensions_lower = tuple(ext.lower() for ext in extensions)
 
     uri_class_pairs: list[tuple[str, str]] = []
     class_names: set[str] = set()
 
     for uri in iter_s3_prefix(split_prefix):
-        if not _is_image_uri(uri, extensions):
+        if not uri.lower().endswith(extensions_lower):
             continue
 
         if not uri.startswith(split_prefix):
             continue
 
-        relative_path = uri[len(split_prefix) :]
-        parts = relative_path.split("/", 2)
+        relative_path = uri[len(split_prefix):]
+        slash_index = relative_path.find("/")
 
-        if len(parts) < 2:
+        if slash_index <= 0:
             continue
 
-        class_name = parts[0].strip()
+        class_name = relative_path[:slash_index].strip()
         if not class_name:
             continue
 
         class_names.add(class_name)
         uri_class_pairs.append((uri, class_name))
-
-    uri_class_pairs.sort(key=lambda item: item[0])
 
     if not uri_class_pairs:
         raise ValueError(
@@ -299,43 +213,23 @@ def build_s3_imagefolder_manifest(
         for idx, class_name in enumerate(sorted_class_names)
     }
 
-    transform_value = transform_name or ""
-    extra_metadata = extra_sample_metadata or {}
-
-    samples: list[SampleRef] = []
-
-    for index, (uri, class_name) in enumerate(uri_class_pairs):
-        metadata = {
-            "storage": "s3",
-            "format": "image",
-            "split": split,
-            "class_name": class_name,
-            "label": str(class_to_idx[class_name]),
-
-            # Keep both for compatibility while code transitions.
-            "transform": transform_value,
-            "transform_name": transform_value,
-        }
-        metadata.update(extra_metadata)
-
-        samples.append(
-            SampleRef(
-                sample_id=f"{dataset_id}:{dataset_version}:{split}:{index}",
-                shard_id=split,
-                offset=index,
-                source_uri=uri,
-                metadata=metadata,
-            )
+    samples = [
+        SampleRef(
+            sample_id=f"{dataset_id}:{split}:{index}",
+            source_uri=uri,
+            label=class_to_idx[class_name],
+            class_name=class_name,
+            transform_name=transform_name,
         )
+        for index, (uri, class_name) in enumerate(uri_class_pairs)
+    ]
 
     manifest = DatasetManifest(
         dataset_id=dataset_id,
-        dataset_version=dataset_version,
         samples=samples,
-        num_classes=len(class_to_idx),
-        num_samples=len(samples),
         metadata={
-            "source": "s3-imagefolder",
+            "storage": "s3",
+            "format": "image_folder",
             "prefix_uri": prefix_uri,
             "split": split,
             "num_samples": len(samples),
@@ -343,8 +237,6 @@ def build_s3_imagefolder_manifest(
             "class_names": sorted_class_names,
             "class_to_idx": class_to_idx,
             "manifest_uri": manifest_uri,
-            "transform": transform_value,
-            "transform_name": transform_value,
         },
     )
 
@@ -352,8 +244,8 @@ def build_s3_imagefolder_manifest(
         LOGGER.info(
             "saving manifest to %s num_samples=%s num_classes=%s",
             manifest_uri,
-            manifest.num_samples,
-            manifest.num_classes,
+            manifest.sample_count(),
+            manifest.metadata.get("num_classes"),
         )
 
         try:

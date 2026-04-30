@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from batchflow.config.config_types import WorkerRuntimeConfig
+from batchflow.config.config_types import WorkerConfig
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.manifest_builder import build_demo_manifest
@@ -86,7 +86,7 @@ def make_workers(
 
         workers.append(
             make_worker(
-                config=WorkerRuntimeConfig(
+                config=WorkerConfig(
                     worker_id=worker_id,
                     coordinator_addr=coordinator_addr,
                     fetch_host=args.host,
