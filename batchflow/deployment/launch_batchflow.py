@@ -16,9 +16,8 @@ from batchflow.config.config_types import (
     CoordinatorConfig,
     DatasetConfig,
     DeploymentConfig,
-    WorkerHostConfig,
     WorkerConfig,
-
+    
     parse_dataset_config,
     parse_deployment_config,
 )
