@@ -2,7 +2,7 @@
 Local development harness for BatchFlow.
 
 - Spins up coordinator + workers
-- Runs one synthetic trainer job
+- Runs one synthetic batch client job
 - Writes synthetic metrics to results/synthetic_runs/
 """
 
@@ -27,15 +27,15 @@ from batchflow.deployment.launch_batchflow import (
     launch_colocated_batchflow,
     stop_all,
 )
-from batchflow.dev.synthetic_trainer import SyntheticTrainerClient
+from batchflow.dev.synthetic_batch_client import SyntheticBatchClient
 
 
-LOGGER = logging.getLogger("batchflow.dev.single_trainer_synthetic")
+LOGGER = logging.getLogger("batchflow.dev.run_local_synthetic_job")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run a local single-trainer BatchFlow synthetic job.",
+        description="Run a local synthetic BatchFlow job.",
     )
 
     parser.add_argument("--host", default="127.0.0.1")
@@ -78,7 +78,7 @@ def main() -> None:
     args = parse_args()
     run_id = time.strftime("%Y%m%d_%H%M%S")
 
-    results_root = Path(args.results_dir) / f"single_trainer_synthetic_{run_id}"
+    results_root = Path(args.results_dir) / f"local_synthetic_job_{run_id}"
     runtime_dir = results_root / "runtime"
 
     results_root.mkdir(parents=True, exist_ok=True)
@@ -130,25 +130,25 @@ def main() -> None:
 
         time.sleep(1.0)
 
-        trainer = SyntheticTrainerClient(
+        client = SyntheticBatchClient(
             coordinator_address=deployment_config.coordinator.addr,
             dataset_id=dataset_config.dataset_id,
             batch_size=args.batch_size,
             lookahead_batches=args.default_lookahead,
         )
 
-        trainer_result = trainer.run()
+        result = client.run()
 
         write_csv(
-            results_root / "trainer_metrics.csv",
-            trainer_result.metrics_rows,
+            results_root / "synthetic_metrics.csv",
+            result.metrics,
         )
 
         LOGGER.info(
-            "Synthetic trainer finished job_id=%s batches=%s rows=%s",
-            trainer_result.job_id,
-            trainer_result.batches_completed,
-            trainer_result.rows_completed,
+            "Synthetic job finished job_id=%s batches=%s samples=%s",
+            result.job_id,
+            result.batches_completed,
+            result.samples_completed,
         )
 
     finally:
