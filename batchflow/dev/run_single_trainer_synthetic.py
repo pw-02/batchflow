@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import csv
 import logging
-import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -24,11 +23,11 @@ from batchflow.config.config_types import (
     WorkerConfig,
     WorkerHostConfig,
 )
-from batchflow.dev.synthetic_trainer import SyntheticTrainerClient
 from batchflow.deployment.launch_batchflow import (
     launch_colocated_batchflow,
     stop_all,
 )
+from batchflow.dev.synthetic_trainer import SyntheticTrainerClient
 
 
 LOGGER = logging.getLogger("batchflow.dev.single_trainer_synthetic")
@@ -43,15 +42,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--coordinator-port", type=int, default=50051)
     parser.add_argument("--num-workers", type=int, default=1)
     parser.add_argument("--worker-start-port", type=int, default=60061)
+
     parser.add_argument("--default-lookahead", type=int, default=16)
-    parser.add_argument("--num-dataset-samples", type=int, default=8)
+    parser.add_argument("--num-dataset-samples", type=int, default=256)
+    parser.add_argument("--batch-size", type=int, default=8)
+
     parser.add_argument("--candidate-window-size", type=int, default=8)
     parser.add_argument("--reuse-threshold", type=float, default=10.0)
     parser.add_argument("--cache-cost-threshold", type=float, default=8.0)
     parser.add_argument("--target-ready-batches", type=int, default=4)
-    parser.add_argument("--cache-root", default="")
+
     parser.add_argument("--results-dir", default="results/synthetic_runs")
-    parser.add_argument("--keep-cache", action="store_true")
 
     return parser.parse_args()
 
@@ -79,19 +80,12 @@ def main() -> None:
 
     results_root = Path(args.results_dir) / f"single_trainer_synthetic_{run_id}"
     runtime_dir = results_root / "runtime"
-    cache_root = (
-        Path(args.cache_root)
-        if args.cache_root
-        else results_root / "worker_cache"
-    )
 
     results_root.mkdir(parents=True, exist_ok=True)
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    cache_root.mkdir(parents=True, exist_ok=True)
 
     LOGGER.info("results_dir=%s", results_root.resolve())
     LOGGER.info("runtime_dir=%s", runtime_dir.resolve())
-    LOGGER.info("cache_root=%s", cache_root.resolve())
 
     deployment_config = DeploymentConfig(
         coordinator=CoordinatorConfig(
@@ -112,7 +106,6 @@ def main() -> None:
                 hostname=args.host,
                 worker_count=args.num_workers,
                 worker_port_start=args.worker_start_port,
-                cache_dir=str(cache_root),
                 worker_config=WorkerConfig(),
             )
         ],
@@ -134,30 +127,32 @@ def main() -> None:
             dataset_config=dataset_config,
             run_dir=runtime_dir,
         )
-        
-        time.sleep(5.0)
+
+        time.sleep(1.0)
 
         trainer = SyntheticTrainerClient(
             coordinator_address=deployment_config.coordinator.addr,
             dataset_id=dataset_config.dataset_id,
-            batch_size=4,
+            batch_size=args.batch_size,
+            lookahead_batches=args.default_lookahead,
         )
 
         trainer_result = trainer.run()
-        
+
         write_csv(
             results_root / "trainer_metrics.csv",
             trainer_result.metrics_rows,
         )
 
-        LOGGER.info("Synthetic trainer finished")
+        LOGGER.info(
+            "Synthetic trainer finished job_id=%s batches=%s rows=%s",
+            trainer_result.job_id,
+            trainer_result.batches_completed,
+            trainer_result.rows_completed,
+        )
 
     finally:
         stop_all(handles)
-
-        if not args.keep_cache and cache_root.exists():
-            shutil.rmtree(cache_root)
-
         LOGGER.info("Done: %s", results_root.resolve())
 
 
