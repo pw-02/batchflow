@@ -11,6 +11,7 @@ from typing import Any, Protocol
 import hydra
 from omegaconf import DictConfig, OmegaConf
 
+from batchflow.common.classes import DatasetManifest
 from batchflow.config.config_types import (
     CoordinatorConfig,
     DatasetConfig,
@@ -19,16 +20,13 @@ from batchflow.config.config_types import (
     parse_dataset_config,
     parse_deployment_config,
 )
-from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.manifest_builder import (
     build_s3_imagefolder_manifest,
     build_synthetic_manifest,
 )
-from batchflow.coordinator.scheduler import BatchflowScheduler
 from batchflow.coordinator.service import CoordinatorService
-from batchflow.coordinator.store import CoordinatorStore
-from batchflow.data_worker.worker_grpc_runtime import make_worker
+from batchflow.data_worker.data_worker import DataWorker
 
 
 LOGGER = logging.getLogger("batchflow.service")
@@ -78,7 +76,10 @@ def setup_worker_logging(
     run_dir: str | Path,
     level: str | int = "INFO",
 ) -> None:
-    log_file = Path(run_dir).resolve() / f"worker-{worker_id}.log"
+    run_dir = Path(run_dir).resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    log_file = run_dir / f"worker-{worker_id}.log"
     log_level = _log_level(level)
 
     logging.basicConfig(
@@ -104,9 +105,11 @@ class RuntimeHandle(Protocol):
 @dataclass
 class LocalCoordinatorHandle:
     server: Any
+    coordinator_service: CoordinatorService
 
     def stop(self) -> None:
         LOGGER.info("Stopping coordinator")
+        self.coordinator_service.shutdown()
         self.server.stop(0)
         LOGGER.info("Coordinator stopped")
 
@@ -136,11 +139,9 @@ class ManagedProcessHandle:
         )
 
 
-def register_dataset_from_config(
-    *,
-    store: CoordinatorStore,
+def build_dataset_manifest_from_config(
     dataset_config: DatasetConfig,
-) -> None:
+) -> DatasetManifest:
     prefix_uri = str(dataset_config.prefix_uri)
 
     LOGGER.info("Preparing dataset %r", dataset_config.dataset_id)
@@ -148,31 +149,23 @@ def register_dataset_from_config(
     LOGGER.info("  split:     %s", dataset_config.split)
     LOGGER.info("  transform: %s", dataset_config.transform_name)
 
-    # Build the dataset manifest based on the configured URI source.
     if prefix_uri.startswith("s3://"):
-        manifest = build_s3_imagefolder_manifest(
+        return build_s3_imagefolder_manifest(
             dataset_id=str(dataset_config.dataset_id),
             prefix_uri=prefix_uri,
             split=str(dataset_config.split),
             transform_name=dataset_config.transform_name,
             force_rebuild=False,
         )
-    elif _is_synthetic_memory_uri(prefix_uri):
-        manifest = build_synthetic_manifest(
+
+    if _is_synthetic_memory_uri(prefix_uri):
+        return build_synthetic_manifest(
             dataset_id=str(dataset_config.dataset_id),
             prefix_uri=prefix_uri,
             num_files=dataset_config.num_samples,
         )
-    else:
-        raise ValueError(f"Unsupported dataset prefix_uri: {prefix_uri}")
 
-    store.register_dataset(manifest)
-
-    LOGGER.info(
-        "Dataset ready: %s, %s samples",
-        manifest.dataset_id,
-        manifest.sample_count(),
-    )
+    raise ValueError(f"Unsupported dataset prefix_uri: {prefix_uri}")
 
 
 def start_coordinator(
@@ -180,26 +173,18 @@ def start_coordinator(
     dataset_config: DatasetConfig,
 ) -> LocalCoordinatorHandle:
     LOGGER.info("Starting coordinator")
-    LOGGER.info("  address:     %s", coordinator_config.addr)
+    LOGGER.info("  address:          %s", coordinator_config.addr)
     LOGGER.info("  grpc max workers: %s", coordinator_config.grpc_max_workers)
-    LOGGER.info("  scheduler:   %s", coordinator_config.scheduler.scheduling_strategy)
+    LOGGER.info("  scheduler:        %s", coordinator_config.scheduler.scheduling_strategy)
 
-    store = CoordinatorStore()
+    coordinator_service = CoordinatorService(config=coordinator_config)
+    manifest = build_dataset_manifest_from_config(dataset_config)
+    coordinator_service.register_dataset(manifest)
 
-    register_dataset_from_config(
-        store=store,
-        dataset_config=dataset_config,
-    )
-
-    batch_coordinator = BatchCoordinator(
-        default_lookahead=coordinator_config.default_lookahead,
-    )
-    scheduler = BatchflowScheduler(coordinator_config.scheduler)
-
-    coordinator_service = CoordinatorService(
-        store=store,
-        batch_coordinator=batch_coordinator,
-        scheduler=scheduler,
+    LOGGER.info(
+        "Dataset ready: %s, %s samples",
+        manifest.dataset_id,
+        manifest.sample_count(),
     )
 
     server = serve_grpc(
@@ -210,12 +195,15 @@ def start_coordinator(
     )
 
     LOGGER.info("Coordinator ready")
-    return LocalCoordinatorHandle(server=server)
+
+    return LocalCoordinatorHandle(
+        server=server,
+        coordinator_service=coordinator_service,
+    )
 
 
 def worker_process_entry(
     worker_config: WorkerConfig,
-    cache_root: str,
     run_dir: str,
     log_level: str | int = "INFO",
 ) -> None:
@@ -225,15 +213,23 @@ def worker_process_entry(
         level=log_level,
     )
 
-    LOGGER.info(f"Starting worker:")
+    LOGGER.info("Starting worker")
     LOGGER.info("  id:          %s", worker_config.worker_id)
-    LOGGER.info("  coordinator: %s", worker_config.coordinator_addr)
+    LOGGER.info("  coordinator: %s", worker_config.coordinator_address)
+    LOGGER.info("  hostname:    %s", worker_config.hostname)
     LOGGER.info("  fetch:       %s:%s", worker_config.fetch_host, worker_config.fetch_port)
-    LOGGER.info("  cache:       %s", cache_root)
 
-    worker = make_worker(
-        config=worker_config,
-        cache_root=cache_root,
+    worker = DataWorker(
+        worker_id=worker_config.worker_id,
+        coordinator_address=worker_config.coordinator_address,
+        hostname=worker_config.hostname,
+        fetch_host=worker_config.fetch_host,
+        fetch_port=worker_config.fetch_port,
+        poll_interval_seconds=worker_config.poll_interval_seconds,
+        heartbeat_interval_seconds=worker_config.heartbeat_interval_seconds,
+        s3_fetch_threads=worker_config.s3_fetch_threads,
+        decode_threads=worker_config.decode_threads,
+        transient_ttl=worker_config.transient_ttl,
     )
 
     try:
@@ -252,18 +248,16 @@ def worker_process_entry(
 def launch_local_worker_process(
     *,
     worker_config: WorkerConfig,
-    cache_root: Path,
     run_dir: Path,
     log_level: str | int = "INFO",
 ) -> ManagedProcessHandle:
-    cache_root.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
 
     ctx = mp.get_context("spawn")
     process = ctx.Process(
         target=worker_process_entry,
         args=(
             worker_config,
-            str(cache_root),
             str(run_dir),
             log_level,
         ),
@@ -285,11 +279,13 @@ def launch_colocated_batchflow(
     run_dir: Path,
     log_level: str | int = "INFO",
 ) -> list[RuntimeHandle]:
+    run_dir.mkdir(parents=True, exist_ok=True)
+
     handles: list[RuntimeHandle] = []
 
     coordinator_handle = start_coordinator(
-        deployment_config.coordinator,
-        dataset_config,
+        coordinator_config=deployment_config.coordinator,
+        dataset_config=dataset_config,
     )
     handles.append(coordinator_handle)
 
@@ -300,35 +296,27 @@ def launch_colocated_batchflow(
 
     for worker_host in deployment_config.worker_hosts:
         LOGGER.info("Worker host: %s", worker_host.id)
-        LOGGER.info("  hostname:  %s", worker_host.hostname)
-        LOGGER.info("  num workers:   %s", worker_host.worker_count)
-        LOGGER.info("  cache dir: %s", worker_host.cache_dir)
+        LOGGER.info("  hostname:    %s", worker_host.hostname)
+        LOGGER.info("  num workers: %s", worker_host.worker_count)
 
         for worker_index in range(worker_host.worker_count):
             worker_config = WorkerConfig(
                 worker_id=f"{worker_host.id}-worker-{worker_index}",
-                coordinator_addr=deployment_config.coordinator.addr,
+                coordinator_address=deployment_config.coordinator.addr,
                 hostname=worker_host.hostname,
+                fetch_host=worker_host.hostname,
                 fetch_port=worker_host.worker_port(worker_index),
-                poll_interval_seconds=(
-                    worker_host.worker_config.poll_interval_seconds
-                ),
+                poll_interval_seconds=worker_host.worker_config.poll_interval_seconds,
                 heartbeat_interval_seconds=(
                     worker_host.worker_config.heartbeat_interval_seconds
                 ),
                 s3_fetch_threads=worker_host.worker_config.s3_fetch_threads,
                 decode_threads=worker_host.worker_config.decode_threads,
                 transient_ttl=worker_host.worker_config.transient_ttl,
-                transient_storage=worker_host.worker_config.transient_storage,
-                enable_simulated_delay=(
-                    worker_host.worker_config.enable_simulated_delay
-                ),
-                records_per_second=worker_host.worker_config.records_per_second,
             )
 
             worker_handle = launch_local_worker_process(
                 worker_config=worker_config,
-                cache_root=Path(worker_host.cache_dir) / worker_config.worker_id,
                 run_dir=run_dir,
                 log_level=log_level,
             )

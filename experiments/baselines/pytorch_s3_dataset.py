@@ -9,7 +9,7 @@ import torch
 from PIL import Image
 from torch.utils.data import Dataset
 
-from batchflow.common.models import DatasetManifest
+from batchflow.common.classes import DatasetManifest
 from batchflow.common.s3io import read_s3_bytes
 from batchflow.common.transforms import build_image_transform
 from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest

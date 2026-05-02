@@ -52,24 +52,16 @@ class DatasetConfig:
 @dataclass
 class WorkerConfig:
     worker_id: str = "worker-0"
-
-    coordinator_addr: str = "127.0.0.1:50051"
+    coordinator_address: str = "127.0.0.1:50051"
     hostname: str = "127.0.0.1"
-
     fetch_host: str = "127.0.0.1"
     fetch_port: int = 0
-
     poll_interval_seconds: float = 0.02
     heartbeat_interval_seconds: float = 2.0
-
     s3_fetch_threads: int = 4
     decode_threads: int = 4
-
     transient_ttl: int = 60
-    transient_storage: str = "memory"
 
-    enable_simulated_delay: bool = False
-    records_per_second: float = 0.0
 
 @dataclass
 class WorkerHostConfig:
@@ -116,13 +108,13 @@ def make_worker_config(
     *,
     node: WorkerHostConfig,
     worker_index: int,
-    coordinator_addr: str,
+    coordinator_address: str,
 ) -> WorkerConfig:
     base = node.worker_config
 
     return WorkerConfig(
         worker_id=f"{node.id}-worker-{worker_index}",
-        coordinator_addr=coordinator_addr,
+        coordinator_address=coordinator_address,
         hostname=node.hostname,
         fetch_host=node.hostname,
         fetch_port=node.worker_port(worker_index),
@@ -131,7 +123,4 @@ def make_worker_config(
         s3_fetch_threads=base.s3_fetch_threads,
         decode_threads=base.decode_threads,
         transient_ttl=base.transient_ttl,
-        transient_storage=base.transient_storage,
-        enable_simulated_delay=base.enable_simulated_delay,
-        records_per_second=base.records_per_second,
     )

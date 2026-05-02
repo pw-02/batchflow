@@ -12,7 +12,7 @@ DeploymentMode = Literal["local_embedded", "external_existing", "remote_managed"
 
 @dataclass
 class BatchflowClientConfig:
-    coordinator_addr: str = "127.0.0.1:50051"
+    coordinator_address: str = "127.0.0.1:50051"
     prefetch_batches: int = 2
     request_poll_interval_seconds: float = 0.05
     fetch_timeout_seconds: float = 30.0

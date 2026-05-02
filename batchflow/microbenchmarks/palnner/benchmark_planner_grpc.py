@@ -28,7 +28,7 @@ from typing import Any
 
 import grpc
 
-from batchflow.common.models import (
+from batchflow.common.classes import (
     CacheEntry,
     CacheStatus,
     StorageClass,
@@ -37,7 +37,7 @@ from batchflow.proto import batchflow_pb2
 from batchflow.coordinator.batch_coordinator import BatchCoordinator, build_synthetic_manifest
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.coordinator.service import OpenJobRequest, coordinatorService
+from batchflow.coordinator.grpc_service import OpenJobRequest, coordinatorService
 from batchflow.coordinator.store import coordinatorStore
 from batchflow.proto import batchflow_pb2_grpc
 
@@ -167,13 +167,13 @@ def _prime_pending_next_batch(
 
 def _benchmark_get_next_batch_grpc(
     *,
-    coordinator_addr: str,
+    coordinator_address: str,
     job_id: str,
     iterations: int,
     warmup_iterations: int,
 ) -> list[float]:
     channel = grpc.insecure_channel(
-        coordinator_addr,
+        coordinator_address,
         options=[
             ("grpc.max_send_message_length", 64 * 1024 * 1024),
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),
@@ -201,7 +201,7 @@ def _benchmark_get_next_batch_grpc(
 
 
 def main(args: Any) -> None:
-    coordinator_addr = f"{args.host}:{args.port}"
+    coordinator_address = f"{args.host}:{args.port}"
 
     service, store, server = _build_service_and_server(
         host=args.host,
@@ -222,7 +222,7 @@ def main(args: Any) -> None:
         )
 
         print("=== benchmark config ===")
-        print(f"coordinator_addr={coordinator_addr}")
+        print(f"coordinator_address={coordinator_address}")
         print(f"iterations={args.iterations}")
         print(f"warmup_iterations={args.warmup_iterations}")
         print(f"batch_size={args.batch_size}")
@@ -236,7 +236,7 @@ def main(args: Any) -> None:
         if args.run_ready_case:
             _prime_ready_next_batch(service=service, store=store, job_id=job_id)
             ready_times = _benchmark_get_next_batch_grpc(
-                coordinator_addr=coordinator_addr,
+                coordinator_address=coordinator_address,
                 job_id=job_id,
                 iterations=args.iterations,
                 warmup_iterations=args.warmup_iterations,
@@ -248,7 +248,7 @@ def main(args: Any) -> None:
         if args.run_pending_case:
             _prime_pending_next_batch(service=service, store=store, job_id=job_id)
             pending_times = _benchmark_get_next_batch_grpc(
-                coordinator_addr=coordinator_addr,
+                coordinator_address=coordinator_address,
                 job_id=job_id,
                 iterations=args.iterations,
                 warmup_iterations=args.warmup_iterations,

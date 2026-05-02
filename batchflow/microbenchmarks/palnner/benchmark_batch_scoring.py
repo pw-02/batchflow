@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.common.models import CacheStatus, StorageClass, now_ms
+from batchflow.common.classes import CacheStatus, StorageClass, now_ms
 
 # ---------------------------------------------------------------------
 # Lightweight fake coordinator state

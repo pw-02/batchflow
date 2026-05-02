@@ -14,7 +14,7 @@ from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.manifest_builder import build_synthetic_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.coordinator.service import CoordinatorService
+from batchflow.coordinator.grpc_service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore
 from batchflow.dev.synthetic_trainer import make_synthetic_trainer
 from batchflow.worker.worker_grpc_runtime import make_worker
@@ -68,7 +68,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 def make_workers(
     *,
     args: argparse.Namespace,
-    coordinator_addr: str,
+    coordinator_address: str,
     cache_root: Path,
 ):
     workers = []
@@ -81,7 +81,7 @@ def make_workers(
             make_worker(
                 config=WorkerConfig(
                     worker_id=worker_id,
-                    coordinator_addr=coordinator_addr,
+                    coordinator_address=coordinator_address,
                     fetch_host=args.host,
                     fetch_port=fetch_port,
                 ),
@@ -142,7 +142,7 @@ def main() -> None:
     )
 
     run_id = time.strftime("%Y%m%d_%H%M%S")
-    coordinator_addr = f"{args.host}:{args.coordinator_port}"
+    coordinator_address = f"{args.host}:{args.coordinator_port}"
 
     results_root = Path(args.results_dir) / f"multi_trainer_synthetic_{run_id}"
     results_root.mkdir(parents=True, exist_ok=True)
@@ -193,11 +193,11 @@ def main() -> None:
         port=args.coordinator_port,
     )
 
-    LOGGER.info("coordinator gRPC server started at %s", coordinator_addr)
+    LOGGER.info("coordinator gRPC server started at %s", coordinator_address)
 
     workers = make_workers(
         args=args,
-        coordinator_addr=coordinator_addr,
+        coordinator_address=coordinator_address,
         cache_root=cache_root,
     )
 
@@ -217,7 +217,7 @@ def main() -> None:
             trainer_name = f"trainer-{trainer_index}"
 
             trainer = make_synthetic_trainer(
-                coordinator_addr=coordinator_addr,
+                coordinator_address=coordinator_address,
                 job_id=job_id,
             )
 

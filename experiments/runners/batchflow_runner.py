@@ -46,7 +46,7 @@ def build_batchflow_dataset(
 ) -> BatchFlowIterableDataset:
     return BatchFlowIterableDataset(
         BatchFlowTorchConfig(
-            coordinator_addr=client_config.coordinator_addr,
+            coordinator_address=client_config.coordinator_address,
             job_id=job_config.name,
             dataset_id=job_config.dataset_name,
             epoch=0,

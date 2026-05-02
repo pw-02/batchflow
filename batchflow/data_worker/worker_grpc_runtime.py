@@ -51,7 +51,6 @@ class CoordinatorGrpcClient:
         *,
         worker_id: str,
         hostname: str,
-        capabilities: list[str] | None = None,
         metadata: dict[str, str] | None = None,
     ) -> batchflow_pb2.RegisterWorkerResponse:
         assert self.stub is not None
@@ -59,7 +58,6 @@ class CoordinatorGrpcClient:
             batchflow_pb2.RegisterWorkerRequest(
                 worker_id=worker_id,
                 hostname=hostname,
-                capabilities=list(capabilities or []),
                 metadata=[
                     batchflow_pb2.KeyValue(key=str(k), value=str(v))
                     for k, v in (metadata or {}).items()
@@ -207,7 +205,6 @@ class WorkerRuntime:
         self.coordinator_client.register_worker(
             worker_id=self.config.worker_id,
             hostname=self.config.hostname,
-            capabilities=["image", "jsonl", "local-cache", "grpc-fetch"],
             metadata={
                 "fetch_host": self.config.fetch_host,
                 "fetch_port": str(self.config.fetch_port),
@@ -390,9 +387,6 @@ class WorkerRuntime:
         spec: batchflow_pb2.BatchSpec,
     ) -> tuple[bytes, str]:
         
-        if self.config.enable_simulated_delay and self.config.records_per_second > 0:
-            simulated_delay = len(spec.ordered_samples) / self.config.records_per_second
-            time.sleep(simulated_delay)
 
         sample_metas = [
             self._proto_kv_to_dict(sample.metadata)

@@ -57,7 +57,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from batchflow.common.models import (
+from batchflow.common.classes import (
     BatchHandle,
     CacheEntry,
     CacheStatus,
@@ -68,7 +68,7 @@ from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.manifest_builder import build_synthetic_manifest
 
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.coordinator.service import (
+from batchflow.coordinator.grpc_service import (
     GetNextBatchRequest,
     OpenJobRequest,
     coordinatorService,

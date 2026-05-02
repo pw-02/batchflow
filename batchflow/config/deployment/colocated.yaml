@@ -27,9 +27,7 @@ worker_hosts:
       s3_fetch_threads: 4
       decode_threads: 4
       transient_ttl: 60
-      transient_storage: memory
-      enable_simulated_delay: false
-
+      
 startup_timeout_seconds: 30.0
 shutdown_timeout_seconds: 10.0
 verify_connectivity: true

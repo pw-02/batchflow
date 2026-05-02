@@ -20,7 +20,7 @@ from batchflow.coordinator.manifest_builder import (
     build_s3_imagefolder_manifest,
 )
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.coordinator.service import CoordinatorService, OpenJobRequest
+from batchflow.coordinator.grpc_service import CoordinatorService, OpenJobRequest
 from batchflow.coordinator.store import CoordinatorStore
 
 

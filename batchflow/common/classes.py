@@ -84,7 +84,7 @@ class DatasetManifest:
 
 @dataclass
 class BatchFlowTorchConfig:
-    coordinator_addr: str = "127.0.0.1:50051"
+    coordinator_address: str = "127.0.0.1:50051"
 
     job_id: str = ""
     dataset_id: str = "synthetic-dataset"

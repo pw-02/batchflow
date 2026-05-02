@@ -48,7 +48,7 @@ PY
 echo "Running experiment..."
 python -m experiments.run_experiment \
   system=batchflow \
-  system.client.coordinator_addr="${BATCHFLOW_ADDR}" \
+  system.client.coordinator_address="${BATCHFLOW_ADDR}" \
   "$@"
 
   #e.g. bash scripts/run_batchflow_experiment.sh workload=imagenet_4_models_single_node_simulated

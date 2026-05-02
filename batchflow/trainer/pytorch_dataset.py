@@ -65,7 +65,7 @@ class ThreadSafeTrainerRuntimeFeedback:
 
 @dataclass
 class BatchFlowTorchConfig:
-    coordinator_addr: str = "127.0.0.1:50051"
+    coordinator_address: str = "127.0.0.1:50051"
 
     job_id: str = ""
     dataset_id: str = "synthetic-dataset"
@@ -96,14 +96,14 @@ class BatchFlowTorchConfig:
 
 
 class CoordinatorGrpcClient:
-    def __init__(self, coordinator_addr: str) -> None:
-        self.coordinator_addr = coordinator_addr
+    def __init__(self, coordinator_address: str) -> None:
+        self.coordinator_address = coordinator_address
         self.channel: Optional[grpc.Channel] = None
         self.stub: Optional[batchflow_pb2_grpc.CoordinatorServiceStub] = None
 
     def connect(self) -> None:
         self.channel = grpc.insecure_channel(
-            self.coordinator_addr,
+            self.coordinator_address,
             options=[
                 ("grpc.max_send_message_length", 256 * 1024 * 1024),
                 ("grpc.max_receive_message_length", 256 * 1024 * 1024),
@@ -546,7 +546,7 @@ class _MultiThreadPrefetchWorker:
             self._put_ready_item(_EndItem())
 
     def _coordinator_loop(self) -> None:
-        coordinator_client = CoordinatorGrpcClient(self.config.coordinator_addr)
+        coordinator_client = CoordinatorGrpcClient(self.config.coordinator_address)
         self._coordinator_client = coordinator_client
 
         try:
@@ -695,7 +695,7 @@ class _MultiThreadPrefetchWorker:
 
     def _fetch_worker_loop(self) -> None:
         worker_fetch_client = WorkerFetchClient()
-        coordinator_client = CoordinatorGrpcClient(self.config.coordinator_addr)
+        coordinator_client = CoordinatorGrpcClient(self.config.coordinator_address)
 
         try:
             coordinator_client.connect()

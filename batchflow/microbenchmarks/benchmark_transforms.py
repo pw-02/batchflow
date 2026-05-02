@@ -1,7 +1,7 @@
 
 import io
 
-from batchflow.common.models import DatasetManifest
+from batchflow.common.classes import DatasetManifest
 from dataclasses import dataclass
 from batchflow.common.transforms import build_image_transform
 from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest

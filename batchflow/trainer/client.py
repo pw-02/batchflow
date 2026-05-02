@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from batchflow.cache.local_store import LocalCacheStore
-from batchflow.common.models import DeliveryMode
-from batchflow.coordinator.service import (
+from batchflow.common.classes import DeliveryMode
+from batchflow.coordinator.grpc_service import (
     CommitBatchRequest,
     GetNextBatchRequest,
     OpenJobRequest,

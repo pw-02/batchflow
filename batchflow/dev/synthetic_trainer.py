@@ -1,5 +1,5 @@
 """
-synthetic trainer for local development.
+Synthetic trainer for local development.
 
 This is not a production trainer. It is a small reference client that:
 - opens a job
@@ -14,7 +14,7 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import grpc
@@ -22,36 +22,27 @@ import grpc
 from batchflow.proto import batchflow_pb2
 from batchflow.proto import batchflow_pb2_grpc
 
+
 LOGGER = logging.getLogger("batchflow.dev.synthetic_trainer")
 
 
 @dataclass
-class syntheticTrainerConfig:
-    coordinator_addr: str = "127.0.0.1:50051"
-    job_id: str = ""
-    dataset_id: str = "synthetic-dataset"
-    epoch: int = 0
-    rank: int = 0
-    world_size: int = 1
-    batch_size: int = 4
-    drop_last: bool = False
-    shuffle: bool = True
-    seed: int = 123
-    lookahead_batches: int = 16
-
-    request_poll_interval_seconds: float = 0.2
-    commit_delay_seconds: float = 0.01
+class SyntheticTrainerResult:
+    job_id: str
+    batches_completed: int
+    rows_completed: int
+    metrics_rows: list[dict[str, Any]] = field(default_factory=list)
 
 
 class CoordinatorGrpcClient:
-    def __init__(self, coordinator_addr: str) -> None:
-        self.coordinator_addr = coordinator_addr
+    def __init__(self, coordinator_address: str) -> None:
+        self.coordinator_address = coordinator_address
         self.channel: grpc.Channel | None = None
         self.stub: batchflow_pb2_grpc.CoordinatorServiceStub | None = None
 
     def connect(self) -> None:
         self.channel = grpc.insecure_channel(
-            self.coordinator_addr,
+            self.coordinator_address,
             options=[
                 ("grpc.max_send_message_length", 64 * 1024 * 1024),
                 ("grpc.max_receive_message_length", 64 * 1024 * 1024),
@@ -63,22 +54,12 @@ class CoordinatorGrpcClient:
         if self.channel is not None:
             self.channel.close()
 
-    def open_job(self, config: syntheticTrainerConfig) -> batchflow_pb2.OpenJobResponse:
+    def open_job(
+        self,
+        request: batchflow_pb2.OpenJobRequest,
+    ) -> batchflow_pb2.OpenJobResponse:
         assert self.stub is not None
-        return self.stub.OpenJob(
-            batchflow_pb2.OpenJobRequest(
-                job_id=config.job_id,
-                dataset_id=config.dataset_id,
-                epoch=config.epoch,
-                rank=config.rank,
-                world_size=config.world_size,
-                batch_size=config.batch_size,
-                drop_last=config.drop_last,
-                shuffle=config.shuffle,
-                seed=config.seed,
-                lookahead_batches=config.lookahead_batches,
-            )
-        )
+        return self.stub.OpenJob(request)
 
     def get_next_batch(self, job_id: str) -> batchflow_pb2.GetNextBatchResponse:
         assert self.stub is not None
@@ -106,8 +87,8 @@ class CoordinatorGrpcClient:
         self,
         *,
         job_id: str,
-        reason: str = "synthetic trainer closed job",
-        status: int = batchflow_pb2.JOB_STATUS_CANCELLED,
+        reason: str,
+        status: int,
     ) -> batchflow_pb2.CloseJobResponse:
         assert self.stub is not None
         return self.stub.CloseJob(
@@ -165,30 +146,68 @@ class WorkerFetchClient:
         return self._stubs[addr]
 
 
-class syntheticTrainerClient:
+class SyntheticTrainerClient:
     def __init__(
         self,
         *,
-        config: syntheticTrainerConfig,
-        coordinator_client: CoordinatorGrpcClient,
-        worker_fetch_client: WorkerFetchClient,
+        coordinator_address: str,
+        dataset_id: str = "synthetic-dataset",
+        job_id: str | None = None,
+        epoch: int = 0,
+        rank: int = 0,
+        world_size: int = 1,
+        batch_size: int = 4,
+        drop_last: bool = False,
+        shuffle: bool = True,
+        seed: int = 123,
+        lookahead_batches: int = 16,
+        request_poll_interval_seconds: float = 0.2,
+        commit_delay_seconds: float = 0.01,
     ) -> None:
-        self.config = config
-        self.coordinator_client = coordinator_client
-        self.worker_fetch_client = worker_fetch_client
+        self.coordinator_address = coordinator_address
+        self.dataset_id = dataset_id
+        self.job_id = job_id or f"job-{uuid.uuid4().hex[:8]}"
+
+        self.epoch = epoch
+        self.rank = rank
+        self.world_size = world_size
+        self.batch_size = batch_size
+        self.drop_last = drop_last
+        self.shuffle = shuffle
+        self.seed = seed
+        self.lookahead_batches = lookahead_batches
+
+        self.request_poll_interval_seconds = request_poll_interval_seconds
+        self.commit_delay_seconds = commit_delay_seconds
+
+        self.coordinator_client = CoordinatorGrpcClient(coordinator_address)
+        self.worker_fetch_client = WorkerFetchClient()
+
         self._opened_job_id: str | None = None
 
     def start(self) -> None:
         self.coordinator_client.connect()
 
-        if not self.config.job_id:
-            self.config.job_id = f"job-{uuid.uuid4().hex[:8]}"
+        resp = self.coordinator_client.open_job(
+            batchflow_pb2.OpenJobRequest(
+                job_id=self.job_id,
+                dataset_id=self.dataset_id,
+                epoch=self.epoch,
+                rank=self.rank,
+                world_size=self.world_size,
+                batch_size=self.batch_size,
+                drop_last=self.drop_last,
+                shuffle=self.shuffle,
+                seed=self.seed,
+                lookahead_batches=self.lookahead_batches,
+            )
+        )
 
-        resp = self.coordinator_client.open_job(self.config)
         self._opened_job_id = resp.job_id
+        self.job_id = resp.job_id
 
         LOGGER.info(
-            "synthetic trainer opened job job_id=%s next_batch_index=%s",
+            "Synthetic trainer opened job job_id=%s next_batch_index=%s",
             resp.job_id,
             resp.next_batch_index,
         )
@@ -198,35 +217,39 @@ class syntheticTrainerClient:
         *,
         close_job: bool = True,
         reason: str = "synthetic trainer stopped",
+        status: int = batchflow_pb2.JOB_STATUS_CANCELLED,
     ) -> None:
         try:
             if close_job and self._opened_job_id:
                 self.coordinator_client.close_job(
                     job_id=self._opened_job_id,
                     reason=reason,
-                    status=batchflow_pb2.JOB_STATUS_CANCELLED,
+                    status=status,
                 )
         finally:
             self.coordinator_client.close()
             self.worker_fetch_client.close()
 
-    def run_until_done(self) -> None:
+    def run(self) -> SyntheticTrainerResult:
         self.start()
 
         completed_normally = False
+        batches_completed = 0
+        rows_completed = 0
+        metrics_rows: list[dict[str, Any]] = []
 
         try:
             while True:
-                resp = self.coordinator_client.get_next_batch(self.config.job_id)
+                resp = self.coordinator_client.get_next_batch(self.job_id)
                 handle = resp.batch_handle
 
                 if resp.done:
-                    LOGGER.info("synthetic trainer finished job_id=%s", self.config.job_id)
+                    LOGGER.info("Synthetic trainer finished job_id=%s", self.job_id)
                     completed_normally = True
                     break
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
-                    time.sleep(self.config.request_poll_interval_seconds)
+                    time.sleep(self.request_poll_interval_seconds)
                     continue
 
                 if handle.delivery_mode in (
@@ -237,8 +260,9 @@ class syntheticTrainerClient:
                     batch_index = resp.batch_index if resp.has_batch_index else -1
 
                     LOGGER.info(
-                        "synthetic trainer received job_id=%s batch_id=%s batch_index=%s mode=%s rows=%s",
-                        self.config.job_id,
+                        "Synthetic trainer received job_id=%s batch_id=%s "
+                        "batch_index=%s mode=%s rows=%s",
+                        self.job_id,
                         handle.batch_id,
                         batch_index,
                         _delivery_mode_name(handle.delivery_mode),
@@ -246,29 +270,67 @@ class syntheticTrainerClient:
                     )
 
                     if rows:
-                        LOGGER.info("synthetic trainer preview first_row=%s", rows[0])
+                        LOGGER.info("Synthetic trainer preview first_row=%s", rows[0])
 
-                    time.sleep(self.config.commit_delay_seconds)
+                    time.sleep(self.commit_delay_seconds)
 
                     self.coordinator_client.commit_batch(
-                        job_id=self.config.job_id,
+                        job_id=self.job_id,
                         batch_id=handle.batch_id,
                         batch_index=batch_index,
                     )
+
+                    batches_completed += 1
+                    rows_completed += len(rows)
+
+                    metrics_rows.append(
+                        {
+                            "timestamp_unix": time.time(),
+                            "job_id": self.job_id,
+                            "dataset_id": self.dataset_id,
+                            "batch_id": handle.batch_id,
+                            "batch_index": batch_index,
+                            "delivery_mode": _delivery_mode_name(
+                                handle.delivery_mode
+                            ),
+                            "rows": len(rows),
+                            "batches_completed": batches_completed,
+                            "rows_completed": rows_completed,
+                        }
+                    )
+
                     continue
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
                     raise RuntimeError(
-                        f"coordinator returned failed batch handle: {handle}"
+                        f"Coordinator returned failed batch handle: {handle}"
                     )
 
-                raise RuntimeError(f"unexpected delivery mode={handle.delivery_mode}")
+                raise RuntimeError(f"Unexpected delivery mode={handle.delivery_mode}")
+
+            return SyntheticTrainerResult(
+                job_id=self.job_id,
+                batches_completed=batches_completed,
+                rows_completed=rows_completed,
+                metrics_rows=metrics_rows,
+            )
 
         finally:
-            if completed_normally and self._opened_job_id:
-                self.stop(close_job=True, reason="synthetic trainer completed job")
+            if completed_normally:
+                self.stop(
+                    close_job=True,
+                    reason="synthetic trainer completed job",
+                    status=batchflow_pb2.JOB_STATUS_COMPLETED,
+                )
             else:
-                self.stop(close_job=True, reason="synthetic trainer interrupted")
+                self.stop(
+                    close_job=True,
+                    reason="synthetic trainer interrupted",
+                    status=batchflow_pb2.JOB_STATUS_CANCELLED,
+                )
+
+    def run_until_done(self) -> None:
+        self.run()
 
     def _fetch_rows_via_worker(
         self,
@@ -281,7 +343,7 @@ class syntheticTrainerClient:
         key = metadata.get("fetch_key")
 
         if not host or not port or not key:
-            raise RuntimeError(f"missing worker fetch metadata in handle: {metadata}")
+            raise RuntimeError(f"Missing worker fetch metadata in handle: {metadata}")
 
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
             storage_class = batchflow_pb2.STORAGE_CLASS_REUSABLE
@@ -289,7 +351,7 @@ class syntheticTrainerClient:
             storage_class = batchflow_pb2.STORAGE_CLASS_TRANSIENT
         else:
             raise RuntimeError(
-                f"invalid delivery mode for fetch: {handle.delivery_mode}"
+                f"Invalid delivery mode for fetch: {handle.delivery_mode}"
             )
 
         payload = self.worker_fetch_client.fetch_batch(
@@ -313,24 +375,5 @@ def _delivery_mode_name(value: int) -> str:
     return mapping.get(value, f"unknown({value})")
 
 
-def make_synthetic_trainer(
-    *,
-    coordinator_addr: str,
-    job_id: str | None = None,
-) -> syntheticTrainerClient:
-    config = syntheticTrainerConfig(
-        coordinator_addr=coordinator_addr,
-        job_id=job_id or f"job-{uuid.uuid4().hex[:8]}",
-    )
-
-    coordinator_client = CoordinatorGrpcClient(
-        coordinator_addr=coordinator_addr,
-    )
-
-    worker_fetch_client = WorkerFetchClient()
-
-    return syntheticTrainerClient(
-        config=config,
-        coordinator_client=coordinator_client,
-        worker_fetch_client=worker_fetch_client,
-    )
+if __name__ == "__main__":
+   client = SyntheticTrainerClient()

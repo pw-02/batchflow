@@ -4,7 +4,7 @@ import logging
 from dataclasses import replace
 from typing import Any
 
-from batchflow.common.models import DatasetManifest, SampleRef
+from batchflow.common.classes import DatasetManifest, SampleRef
 from batchflow.common.s3io import iter_s3_prefix, read_s3_json, write_s3_json
 
 LOGGER = logging.getLogger("batchflow.service")
@@ -21,7 +21,7 @@ IMAGE_EXTENSIONS: tuple[str, ...] = (
 def build_synthetic_manifest(
     *,
     dataset_id: str = "synthetic-dataset",
-    num_files: int = 1,
+    num_files: int = 100,
     prefix_uri: str = "memory://synthetic",
     transform_name: str | None = None,
 ) -> DatasetManifest:
@@ -31,6 +31,8 @@ def build_synthetic_manifest(
             SampleRef(
                 sample_id=f"{dataset_id}:sample-{index}",
                 source_uri=f"{prefix_uri}/sample-{index}",
+                label="class-a" if index % 2 == 0 else "class-b",
+                class_name="class-a" if index % 2 == 0 else "class-b",
                 transform_name=transform_name,
             )
         )
@@ -150,6 +152,7 @@ def build_s3_imagefolder_manifest(
     write_manifest_if_missing: bool = True,
     force_rebuild: bool = False,
 ) -> DatasetManifest:
+    
     base = prefix_uri.rstrip("/")
     split_prefix = f"{base}/{split}/"
 

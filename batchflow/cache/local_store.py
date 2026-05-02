@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Optional
 
-from batchflow.common.models import StorageClass
+from batchflow.common.classes import StorageClass
 
 
 TransientStorageBackend = Literal["disk", "memory"]

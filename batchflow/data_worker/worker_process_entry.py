@@ -19,8 +19,6 @@ class WorkerProcessConfig:
     fetch_port: int
     transform_name: str
     simulated_processing_delay_ms: float
-    enable_simulated_delay: bool
-    records_per_second: float
     s3_fetch_threads: int
     decode_threads: int
     poll_interval_seconds: float
@@ -44,8 +42,6 @@ def worker_process_main(
         fetch_port=cfg.fetch_port,
         transform_name=cfg.transform_name,
         simulated_processing_delay_ms=cfg.simulated_processing_delay_ms,
-        enable_simulated_delay=cfg.enable_simulated_delay,
-        records_per_second=cfg.records_per_second,
         s3_fetch_threads=cfg.s3_fetch_threads,
         decode_threads=cfg.decode_threads,
         poll_interval_seconds=cfg.poll_interval_seconds,

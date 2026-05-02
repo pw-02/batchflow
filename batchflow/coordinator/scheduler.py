@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from batchflow.common.models import (
+from batchflow.common.classes import (
     BatchHandle,
     BatchSpec,
     CacheEntry,

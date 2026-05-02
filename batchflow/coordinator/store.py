@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
 
-from batchflow.common.models import (
+from batchflow.common.classes import (
     BatchHandle,
     BatchSpec,
     CacheEntry,
@@ -31,7 +31,6 @@ class TaskStatus(str, Enum):
 class WorkerState:
     worker_id: str
     hostname: str
-    capabilities: List[str] = field(default_factory=list)
     registered_at_ms: int = field(default_factory=now_ms)
     last_heartbeat_at_ms: int = field(default_factory=now_ms)
     active_task_ids: set[str] = field(default_factory=set)
@@ -263,16 +262,10 @@ class CoordinatorStore:
         self,
         worker_id: str,
         hostname: str,
-        capabilities: Optional[List[str]] = None,
         metadata: Optional[dict] = None,
     ) -> WorkerState:
         with self._lock:
-            state = WorkerState(
-                worker_id=worker_id,
-                hostname=hostname,
-                capabilities=list(capabilities or []),
-                metadata=metadata or {},
-            )
+            state = WorkerState(worker_id=worker_id,hostname=hostname,metadata=metadata or {},)
             self._workers[worker_id] = state
             return state
 

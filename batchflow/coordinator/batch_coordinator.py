@@ -5,7 +5,7 @@ import threading
 from dataclasses import dataclass
 from typing import Iterable, List
 
-from batchflow.common.models import (
+from batchflow.common.classes import (
     BatchSpec,
     DatasetManifest,
     JobState,

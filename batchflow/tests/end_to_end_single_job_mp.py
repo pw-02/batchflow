@@ -15,7 +15,7 @@ from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.coordinator.service import coordinatorService
+from batchflow.coordinator.grpc_service import coordinatorService
 from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
 from batchflow.worker.worker_process_entry import (
@@ -169,15 +169,13 @@ def build_batchflow_only_runtime_mp(
         stop_event = ctx.Event()
 
         worker_cfg = WorkerProcessConfig(
-            coordinator_addr=config.coordinator_addr,
+            coordinator_address=config.coordinator_address,
             cache_root=str(cache_root),
             worker_id=worker_id,
             fetch_host="127.0.0.1",
             fetch_port=fetch_port,
             transform_name=transform_name,
             simulated_processing_delay_ms=config.simulated_processing_delay_ms,
-            enable_simulated_delay=False,
-            records_per_second=0.0,
             s3_fetch_threads=config.batchflow_s3_fetch_threads,
             decode_threads=config.batchflow_decode_threads,
             poll_interval_seconds=config.batchflow_worker_poll_interval_seconds,
@@ -227,7 +225,7 @@ def run_batchflow_only_single_job(
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
-            coordinator_addr=config.coordinator_addr,
+            coordinator_address=config.coordinator_address,
             job_id="",
             dataset_id=config.dataset_name,
             epoch=0,

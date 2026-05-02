@@ -23,7 +23,7 @@ from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.coordinator.service import CoordinatorService
+from batchflow.coordinator.grpc_service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore
 from batchflow.trainer.pytorch_dataset import (
     BatchFlowIterableDataset,
@@ -101,7 +101,7 @@ def parse_args() -> argparse.Namespace:
 def make_workers(
     *,
     args: argparse.Namespace,
-    coordinator_addr: str,
+    coordinator_address: str,
     cache_root: Path,
 ):
     workers = []
@@ -114,7 +114,7 @@ def make_workers(
             make_worker(
                 config=WorkerConfig(
                     worker_id=worker_id,
-                    coordinator_addr=coordinator_addr,
+                    coordinator_address=coordinator_address,
                     fetch_host=args.host,
                     fetch_port=fetch_port,
                 ),
@@ -129,7 +129,7 @@ def run_trainer(
     *,
     trainer_index: int,
     args: argparse.Namespace,
-    coordinator_addr: str,
+    coordinator_address: str,
     num_classes: int,
     run_id: str,
 ) -> None:
@@ -140,7 +140,7 @@ def run_trainer(
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
-            coordinator_addr=coordinator_addr,
+            coordinator_address=coordinator_address,
             job_id=job_id,
             dataset_id=args.dataset_id,
             epoch=0,
@@ -307,7 +307,7 @@ def main() -> None:
         format="%(asctime)s %(levelname)s [%(threadName)s] [%(name)s] %(message)s",
     )
 
-    coordinator_addr = f"{args.host}:{args.coordinator_port}"
+    coordinator_address = f"{args.host}:{args.coordinator_port}"
     run_id = time.strftime("%Y%m%d_%H%M%S")
 
     store = CoordinatorStore()
@@ -345,7 +345,7 @@ def main() -> None:
         host=args.host,
         port=args.coordinator_port,
     )
-    LOGGER.info("coordinator gRPC server started at %s", coordinator_addr)
+    LOGGER.info("coordinator gRPC server started at %s", coordinator_address)
 
     if args.cache_root:
         cache_root = Path(args.cache_root)
@@ -358,7 +358,7 @@ def main() -> None:
 
     workers = make_workers(
         args=args,
-        coordinator_addr=coordinator_addr,
+        coordinator_address=coordinator_address,
         cache_root=cache_root,
     )
 
@@ -375,7 +375,7 @@ def main() -> None:
             run_trainer(
                 trainer_index=trainer_index,
                 args=args,
-                coordinator_addr=coordinator_addr,
+                coordinator_address=coordinator_address,
                 num_classes=num_classes,
                 run_id=run_id,
             )

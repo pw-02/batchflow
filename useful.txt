@@ -5,7 +5,7 @@ cd disdl
 export PYTHONPATH=.:$PYTHONPATH
 conda activate bf
 
-import batchflow.generated.batchflow_pb2 as batchflow__pb2
+import batchflow.proto.batchflow_pb2 as batchflow__pb2
 
 
 python batchflow/server.py

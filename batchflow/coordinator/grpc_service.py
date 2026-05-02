@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-import grpc
 from concurrent import futures
 from typing import Dict, List
 
-from batchflow.common.models import (
+import grpc
+
+from batchflow.common.classes import (
     BatchHandle,
     DatasetManifest,
     DeliveryMode,
@@ -12,18 +13,18 @@ from batchflow.common.models import (
     SampleRef,
     StorageClass,
 )
-from batchflow.proto import batchflow_pb2
 from batchflow.coordinator.service import (
     CloseJobRequest,
     CommitBatchRequest,
     CompleteTaskRequest,
+    CoordinatorService,
     FailTaskRequest,
     GetNextBatchRequest,
     OpenJobRequest,
-    CoordinatorStore,
     PollTaskRequest,
     TrainerRuntimeFeedback,
 )
+from batchflow.proto import batchflow_pb2
 from batchflow.proto import batchflow_pb2_grpc
 
 
@@ -92,22 +93,26 @@ def _model_job_status_to_proto(value: JobStatus) -> int:
 def _sample_ref_proto_to_model(pb: batchflow_pb2.SampleRef) -> SampleRef:
     return SampleRef(
         sample_id=pb.sample_id,
-        offset=int(pb.offset),
         source_uri=pb.source_uri,
-        metadata=_kv_list_to_dict(pb.metadata),
+        label=pb.label,
+        class_name=pb.class_name,
+        transform_name=pb.transform_name or None,
     )
 
 
 def _sample_ref_model_to_proto(s: SampleRef) -> batchflow_pb2.SampleRef:
     return batchflow_pb2.SampleRef(
         sample_id=s.sample_id,
-        offset=s.offset,
         source_uri=s.source_uri,
-        metadata=_dict_to_kv_list(s.metadata),
+        label=s.label,
+        class_name=s.class_name,
+        transform_name=s.transform_name or "",
     )
 
 
-def _dataset_manifest_proto_to_model(pb: batchflow_pb2.DatasetManifest) -> DatasetManifest:
+def _dataset_manifest_proto_to_model(
+    pb: batchflow_pb2.DatasetManifest,
+) -> DatasetManifest:
     return DatasetManifest(
         dataset_id=pb.dataset_id,
         samples=[_sample_ref_proto_to_model(s) for s in pb.samples],
@@ -146,6 +151,7 @@ def _batch_spec_model_to_proto(spec) -> batchflow_pb2.BatchSpec:
 
 def _task_state_model_to_proto(task_state) -> batchflow_pb2.MaterializationTask:
     task = task_state.task
+
     return batchflow_pb2.MaterializationTask(
         task_id=task.task_id,
         batch_spec=_batch_spec_model_to_proto(task.batch_spec),
@@ -158,17 +164,20 @@ def _task_state_model_to_proto(task_state) -> batchflow_pb2.MaterializationTask:
 
 
 class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
-    def __init__(self, coordinator_service: CoordinatorStore) -> None:
+    def __init__(self, coordinator_service: CoordinatorService) -> None:
         self.coordinator_service = coordinator_service
 
     def RegisterDataset(self, request, context):
-        manifest = _dataset_manifest_proto_to_model(request.manifest)
-        self.coordinator_service.register_dataset(manifest)
+        try:
+            manifest = _dataset_manifest_proto_to_model(request.manifest)
+            self.coordinator_service.register_dataset(manifest)
 
-        return batchflow_pb2.RegisterDatasetResponse(
-            dataset_id=manifest.dataset_id,
-            sample_count=len(manifest.samples),
-        )
+            return batchflow_pb2.RegisterDatasetResponse(
+                dataset_id=manifest.dataset_id,
+                sample_count=len(manifest.samples),
+            )
+        except Exception as exc:
+            context.abort(grpc.StatusCode.INTERNAL, str(exc))
 
     def OpenJob(self, request, context):
         try:
@@ -187,6 +196,7 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                     metadata=_kv_list_to_dict(request.metadata),
                 )
             )
+
             return batchflow_pb2.OpenJobResponse(
                 job_id=resp.job_id,
                 next_batch_index=resp.next_batch_index,
@@ -198,8 +208,6 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
         try:
             runtime_feedback = None
 
-            # protobuf submessage may always exist, so just read it and construct
-            # the internal feedback object
             if hasattr(request, "runtime_feedback"):
                 rf = request.runtime_feedback
                 runtime_feedback = TrainerRuntimeFeedback(
@@ -209,7 +217,9 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                     avg_coordinator_wait_total_time_sec=float(
                         rf.avg_coordinator_wait_total_time_sec
                     ),
-                    avg_coordinator_pending_polls=float(rf.avg_coordinator_pending_polls),
+                    avg_coordinator_pending_polls=float(
+                        rf.avg_coordinator_pending_polls
+                    ),
                 )
 
             resp = self.coordinator_service.get_next_batch(
@@ -229,23 +239,6 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
 
-
-
-    # def GetNextBatch(self, request, context):
-    #     try:
-    #         resp = self.coordinator_service.get_next_batch(
-    #             GetNextBatchRequest(job_id=request.job_id)
-    #         )
-    #         return batchflow_pb2.GetNextBatchResponse(
-    #             batch_handle=_batch_handle_model_to_proto(resp.batch_handle),
-    #             batch_index=resp.batch_index or 0,
-    #             has_batch_index=resp.batch_index is not None,
-    #             done=bool(resp.metadata.get("done", False)) if resp.metadata else False,
-    #             metadata=_dict_to_kv_list(resp.metadata or {}),
-    #         )
-    #     except Exception as exc:
-    #         context.abort(grpc.StatusCode.INTERNAL, str(exc))
-
     def CommitBatch(self, request, context):
         try:
             job = self.coordinator_service.commit_batch(
@@ -255,6 +248,7 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                     batch_index=int(request.batch_index),
                 )
             )
+
             return batchflow_pb2.CommitBatchResponse(
                 job_id=job.job_id,
                 next_batch_index=job.cursor.next_batch_index,
@@ -273,6 +267,7 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                     status=_proto_job_status_to_model(request.status),
                 )
             )
+
             return batchflow_pb2.CloseJobResponse(
                 job_id=resp.job_id,
                 status=_model_job_status_to_proto(resp.status),
@@ -286,16 +281,19 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
             worker = self.coordinator_service.register_worker(
                 worker_id=request.worker_id,
                 hostname=request.hostname,
-                capabilities=list(request.capabilities),
                 metadata=_kv_list_to_dict(request.metadata),
             )
-            return batchflow_pb2.RegisterWorkerResponse(worker_id=worker.worker_id)
+
+            return batchflow_pb2.RegisterWorkerResponse(
+                worker_id=worker.worker_id,
+            )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
 
     def HeartbeatWorker(self, request, context):
         try:
             worker = self.coordinator_service.heartbeat_worker(request.worker_id)
+
             return batchflow_pb2.HeartbeatWorkerResponse(
                 worker_id=worker.worker_id,
                 last_heartbeat_at_ms=worker.last_heartbeat_at_ms,
@@ -308,8 +306,10 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
             task_state = self.coordinator_service.poll_materialization_task(
                 PollTaskRequest(worker_id=request.worker_id)
             )
+
             if task_state is None:
                 return batchflow_pb2.PollMaterializationTaskResponse(has_task=False)
+
             return batchflow_pb2.PollMaterializationTaskResponse(
                 has_task=True,
                 task=_task_state_model_to_proto(task_state),
@@ -325,11 +325,18 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                     worker_id=request.worker_id,
                     location=request.location,
                     size_bytes=int(request.size_bytes),
-                    storage_class=_proto_storage_class_to_model(request.storage_class),
-                    expires_at_ms=int(request.expires_at_ms) if request.expires_at_ms > 0 else None,
+                    storage_class=_proto_storage_class_to_model(
+                        request.storage_class
+                    ),
+                    expires_at_ms=(
+                        int(request.expires_at_ms)
+                        if request.expires_at_ms > 0
+                        else None
+                    ),
                     metadata=_kv_list_to_dict(request.metadata),
                 )
             )
+
             return batchflow_pb2.CompleteMaterializationTaskResponse(
                 task_id=task_state.task.task_id,
                 batch_id=task_state.task.batch_spec.batch_id,
@@ -346,20 +353,21 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                     reason=request.reason,
                 )
             )
+
             return batchflow_pb2.FailMaterializationTaskResponse(
                 task_id=task_state.task.task_id,
                 reason=task_state.failure_reason,
             )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
-    
-    
 
 
-def serve_grpc(coordinator_service: CoordinatorStore, 
-               host: str = "127.0.0.1", 
-               port: int = 50051,
-               grpc_max_workers: int = 8) -> grpc.Server:
+def serve_grpc(
+    coordinator_service: CoordinatorService,
+    host: str = "127.0.0.1",
+    port: int = 50051,
+    grpc_max_workers: int = 8,
+) -> grpc.Server:
     server = grpc.server(
         futures.ThreadPoolExecutor(max_workers=grpc_max_workers),
         options=[
@@ -367,10 +375,13 @@ def serve_grpc(coordinator_service: CoordinatorStore,
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),
         ],
     )
+
     batchflow_pb2_grpc.add_CoordinatorServiceServicer_to_server(
         CoordinatorServiceServicer(coordinator_service),
         server,
     )
+
     server.add_insecure_port(f"{host}:{port}")
     server.start()
+
     return server
