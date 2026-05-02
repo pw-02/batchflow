@@ -15,7 +15,6 @@ pytorch:
 
 job_defaults:
   dataset_name: cifar10
-  dataset_version: v1
   dataset_uri: s3://sdl-cifar10
   split: train
   region_name: us-west-2
@@ -64,7 +63,6 @@ jobs:
 #   # PyTorch baseline uses this only.
 #   pytorch_dataset:
 #     dataset_name: cifar10
-#     dataset_version: v1
 #     dataset_uri: s3://sdl-cifar10
 #     split: train
 #     region_name: us-west-2

@@ -143,9 +143,6 @@ def run_trainer(
             coordinator_addr=coordinator_addr,
             job_id=job_id,
             dataset_id=args.dataset_id,
-            dataset_version=args.dataset_version,
-            pipeline_id=args.pipeline_id,
-            pipeline_version=args.pipeline_version,
             epoch=0,
             rank=trainer_index,
             world_size=args.num_trainers,
@@ -336,7 +333,6 @@ def main() -> None:
 
     manifest = build_s3_imagefolder_manifest(
         dataset_id=args.dataset_id,
-        dataset_version=args.dataset_version,
         prefix_uri=args.prefix_uri,
         split=args.split,
     )

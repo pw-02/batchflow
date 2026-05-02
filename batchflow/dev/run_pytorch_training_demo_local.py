@@ -134,9 +134,6 @@ def run_trainer(
             coordinator_addr=coordinator_addr,
             job_id=job_id,
             dataset_id="demo-dataset",
-            dataset_version="v1",
-            pipeline_id="demo-pipeline",
-            pipeline_version="v1",
             epoch=0,
             rank=trainer_index,
             world_size=args.num_trainers,
@@ -340,7 +337,6 @@ def main() -> None:
 
     manifest = build_demo_manifest(
         dataset_id="demo-dataset",
-        dataset_version="v1",
         num_shards=args.num_shards,
         records_per_shard=args.records_per_shard,
         source_prefix="memory://demo",

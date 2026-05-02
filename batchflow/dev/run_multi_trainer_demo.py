@@ -183,7 +183,6 @@ def main() -> None:
 
     manifest = build_demo_manifest(
         dataset_id="demo-dataset",
-        dataset_version="v1",
         num_shards=args.num_shards,
         records_per_shard=args.records_per_shard,
         source_prefix="memory://demo",

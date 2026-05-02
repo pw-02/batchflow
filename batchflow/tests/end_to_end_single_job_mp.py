@@ -123,7 +123,6 @@ def build_batchflow_only_runtime_mp(
 
     manifest = build_s3_imagefolder_manifest(
         dataset_id=config.dataset_name,
-        dataset_version=config.dataset_version,
         prefix_uri=config.dataset_uri,
         split=config.split,
         region_name=config.region_name,
@@ -231,9 +230,6 @@ def run_batchflow_only_single_job(
             coordinator_addr=config.coordinator_addr,
             job_id="",
             dataset_id=config.dataset_name,
-            dataset_version=config.dataset_version,
-            pipeline_id=f"imagefolder-{transform_name}",
-            pipeline_version="v1",
             epoch=0,
             rank=0,
             world_size=1,

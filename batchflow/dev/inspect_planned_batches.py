@@ -63,7 +63,6 @@ def _register_manifest(
     if args.manifest_source == "demo":
         manifest = build_demo_manifest(
             dataset_id=args.dataset_id,
-            dataset_version=args.dataset_version,
             num_shards=args.num_shards,
             records_per_shard=args.records_per_shard,
             source_prefix="memory://demo",
@@ -71,7 +70,6 @@ def _register_manifest(
     elif args.manifest_source == "s3":
         manifest = build_s3_imagefolder_manifest(
             dataset_id=args.dataset_id,
-            dataset_version=args.dataset_version,
             prefix_uri=args.prefix_uri,
             split=args.split,
             region_name=args.region_name,
@@ -100,9 +98,6 @@ def _open_job(
         OpenJobRequest(
             job_id=job_id,
             dataset_id=args.dataset_id,
-            dataset_version=args.dataset_version,
-            pipeline_id=args.pipeline_id,
-            pipeline_version=args.pipeline_version,
             epoch=args.epoch,
             rank=args.rank,
             world_size=args.world_size,
@@ -223,9 +218,6 @@ def _print_config(args: Any) -> None:
     print("=== config ===")
     print(f"manifest_source={args.manifest_source}")
     print(f"dataset_id={args.dataset_id}")
-    print(f"dataset_version={args.dataset_version}")
-    print(f"pipeline_id={args.pipeline_id}")
-    print(f"pipeline_version={args.pipeline_version}")
     print(f"epoch={args.epoch}")
     print(f"rank={args.rank}")
     print(f"world_size={args.world_size}")

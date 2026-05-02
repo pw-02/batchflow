@@ -24,9 +24,6 @@ class TrainerConfig:
     job_id: str
 
     dataset_id: str = "demo-dataset"
-    dataset_version: str = "v1"
-    pipeline_id: str = "demo-pipeline"
-    pipeline_version: str = "v1"
 
     epoch: int = 0
     rank: int = 0
@@ -69,9 +66,6 @@ class TrainerClient:
             OpenJobRequest(
                 job_id=self.config.job_id,
                 dataset_id=self.config.dataset_id,
-                dataset_version=self.config.dataset_version,
-                pipeline_id=self.config.pipeline_id,
-                pipeline_version=self.config.pipeline_version,
                 epoch=self.config.epoch,
                 rank=self.config.rank,
                 world_size=self.config.world_size,

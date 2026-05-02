@@ -111,7 +111,6 @@ def _sample_ref_model_to_proto(s: SampleRef) -> batchflow_pb2.SampleRef:
 def _dataset_manifest_proto_to_model(pb: batchflow_pb2.DatasetManifest) -> DatasetManifest:
     return DatasetManifest(
         dataset_id=pb.dataset_id,
-        dataset_version=pb.dataset_version,
         samples=[_sample_ref_proto_to_model(s) for s in pb.samples],
         metadata=_kv_list_to_dict(pb.metadata),
     )
@@ -134,9 +133,6 @@ def _batch_spec_model_to_proto(spec) -> batchflow_pb2.BatchSpec:
         cache_key=spec.cache_key,
         job_id=spec.job_id,
         dataset_id=spec.dataset_id,
-        dataset_version=spec.dataset_version,
-        pipeline_id=spec.pipeline_id,
-        pipeline_version=spec.pipeline_version,
         epoch=spec.epoch,
         batch_index=spec.batch_index,
         rank=spec.rank,
@@ -172,7 +168,6 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
 
         return batchflow_pb2.RegisterDatasetResponse(
             dataset_id=manifest.dataset_id,
-            dataset_version=manifest.dataset_version,
             sample_count=len(manifest.samples),
         )
 
@@ -182,9 +177,6 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                 OpenJobRequest(
                     job_id=request.job_id,
                     dataset_id=request.dataset_id,
-                    dataset_version=request.dataset_version,
-                    pipeline_id=request.pipeline_id,
-                    pipeline_version=request.pipeline_version,
                     epoch=int(request.epoch),
                     rank=int(request.rank),
                     world_size=int(request.world_size),

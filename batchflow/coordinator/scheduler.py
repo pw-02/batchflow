@@ -102,9 +102,6 @@ class BatchflowScheduler:
 
             if (
                 job.dataset_id == spec.dataset_id
-                and job.dataset_version == spec.dataset_version
-                and job.pipeline_id == spec.pipeline_id
-                and job.pipeline_version == spec.pipeline_version
                 and job.batch_size == spec.batch_size
                 and job.epoch == spec.epoch
             ):

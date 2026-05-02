@@ -69,9 +69,6 @@ class BatchFlowTorchConfig:
 
     job_id: str = ""
     dataset_id: str = "demo-dataset"
-    dataset_version: str = "v1"
-    pipeline_id: str = "default-pipeline"
-    pipeline_version: str = "v1"
 
     epoch: int = 0
     rank: int = 0

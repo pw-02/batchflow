@@ -48,7 +48,6 @@ def samples_from_manifest(
 
 manifest = build_s3_imagefolder_manifest(
             dataset_id="transforms_bench_cifar10",
-            dataset_version="1.0",
             prefix_uri="s3://sdl-cifar10",
             split="train",
             region_name="us-west-2",

@@ -195,7 +195,6 @@ class ResourceMonitor:
 def _load_sample_uris(
     *,
     dataset_id: str,
-    dataset_version: str,
     prefix_uri: str,
     split: str,
     region_name: str | None,
@@ -203,7 +202,6 @@ def _load_sample_uris(
 ) -> list[tuple[str, int, str]]:
     manifest = build_s3_imagefolder_manifest(
         dataset_id=dataset_id,
-        dataset_version=dataset_version,
         prefix_uri=prefix_uri,
         split=split,
         region_name=region_name,
@@ -462,7 +460,6 @@ def _print_report(
 def main(args) -> None:
     samples = _load_sample_uris(
         dataset_id=args.dataset_id,
-        dataset_version=args.dataset_version,
         prefix_uri=args.prefix_uri,
         split=args.split,
         region_name=args.region_name,
@@ -535,7 +532,6 @@ if __name__ == "__main__":
         # VS Code / debug mode defaults
         class Args:
             dataset_id = "cifar10-s3"
-            dataset_version = "v1"
             prefix_uri = "s3://sdl-cifar10"
             split = "train"
             region_name = "us-west-2"

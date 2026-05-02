@@ -56,7 +56,6 @@ class S3ImageFolderDataset(Dataset):
         self,
         *,
         dataset_id: str,
-        dataset_version: str,
         prefix_uri: str,
         split: str = "train",
         transform_name: str = "resize_224",
@@ -70,7 +69,6 @@ class S3ImageFolderDataset(Dataset):
         
         manifest = build_s3_imagefolder_manifest(
             dataset_id=dataset_id,
-            dataset_version=dataset_version,
             prefix_uri=prefix_uri,
             split=split,
             manifest_uri=manifest_uri,

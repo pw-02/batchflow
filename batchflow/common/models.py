@@ -88,9 +88,6 @@ class BatchFlowTorchConfig:
 
     job_id: str = ""
     dataset_id: str = "demo-dataset"
-    dataset_version: str = "v1"
-    pipeline_id: str = "default-pipeline"
-    pipeline_version: str = "v1"
 
     epoch: int = 0
     rank: int = 0
@@ -127,9 +124,6 @@ class BatchSpec:
     cache_key: str
     job_id: str
     dataset_id: str
-    dataset_version: str
-    pipeline_id: str
-    pipeline_version: str
     epoch: int
     batch_index: int
     rank: int
@@ -146,9 +140,6 @@ class BatchSpec:
     def storage_identity(self) -> tuple[Any, ...]:
         return (
             self.dataset_id,
-            self.dataset_version,
-            self.pipeline_id,
-            self.pipeline_version,
             self.epoch,
             self.rank,
             self.batch_index,
@@ -222,9 +213,6 @@ class JobCursor:
 class JobState:
     job_id: str
     dataset_id: str
-    dataset_version: str
-    pipeline_id: str
-    pipeline_version: str
     epoch: int
     rank: int
     world_size: int
@@ -244,9 +232,6 @@ class JobState:
         *,
         job_id: str,
         dataset_id: str,
-        dataset_version: str,
-        pipeline_id: str,
-        pipeline_version: str,
         epoch: int,
         rank: int,
         world_size: int,
@@ -260,9 +245,6 @@ class JobState:
         return cls(
             job_id=job_id,
             dataset_id=dataset_id,
-            dataset_version=dataset_version,
-            pipeline_id=pipeline_id,
-            pipeline_version=pipeline_version,
             epoch=epoch,
             rank=rank,
             world_size=world_size,

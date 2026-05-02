@@ -88,9 +88,6 @@ class coordinatorGrpcClient:
             batchflow_pb2.OpenJobRequest(
                 job_id=config.job_id,
                 dataset_id=config.dataset_id,
-                dataset_version=config.dataset_version,
-                pipeline_id=config.pipeline_id,
-                pipeline_version=config.pipeline_version,
                 epoch=config.epoch,
                 rank=config.rank,
                 world_size=config.world_size,

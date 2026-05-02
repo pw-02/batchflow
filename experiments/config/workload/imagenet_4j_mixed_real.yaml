@@ -3,7 +3,6 @@ results_dir: results
 
 job_defaults:
   dataset_name: imagenet1k-sdl
-  dataset_version: v1
   dataset_uri: s3://imagenet1k-sdl
   split: train
   region_name: us-west-2

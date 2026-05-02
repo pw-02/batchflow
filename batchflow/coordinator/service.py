@@ -24,9 +24,6 @@ from batchflow.coordinator.store import CoordinatorStore, CoordinatorStore, Task
 class OpenJobRequest:
     job_id: str
     dataset_id: str
-    dataset_version: str
-    pipeline_id: str
-    pipeline_version: str
     epoch: int
     rank: int
     world_size: int
@@ -145,9 +142,6 @@ class CoordinatorService:
         job = JobState.create(
             job_id=req.job_id,
             dataset_id=req.dataset_id,
-            dataset_version=req.dataset_version,
-            pipeline_id=req.pipeline_id,
-            pipeline_version=req.pipeline_version,
             epoch=req.epoch,
             rank=req.rank,
             world_size=req.world_size,
@@ -411,7 +405,7 @@ class CoordinatorService:
         if not force and len(future_specs) >= lookahead:
             return
 
-        manifest = self.store.get_dataset(job.dataset_id, job.dataset_version)
+        manifest = self.store.get_dataset(job.dataset_id)
 
         if not future_specs or force:
             start = max(0, job.cursor.next_batch_index)

@@ -26,7 +26,6 @@ class JobConfig:
     name: str = "job"
 
     dataset_name: str = ""
-    dataset_version: str = "v1"
     dataset_uri: str = ""
     split: str = "train"
 

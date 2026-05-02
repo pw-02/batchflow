@@ -84,7 +84,6 @@ def _open_demo_job(
     *,
     service: coordinatorService,
     dataset_id: str,
-    dataset_version: str,
     batch_size: int,
     lookahead_batches: int,
     shuffle: bool,
@@ -92,7 +91,6 @@ def _open_demo_job(
 ) -> str:
     manifest = build_demo_manifest(
         dataset_id=dataset_id,
-        dataset_version=dataset_version,
         num_shards=8,
         records_per_shard=64,
         source_prefix="memory://demo",
@@ -103,9 +101,6 @@ def _open_demo_job(
         OpenJobRequest(
             job_id="",
             dataset_id=dataset_id,
-            dataset_version=dataset_version,
-            pipeline_id="coordinator-grpc-bench-pipeline",
-            pipeline_version="v1",
             epoch=0,
             rank=0,
             world_size=1,
@@ -220,7 +215,6 @@ def main(args: Any) -> None:
         job_id = _open_demo_job(
             service=service,
             dataset_id="coordinator-grpc-bench-dataset",
-            dataset_version="v1",
             batch_size=args.batch_size,
             lookahead_batches=args.lookahead_batches,
             shuffle=True,

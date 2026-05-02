@@ -58,9 +58,6 @@ class FakeCursor:
 class FakeJob:
     job_id: str
     dataset_id: str = "dset"
-    dataset_version: str = "v1"
-    pipeline_id: str = "pipe"
-    pipeline_version: str = "v1"
     batch_size: int = 16
     epoch: int = 0
     cursor: FakeCursor = field(default_factory=FakeCursor)
@@ -80,9 +77,6 @@ class FakeBatchSpec:
     cache_key: str
     batch_index: int
     dataset_id: str = "dset"
-    dataset_version: str = "v1"
-    pipeline_id: str = "pipe"
-    pipeline_version: str = "v1"
     batch_size: int = 16
     epoch: int = 0
 
@@ -173,9 +167,6 @@ def make_spec(
     *,
     batch_size: int = 16,
     dataset_id: str = "dset",
-    dataset_version: str = "v1",
-    pipeline_id: str = "pipe",
-    pipeline_version: str = "v1",
     epoch: int = 0,
 ) -> FakeBatchSpec:
     return FakeBatchSpec(
@@ -185,9 +176,6 @@ def make_spec(
         batch_index=batch_index,
         batch_size=batch_size,
         dataset_id=dataset_id,
-        dataset_version=dataset_version,
-        pipeline_id=pipeline_id,
-        pipeline_version=pipeline_version,
         epoch=epoch,
     )
 
@@ -260,9 +248,6 @@ def scenario_reuse_bonus() -> None:
         "jobA",
         batch_index=0,
         dataset_id="shared",
-        dataset_version="v1",
-        pipeline_id="pipe",
-        pipeline_version="v1",
         epoch=0,
         batch_size=16,
     )
@@ -270,18 +255,12 @@ def scenario_reuse_bonus() -> None:
         "jobA",
         batch_index=1,
         dataset_id="unique",
-        dataset_version="v1",
-        pipeline_id="pipe",
-        pipeline_version="v1",
         epoch=0,
         batch_size=16,
     )
 
     # jobB is compatible with the shared spec only
     job_b.dataset_id = "shared"
-    job_b.dataset_version = "v1"
-    job_b.pipeline_id = "pipe"
-    job_b.pipeline_version = "v1"
     job_b.batch_size = 16
     job_b.epoch = 0
 

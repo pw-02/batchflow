@@ -52,9 +52,6 @@ class FakeCursor:
 class FakeJob:
     job_id: str
     dataset_id: str = "dset"
-    dataset_version: str = "v1"
-    pipeline_id: str = "pipe"
-    pipeline_version: str = "v1"
     batch_size: int = 16
     epoch: int = 0
     cursor: FakeCursor = field(default_factory=FakeCursor)
@@ -67,9 +64,6 @@ class FakeBatchSpec:
     cache_key: str
     batch_index: int
     dataset_id: str = "dset"
-    dataset_version: str = "v1"
-    pipeline_id: str = "pipe"
-    pipeline_version: str = "v1"
     batch_size: int = 16
     epoch: int = 0
 

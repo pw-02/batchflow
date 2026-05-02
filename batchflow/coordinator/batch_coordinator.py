@@ -18,9 +18,6 @@ from batchflow.common.models import (
 @dataclass(frozen=True)
 class EpochPlanKey:
     dataset_id: str
-    dataset_version: str
-    pipeline_id: str
-    pipeline_version: str
     epoch: int
     rank: int
     world_size: int
@@ -163,9 +160,6 @@ class BatchCoordinator:
     def _epoch_plan_key(self, job: JobState) -> EpochPlanKey:
         return EpochPlanKey(
             dataset_id=job.dataset_id,
-            dataset_version=job.dataset_version,
-            pipeline_id=job.pipeline_id,
-            pipeline_version=job.pipeline_version,
             epoch=job.epoch,
             rank=job.rank,
             world_size=job.world_size,
@@ -234,9 +228,6 @@ class BatchCoordinator:
             cache_key=cache_key,
             job_id=job.job_id,
             dataset_id=job.dataset_id,
-            dataset_version=job.dataset_version,
-            pipeline_id=job.pipeline_id,
-            pipeline_version=job.pipeline_version,
             epoch=job.epoch,
             batch_index=batch_index,
             rank=job.rank,
@@ -280,9 +271,6 @@ class BatchCoordinator:
             [
                 "transform-seed",
                 job.dataset_id,
-                job.dataset_version,
-                job.pipeline_id,
-                job.pipeline_version,
                 job.epoch,
                 job.rank,
                 job.world_size,
@@ -315,9 +303,6 @@ class BatchCoordinator:
             [
                 "cache-key",
                 job.dataset_id,
-                job.dataset_version,
-                job.pipeline_id,
-                job.pipeline_version,
                 job.epoch,
                 job.rank,
                 job.world_size,

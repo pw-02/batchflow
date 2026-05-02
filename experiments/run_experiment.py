@@ -62,7 +62,6 @@ def _build_job(cfg: dict[str, Any]) -> JobConfig:
     return JobConfig(
         name=str(cfg["name"]),
         dataset_name=str(cfg["dataset_name"]),
-        dataset_version=str(cfg["dataset_version"]),
         dataset_uri=str(cfg["dataset_uri"]),
         split=str(cfg["split"]),
         model_name=str(cfg["model_name"]),

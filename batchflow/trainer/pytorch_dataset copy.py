@@ -68,9 +68,6 @@ class BatchFlowTorchConfig:
 
     job_id: str = ""
     dataset_id: str = "demo-dataset"
-    dataset_version: str = "v1"
-    pipeline_id: str = "default-pipeline"
-    pipeline_version: str = "v1"
 
     epoch: int = 0
     rank: int = 0
@@ -126,9 +123,6 @@ class coordinatorGrpcClient:
             batchflow_pb2.OpenJobRequest(
                 job_id=config.job_id,
                 dataset_id=config.dataset_id,
-                dataset_version=config.dataset_version,
-                pipeline_id=config.pipeline_id,
-                pipeline_version=config.pipeline_version,
                 epoch=config.epoch,
                 rank=config.rank,
                 world_size=config.world_size,

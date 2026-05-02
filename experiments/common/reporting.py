@@ -60,7 +60,6 @@ SUMMARY_PREFERRED_COLUMN_ORDER = [
     "model_name",
     "transform_name",
     "dataset_name",
-    "dataset_version",
     "dataset_uri",
     "split",
 
@@ -480,7 +479,6 @@ class ExperimentReporter:
                     "model_name": job.model_name,
                     "transform_name": job.transform_name,
                     "dataset_name": job.dataset_name,
-                    "dataset_version": job.dataset_version,
                     "dataset_uri": job.dataset_uri,
                     "split": job.split,
                 },

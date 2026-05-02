@@ -78,7 +78,6 @@ def _open_job(
     *,
     service: coordinatorService,
     dataset_id: str,
-    dataset_version: str,
     batch_size: int,
     lookahead_batches: int,
     shuffle: bool,
@@ -88,9 +87,6 @@ def _open_job(
         OpenJobRequest(
             job_id="",
             dataset_id=dataset_id,
-            dataset_version=dataset_version,
-            pipeline_id="coordinator-bench-s3-pipeline",
-            pipeline_version="v1",
             epoch=0,
             rank=0,
             world_size=1,
@@ -115,7 +111,6 @@ def main(args: Any) -> None:
     try:
         manifest = build_s3_imagefolder_manifest(
             dataset_id=args.dataset_id,
-            dataset_version=args.dataset_version,
             prefix_uri=args.prefix_uri,
             split=args.split,
             region_name=args.region_name,
@@ -132,7 +127,6 @@ def main(args: Any) -> None:
         job_id = _open_job(
             service=service,
             dataset_id=args.dataset_id,
-            dataset_version=args.dataset_version,
             batch_size=args.batch_size,
             lookahead_batches=args.lookahead_batches,
             shuffle=args.shuffle,
@@ -160,7 +154,6 @@ def main(args: Any) -> None:
 
         print("=== benchmark config ===")
         print(f"dataset_id={args.dataset_id}")
-        print(f"dataset_version={args.dataset_version}")
         print(f"prefix_uri={args.prefix_uri}")
         print(f"split={args.split}")
         print(f"region_name={args.region_name}")
@@ -197,7 +190,6 @@ if __name__ == "__main__":
         # VS Code / debug defaults
         class Args:
             dataset_id = "cifar10-s3"
-            dataset_version = "v1"
             prefix_uri = "s3://sdl-cifar10"
             split = "train"
             region_name = "us-west-2"

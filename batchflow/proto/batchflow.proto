@@ -74,17 +74,15 @@ message RegisterDatasetResponse {
 message OpenJobRequest {
   string job_id = 1;
   string dataset_id = 2;
-  string pipeline_id = 3;
-  string pipeline_version = 4;
-  int32 epoch = 5;
-  int32 rank = 6;
-  int32 world_size = 7;
-  int32 batch_size = 8;
-  bool drop_last = 9;
-  bool shuffle = 10;
-  int64 seed = 11;
-  int32 lookahead_batches = 12;
-  repeated KeyValue metadata = 13;
+  int32 epoch = 3;
+  int32 rank = 4;
+  int32 world_size = 5;
+  int32 batch_size = 6;
+  bool drop_last = 7;
+  bool shuffle = 8;
+  int64 seed = 9;
+  int32 lookahead_batches = 10;
+  repeated KeyValue metadata = 11;
 }
 
 message OpenJobResponse {
@@ -170,17 +168,15 @@ message BatchSpec {
   string cache_key = 2;
   string job_id = 3;
   string dataset_id = 4;
-  string pipeline_id = 5;
-  string pipeline_version = 6;
-  int32 epoch = 7;
-  int32 batch_index = 8;
-  int32 rank = 9;
-  int32 world_size = 10;
-  int32 batch_size = 11;
-  repeated SampleRef ordered_samples = 12;
-  int64 transform_seed = 13;
-  int64 planned_at_ms = 14;
-  repeated KeyValue metadata = 15;
+  int32 epoch = 5;
+  int32 batch_index = 6;
+  int32 rank = 7;
+  int32 world_size = 8;
+  int32 batch_size = 9;
+  repeated SampleRef ordered_samples = 10;
+  int64 transform_seed = 11;
+  int64 planned_at_ms = 12;
+  repeated KeyValue metadata = 13;
 }
 
 message MaterializationTask {

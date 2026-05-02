@@ -31,7 +31,6 @@ def build_pytorch_dataloader(
 ) -> DataLoader:
     dataset = S3ImageFolderDataset(
         dataset_id=job_config.dataset_name,
-        dataset_version=job_config.dataset_version,
         prefix_uri=job_config.dataset_uri,
         split=job_config.split,
         transform_name=job_config.transform_name,
