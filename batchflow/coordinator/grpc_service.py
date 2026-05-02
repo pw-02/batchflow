@@ -12,7 +12,7 @@ from batchflow.common.models import (
     SampleRef,
     StorageClass,
 )
-from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
+from batchflow.proto import batchflow_pb2
 from batchflow.coordinator.service import (
     CloseJobRequest,
     CommitBatchRequest,
@@ -24,6 +24,7 @@ from batchflow.coordinator.service import (
     PollTaskRequest,
     TrainerRuntimeFeedback,
 )
+from batchflow.proto import batchflow_pb2_grpc
 
 
 def _kv_list_to_dict(items) -> Dict[str, str]:
@@ -91,7 +92,6 @@ def _model_job_status_to_proto(value: JobStatus) -> int:
 def _sample_ref_proto_to_model(pb: batchflow_pb2.SampleRef) -> SampleRef:
     return SampleRef(
         sample_id=pb.sample_id,
-        shard_id=pb.shard_id,
         offset=int(pb.offset),
         source_uri=pb.source_uri,
         metadata=_kv_list_to_dict(pb.metadata),
@@ -101,7 +101,6 @@ def _sample_ref_proto_to_model(pb: batchflow_pb2.SampleRef) -> SampleRef:
 def _sample_ref_model_to_proto(s: SampleRef) -> batchflow_pb2.SampleRef:
     return batchflow_pb2.SampleRef(
         sample_id=s.sample_id,
-        shard_id=s.shard_id,
         offset=s.offset,
         source_uri=s.source_uri,
         metadata=_dict_to_kv_list(s.metadata),
@@ -360,9 +359,9 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
 def serve_grpc(coordinator_service: CoordinatorStore, 
                host: str = "127.0.0.1", 
                port: int = 50051,
-               max_workers: int = 8) -> grpc.Server:
+               grpc_max_workers: int = 8) -> grpc.Server:
     server = grpc.server(
-        futures.ThreadPoolExecutor(max_workers=max_workers),
+        futures.ThreadPoolExecutor(max_workers=grpc_max_workers),
         options=[
             ("grpc.max_send_message_length", 64 * 1024 * 1024),
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),

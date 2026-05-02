@@ -16,7 +16,7 @@ BatchFlow supports multiple deployment configurations depending on your setup.
   - Quick Start examples  
   - Local experiments  
 
-This is the simplest setup and requires no additional infrastructure when using the local demo dataset. For real workloads, access to a dataset in Amazon S3 is required. See `datasets/prepare_datasets.md` for instructions on preparing and uploading datasets (ImageNet, Open Images, COCO).
+This is the simplest setup and requires no additional infrastructure when using the local synthetic dataset. For real workloads, access to a dataset in Amazon S3 is required. See `datasets/prepare_datasets.md` for instructions on preparing and uploading datasets (ImageNet, Open Images, COCO).
 
 ---
 
@@ -42,17 +42,17 @@ The examples below run BatchFlow end-to-end on a single machine, including:
 - one or more **workers**
 - one or more **trainers**
 
-These are intended to quickly validate your setup and demonstrate the system.
+These are intended to quickly validate your setup and syntheticnstrate the system.
 
 ---
 
-### 1. Run with Local Demo Dataset
+### 1. Run with Local synthetic Dataset
 
-    python batchflow/dev/run_pytorch_training_demo_local.py
+    python batchflow/dev/run_pytorch_training_synthetic_local.py
 
 **What this does:**
 
-- Uses a synthetic dataset (`memory://demo`)  
+- Uses a synthetic dataset (`memory://synthetic`)  
 - Starts:
   - 1 coordinator  
   - 2 workers  
@@ -63,7 +63,7 @@ These are intended to quickly validate your setup and demonstrate the system.
 
 ### 2. Run with S3 Dataset
 
-    python batchflow/dev/run_pytorch_training_demo_s3.py \
+    python batchflow/dev/run_pytorch_training_synthetic_s3.py \
       --prefix-uri s3://your-bucket/path
 
 **What this does:**
@@ -79,7 +79,7 @@ These are intended to quickly validate your setup and demonstrate the system.
 
 ### 3. Run Multiple Trainers
 
-    python batchflow/dev/run_pytorch_training_demo_local.py \
+    python batchflow/dev/run_pytorch_training_synthetic_local.py \
       --num-trainers 2 \
       --num-workers 2
 
@@ -87,17 +87,17 @@ These are intended to quickly validate your setup and demonstrate the system.
 
 - Launches multiple training jobs concurrently  
 - Workers process and share batches across trainers  
-- Demonstrates batch reuse and scheduler behavior under contention  
+- syntheticnstrates batch reuse and scheduler behavior under contention  
 ---
 
 ### 4. Outputs
 
-Quick start demos write per-trainer CSV metrics to `demo_results/`.
+Quick start synthetics write per-trainer CSV metrics to `synthetic_results/`.
 
 For example:
 
-    demo_results/
-      demo_dataset_metrics_<run_id>/trainer-0
+    synthetic_results/
+      synthetic_dataset_metrics_<run_id>/trainer-0
 ---
 
 ## 🧪 Running Experiments

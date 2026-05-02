@@ -12,20 +12,20 @@ from typing import Any
 from batchflow.config.config_types import WorkerConfig
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
-from batchflow.coordinator.manifest_builder import build_demo_manifest
+from batchflow.coordinator.manifest_builder import build_synthetic_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore
-from batchflow.dev.demo_trainer import make_demo_trainer
-from batchflow.worker.grpc_runtime import make_worker
+from batchflow.dev.synthetic_trainer import make_synthetic_trainer
+from batchflow.worker.worker_grpc_runtime import make_worker
 
 
-LOGGER = logging.getLogger("batchflow.dev.multi_trainer_demo")
+LOGGER = logging.getLogger("batchflow.dev.multi_trainer_synthetic")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run a local multi-trainer BatchFlow demo."
+        description="Run a local multi-trainer BatchFlow synthetic."
     )
 
     parser.add_argument("--host", default="127.0.0.1")
@@ -37,8 +37,7 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--default-lookahead", type=int, default=16)
 
-    parser.add_argument("--num-shards", type=int, default=8)
-    parser.add_argument("--records-per-shard", type=int, default=16)
+    parser.add_argument("--num-files", type=int, default=8)
 
     parser.add_argument("--candidate-window-size", type=int, default=8)
     parser.add_argument("--reuse-threshold", type=float, default=1.0)
@@ -46,7 +45,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--target-ready-batches", type=int, default=4)
 
     parser.add_argument("--cache-root", default="")
-    parser.add_argument("--results-dir", default="demo_results")
+    parser.add_argument("--results-dir", default="synthetic_results")
     parser.add_argument("--keep-cache", action="store_true")
 
     return parser.parse_args()
@@ -145,13 +144,13 @@ def main() -> None:
     run_id = time.strftime("%Y%m%d_%H%M%S")
     coordinator_addr = f"{args.host}:{args.coordinator_port}"
 
-    results_root = Path(args.results_dir) / f"multi_trainer_demo_{run_id}"
+    results_root = Path(args.results_dir) / f"multi_trainer_synthetic_{run_id}"
     results_root.mkdir(parents=True, exist_ok=True)
 
     if args.cache_root:
         cache_root = Path(args.cache_root)
     else:
-        cache_root = Path("tmp") / f"batchflow_multi_trainer_demo_cache_{run_id}"
+        cache_root = Path("tmp") / f"batchflow_multi_trainer_synthetic_cache_{run_id}"
 
     if cache_root.exists():
         shutil.rmtree(cache_root)
@@ -181,11 +180,10 @@ def main() -> None:
         scheduler=scheduler,
     )
 
-    manifest = build_demo_manifest(
-        dataset_id="demo-dataset",
-        num_shards=args.num_shards,
-        records_per_shard=args.records_per_shard,
-        source_prefix="memory://demo",
+    manifest = build_synthetic_manifest(
+        dataset_id="synthetic-dataset",
+        num_files=args.num_files,
+        source_prefix="memory://synthetic",
     )
     coordinator_service.register_dataset(manifest)
 
@@ -215,10 +213,10 @@ def main() -> None:
         trainer_threads: list[threading.Thread] = []
 
         for trainer_index in range(args.num_trainers):
-            job_id = f"demo-job-{trainer_index}"
+            job_id = f"synthetic-job-{trainer_index}"
             trainer_name = f"trainer-{trainer_index}"
 
-            trainer = make_demo_trainer(
+            trainer = make_synthetic_trainer(
                 coordinator_addr=coordinator_addr,
                 job_id=job_id,
             )

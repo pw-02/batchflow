@@ -87,7 +87,7 @@ class BatchFlowTorchConfig:
     coordinator_addr: str = "127.0.0.1:50051"
 
     job_id: str = ""
-    dataset_id: str = "demo-dataset"
+    dataset_id: str = "synthetic-dataset"
 
     epoch: int = 0
     rank: int = 0

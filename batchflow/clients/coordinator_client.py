@@ -4,7 +4,8 @@ from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 import grpc
-from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
+from batchflow.proto import batchflow_pb2
+from batchflow.proto import batchflow_pb2_grpc
 
 
 

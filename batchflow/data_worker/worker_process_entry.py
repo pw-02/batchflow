@@ -5,7 +5,7 @@ import multiprocessing as mp
 import time
 from dataclasses import dataclass
 
-from batchflow.worker.grpc_runtime import make_worker
+from batchflow.worker.worker_grpc_runtime import make_worker
 
 LOGGER = logging.getLogger("batchflow.worker.process_entry")
 

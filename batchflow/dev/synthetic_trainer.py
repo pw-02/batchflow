@@ -1,5 +1,5 @@
 """
-Demo trainer for local development.
+synthetic trainer for local development.
 
 This is not a production trainer. It is a small reference client that:
 - opens a job
@@ -19,16 +19,17 @@ from typing import Any
 
 import grpc
 
-from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
+from batchflow.proto import batchflow_pb2
+from batchflow.proto import batchflow_pb2_grpc
 
-LOGGER = logging.getLogger("batchflow.dev.demo_trainer")
+LOGGER = logging.getLogger("batchflow.dev.synthetic_trainer")
 
 
 @dataclass
-class DemoTrainerConfig:
+class syntheticTrainerConfig:
     coordinator_addr: str = "127.0.0.1:50051"
     job_id: str = ""
-    dataset_id: str = "demo-dataset"
+    dataset_id: str = "synthetic-dataset"
     epoch: int = 0
     rank: int = 0
     world_size: int = 1
@@ -62,7 +63,7 @@ class CoordinatorGrpcClient:
         if self.channel is not None:
             self.channel.close()
 
-    def open_job(self, config: DemoTrainerConfig) -> batchflow_pb2.OpenJobResponse:
+    def open_job(self, config: syntheticTrainerConfig) -> batchflow_pb2.OpenJobResponse:
         assert self.stub is not None
         return self.stub.OpenJob(
             batchflow_pb2.OpenJobRequest(
@@ -105,7 +106,7 @@ class CoordinatorGrpcClient:
         self,
         *,
         job_id: str,
-        reason: str = "demo trainer closed job",
+        reason: str = "synthetic trainer closed job",
         status: int = batchflow_pb2.JOB_STATUS_CANCELLED,
     ) -> batchflow_pb2.CloseJobResponse:
         assert self.stub is not None
@@ -164,11 +165,11 @@ class WorkerFetchClient:
         return self._stubs[addr]
 
 
-class DemoTrainerClient:
+class syntheticTrainerClient:
     def __init__(
         self,
         *,
-        config: DemoTrainerConfig,
+        config: syntheticTrainerConfig,
         coordinator_client: CoordinatorGrpcClient,
         worker_fetch_client: WorkerFetchClient,
     ) -> None:
@@ -187,7 +188,7 @@ class DemoTrainerClient:
         self._opened_job_id = resp.job_id
 
         LOGGER.info(
-            "demo trainer opened job job_id=%s next_batch_index=%s",
+            "synthetic trainer opened job job_id=%s next_batch_index=%s",
             resp.job_id,
             resp.next_batch_index,
         )
@@ -196,7 +197,7 @@ class DemoTrainerClient:
         self,
         *,
         close_job: bool = True,
-        reason: str = "demo trainer stopped",
+        reason: str = "synthetic trainer stopped",
     ) -> None:
         try:
             if close_job and self._opened_job_id:
@@ -220,7 +221,7 @@ class DemoTrainerClient:
                 handle = resp.batch_handle
 
                 if resp.done:
-                    LOGGER.info("demo trainer finished job_id=%s", self.config.job_id)
+                    LOGGER.info("synthetic trainer finished job_id=%s", self.config.job_id)
                     completed_normally = True
                     break
 
@@ -236,7 +237,7 @@ class DemoTrainerClient:
                     batch_index = resp.batch_index if resp.has_batch_index else -1
 
                     LOGGER.info(
-                        "demo trainer received job_id=%s batch_id=%s batch_index=%s mode=%s rows=%s",
+                        "synthetic trainer received job_id=%s batch_id=%s batch_index=%s mode=%s rows=%s",
                         self.config.job_id,
                         handle.batch_id,
                         batch_index,
@@ -245,7 +246,7 @@ class DemoTrainerClient:
                     )
 
                     if rows:
-                        LOGGER.info("demo trainer preview first_row=%s", rows[0])
+                        LOGGER.info("synthetic trainer preview first_row=%s", rows[0])
 
                     time.sleep(self.config.commit_delay_seconds)
 
@@ -265,9 +266,9 @@ class DemoTrainerClient:
 
         finally:
             if completed_normally and self._opened_job_id:
-                self.stop(close_job=True, reason="demo trainer completed job")
+                self.stop(close_job=True, reason="synthetic trainer completed job")
             else:
-                self.stop(close_job=True, reason="demo trainer interrupted")
+                self.stop(close_job=True, reason="synthetic trainer interrupted")
 
     def _fetch_rows_via_worker(
         self,
@@ -312,12 +313,12 @@ def _delivery_mode_name(value: int) -> str:
     return mapping.get(value, f"unknown({value})")
 
 
-def make_demo_trainer(
+def make_synthetic_trainer(
     *,
     coordinator_addr: str,
     job_id: str | None = None,
-) -> DemoTrainerClient:
-    config = DemoTrainerConfig(
+) -> syntheticTrainerClient:
+    config = syntheticTrainerConfig(
         coordinator_addr=coordinator_addr,
         job_id=job_id or f"job-{uuid.uuid4().hex[:8]}",
     )
@@ -328,7 +329,7 @@ def make_demo_trainer(
 
     worker_fetch_client = WorkerFetchClient()
 
-    return DemoTrainerClient(
+    return syntheticTrainerClient(
         config=config,
         coordinator_client=coordinator_client,
         worker_fetch_client=worker_fetch_client,

@@ -14,7 +14,8 @@ import grpc
 import torch
 from torch.utils.data import IterableDataset, get_worker_info
 
-from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
+from batchflow.proto import batchflow_pb2
+from batchflow.proto import batchflow_pb2_grpc
 
 LOGGER = logging.getLogger("batchflow.trainer.pytorch")
 
@@ -67,7 +68,7 @@ class BatchFlowTorchConfig:
     coordinator_addr: str = "127.0.0.1:50051"
 
     job_id: str = ""
-    dataset_id: str = "demo-dataset"
+    dataset_id: str = "synthetic-dataset"
 
     epoch: int = 0
     rank: int = 0
@@ -505,7 +506,7 @@ class _MultiThreadPrefetchWorker:
             buf = io.BytesIO(payload)
             return torch.load(buf, map_location="cpu")
 
-        if payload_format in {"json_rows_v1", "json_demo_batch_v1"}:
+        if payload_format in {"json_rows_v1", "json_synthetic_batch_v1"}:
             decoded = json.loads(payload.decode("utf-8"))
             if not isinstance(decoded, list):
                 raise TypeError(f"expected list payload, got {type(decoded).__name__}")

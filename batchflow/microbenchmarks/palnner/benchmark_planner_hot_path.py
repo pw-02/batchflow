@@ -65,7 +65,7 @@ from batchflow.common.models import (
     StorageClass,
 )
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
-from batchflow.coordinator.manifest_builder import build_demo_manifest
+from batchflow.coordinator.manifest_builder import build_synthetic_manifest
 
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import (
@@ -121,23 +121,20 @@ def _build_service(
     return service, store
 
 
-def _open_demo_job(
+def _open_synthetic_job(
     *,
     service: coordinatorService,
     store: coordinatorStore,
     dataset_id: str,
-    num_shards: int,
-    records_per_shard: int,
     batch_size: int,
     lookahead_batches: int,
     shuffle: bool,
     seed: int,
 ) -> str:
-    manifest = build_demo_manifest(
+    manifest = build_synthetic_manifest(
         dataset_id=dataset_id,
-        num_shards=num_shards,
-        records_per_shard=records_per_shard,
-        source_prefix="memory://demo",
+        num_files=args.num_files,
+        source_prefix="memory://synthetic",
     )
     service.register_dataset(manifest)
 
@@ -271,12 +268,11 @@ def _benchmark_ready_case(
     )
 
     try:
-        job_id = _open_demo_job(
+        job_id = _open_synthetic_job(
             service=service,
             store=store,
             dataset_id="coordinator-bench-dataset",
-            num_shards=8,
-            records_per_shard=64,
+            num_files=8,
             batch_size=batch_size,
             lookahead_batches=lookahead_batches,
             shuffle=True,
@@ -328,12 +324,11 @@ def _benchmark_pending_case(
     )
 
     try:
-        job_id = _open_demo_job(
+        job_id = _open_synthetic_job(
             service=service,
             store=store,
             dataset_id="coordinator-bench-dataset",
-            num_shards=8,
-            records_per_shard=64,
+            num_files=8,
             batch_size=batch_size,
             lookahead_batches=lookahead_batches,
             shuffle=True,
@@ -385,11 +380,10 @@ def _benchmark_maintain_case(
     )
 
     try:
-        job_id = _open_demo_job(
+        job_id = _open_synthetic_job(
             service=service,
             store=store,
-            num_shards=8,
-            records_per_shard=64,
+            num_files=8,
             batch_size=batch_size,
             lookahead_batches=lookahead_batches,
             shuffle=True,

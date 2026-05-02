@@ -1,5 +1,5 @@
 """
-PyTorch S3 training demo for BatchFlow.
+PyTorch S3 training synthetic for BatchFlow.
 
 Supports one or more concurrent trainer jobs.
 """
@@ -29,10 +29,10 @@ from batchflow.trainer.pytorch_dataset import (
     BatchFlowIterableDataset,
     BatchFlowTorchConfig,
 )
-from batchflow.worker.grpc_runtime import make_worker
+from batchflow.worker.worker_grpc_runtime import make_worker
 
 
-LOGGER = logging.getLogger("batchflow.dev.pytorch_s3_training_demo")
+LOGGER = logging.getLogger("batchflow.dev.pytorch_s3_training_synthetic")
 
 
 class TinyImageModel(nn.Module):
@@ -55,7 +55,7 @@ class TinyImageModel(nn.Module):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run a local PyTorch BatchFlow demo using an S3 image-folder dataset."
+        description="Run a local PyTorch BatchFlow synthetic using an S3 image-folder dataset."
     )
 
     parser.add_argument("--host", default="127.0.0.1")
@@ -89,7 +89,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--target-ready-batches", type=int, default=4)
 
     parser.add_argument("--cache-root", default="")
-    parser.add_argument("--results-dir", default="demo_results")
+    parser.add_argument("--results-dir", default="synthetic_results")
     parser.add_argument("--keep-cache", action="store_true")
 
     parser.add_argument("--fetch-timeout-seconds", type=float, default=30.0)
@@ -136,7 +136,7 @@ def run_trainer(
     trainer_name = f"trainer-{trainer_index}"
     job_id = f"torch-job-{trainer_index}"
 
-    logger = logging.getLogger(f"batchflow.dev.pytorch_s3_training_demo.{trainer_name}")
+    logger = logging.getLogger(f"batchflow.dev.pytorch_s3_training_synthetic.{trainer_name}")
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
@@ -350,7 +350,7 @@ def main() -> None:
     if args.cache_root:
         cache_root = Path(args.cache_root)
     else:
-        cache_root = Path("tmp") / f"batchflow_torch_s3_demo_cache_{run_id}"
+        cache_root = Path("tmp") / f"batchflow_torch_s3_synthetic_cache_{run_id}"
 
     if cache_root.exists():
         shutil.rmtree(cache_root)

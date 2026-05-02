@@ -17,7 +17,7 @@ from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import coordinatorService
 from batchflow.coordinator.store import coordinatorStore
 from batchflow.trainer.pytorch_dataset import BatchFlowIterableDataset, BatchFlowTorchConfig
-from batchflow.worker.grpc_runtime import make_worker
+from batchflow.worker.worker_grpc_runtime import make_worker
 
 from experiments.common.io import ExperimentCsvWriters
 from experiments.common.job_types import JobSpec

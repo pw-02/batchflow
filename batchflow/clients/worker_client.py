@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import grpc
 from typing import Optional
-from batchflow.generated import batchflow_pb2_grpc, batchflow_pb2
+from batchflow.proto import batchflow_pb2
+from batchflow.proto import batchflow_pb2_grpc
 
 
 class WorkerFetchClient:

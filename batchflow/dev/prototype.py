@@ -369,11 +369,11 @@ class TorchLikeRemoteIterable:
 
 
 # -----------------------------------------------------------------------------
-# Demo data
+# synthetic data
 # -----------------------------------------------------------------------------
 
 
-def build_demo_manifest(num_shards: int = 8, records_per_shard: int = 10) -> DatasetManifest:
+def build_synthetic_manifest(num_shards: int = 8, records_per_shard: int = 10) -> DatasetManifest:
     shards: List[Shard] = []
     for shard_idx in range(num_shards):
         rows = []
@@ -387,20 +387,20 @@ def build_demo_manifest(num_shards: int = 8, records_per_shard: int = 10) -> Dat
         shards.append(Shard(shard_id=f"shard-{shard_idx}", records=rows))
 
     return DatasetManifest(
-        dataset_name="demo",
+        dataset_name="synthetic",
         version="v1",
         shards=shards,
     )
 
 
 # -----------------------------------------------------------------------------
-# Demo / smoke test
+# synthetic / smoke test
 # -----------------------------------------------------------------------------
 
 
-async def run_one_rank_demo() -> None:
+async def run_one_rank_synthetic() -> None:
     registry = Registry()
-    registry.register_dataset(build_demo_manifest())
+    registry.register_dataset(build_synthetic_manifest())
     registry.register_pipeline(PipelineSpec(name="train", batch_size=3, shuffle=True))
 
     dispatcher = Dispatcher(registry)
@@ -416,7 +416,7 @@ async def run_one_rank_demo() -> None:
     client = RemoteSessionClient(dispatcher=dispatcher, worker_factory=worker_factory)
 
     req = OpenSessionRequest(
-        dataset_name="demo",
+        dataset_name="synthetic",
         dataset_version="v1",
         pipeline_name="train",
         epoch=0,
@@ -446,9 +446,9 @@ async def run_one_rank_demo() -> None:
     await client.close(session_id)
 
 
-async def run_two_rank_demo() -> None:
+async def run_two_rank_synthetic() -> None:
     registry = Registry()
-    registry.register_dataset(build_demo_manifest(num_shards=6, records_per_shard=5))
+    registry.register_dataset(build_synthetic_manifest(num_shards=6, records_per_shard=5))
     registry.register_pipeline(PipelineSpec(name="train", batch_size=2, shuffle=False))
 
     dispatcher = Dispatcher(registry)
@@ -464,7 +464,7 @@ async def run_two_rank_demo() -> None:
     client = RemoteSessionClient(dispatcher=dispatcher, worker_factory=worker_factory)
 
     req_rank0 = OpenSessionRequest(
-        dataset_name="demo",
+        dataset_name="synthetic",
         dataset_version="v1",
         pipeline_name="train",
         epoch=0,
@@ -474,7 +474,7 @@ async def run_two_rank_demo() -> None:
         max_prefetch_batches=4,
     )
     req_rank1 = OpenSessionRequest(
-        dataset_name="demo",
+        dataset_name="synthetic",
         dataset_version="v1",
         pipeline_name="train",
         epoch=0,
@@ -508,11 +508,11 @@ async def run_two_rank_demo() -> None:
 
 
 async def main() -> None:
-    print("=== one-rank demo ===")
-    await run_one_rank_demo()
+    print("=== one-rank synthetic ===")
+    await run_one_rank_synthetic()
 
-    print("\n=== two-rank demo ===")
-    await run_two_rank_demo()
+    print("\n=== two-rank synthetic ===")
+    await run_two_rank_synthetic()
 
 
 if __name__ == "__main__":

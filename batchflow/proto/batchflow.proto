@@ -50,10 +50,9 @@ enum JobStatus {
 
 message SampleRef {
   string sample_id = 1;
-  string shard_id = 2;
-  int64 offset = 3;
-  string source_uri = 4;
-  repeated KeyValue metadata = 5;
+  int64 offset = 2;
+  string source_uri = 3;
+  repeated KeyValue metadata = 4;
 }
 
 message DatasetManifest {

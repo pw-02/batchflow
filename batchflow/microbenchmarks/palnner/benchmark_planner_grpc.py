@@ -33,12 +33,13 @@ from batchflow.common.models import (
     CacheStatus,
     StorageClass,
 )
-from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
-from batchflow.coordinator.batch_coordinator import BatchCoordinator, build_demo_manifest
+from batchflow.proto import batchflow_pb2
+from batchflow.coordinator.batch_coordinator import BatchCoordinator, build_synthetic_manifest
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import OpenJobRequest, coordinatorService
 from batchflow.coordinator.store import coordinatorStore
+from batchflow.proto import batchflow_pb2_grpc
 
 
 def _format_stats(name: str, values: list[float]) -> str:
@@ -80,7 +81,7 @@ def _build_service_and_server(
     return service, store, server
 
 
-def _open_demo_job(
+def _open_synthetic_job(
     *,
     service: coordinatorService,
     dataset_id: str,
@@ -89,11 +90,10 @@ def _open_demo_job(
     shuffle: bool,
     seed: int,
 ) -> str:
-    manifest = build_demo_manifest(
+    manifest = build_synthetic_manifest(
         dataset_id=dataset_id,
-        num_shards=8,
-        records_per_shard=64,
-        source_prefix="memory://demo",
+        num_files=args.num_files,
+        source_prefix="memory://synthetic",
     )
     service.register_dataset(manifest)
 
@@ -212,7 +212,7 @@ def main(args: Any) -> None:
     )
 
     try:
-        job_id = _open_demo_job(
+        job_id = _open_synthetic_job(
             service=service,
             dataset_id="coordinator-grpc-bench-dataset",
             batch_size=args.batch_size,

@@ -16,7 +16,7 @@ from typing import Any
 
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.manifest_builder import (
-    build_demo_manifest,
+    build_synthetic_manifest,
     build_s3_imagefolder_manifest,
 )
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
@@ -60,12 +60,10 @@ def _register_manifest(
     service: CoordinatorService,
     args: Any,
 ) -> None:
-    if args.manifest_source == "demo":
-        manifest = build_demo_manifest(
+    if args.manifest_source == "synthetic":
+        manifest = build_synthetic_manifest(
             dataset_id=args.dataset_id,
-            num_shards=args.num_shards,
-            records_per_shard=args.records_per_shard,
-            source_prefix="memory://demo",
+            source_prefix="memory://synthetic",
         )
     elif args.manifest_source == "s3":
         manifest = build_s3_imagefolder_manifest(
@@ -301,16 +299,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         description="Verify deterministic cross-job batch alignment."
     )
 
-    parser.add_argument("--manifest-source", choices=["demo", "s3"], default="demo")
+    parser.add_argument("--manifest-source", choices=["synthetic", "s3"], default="synthetic")
 
-    parser.add_argument("--dataset-id", default="demo-dataset")
+    parser.add_argument("--dataset-id", default="synthetic-dataset")
     parser.add_argument("--dataset-version", default="v1")
-    parser.add_argument("--pipeline-id", default="demo-pipeline")
+    parser.add_argument("--pipeline-id", default="synthetic-pipeline")
     parser.add_argument("--pipeline-version", default="v1")
 
-    parser.add_argument("--num-shards", type=int, default=8)
-    parser.add_argument("--records-per-shard", type=int, default=64)
-
+    parser.add_argument("--num-files", type=int, default=8)
     parser.add_argument("--prefix-uri", default="s3://sdl-cifar10")
     parser.add_argument("--split", default="train")
     parser.add_argument("--region-name", default="us-west-2")

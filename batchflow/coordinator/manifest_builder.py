@@ -18,35 +18,30 @@ IMAGE_EXTENSIONS: tuple[str, ...] = (
 )
 
 
-def build_demo_manifest(
+def build_synthetic_manifest(
     *,
-    dataset_id: str = "demo-dataset",
-    num_shards: int = 8,
-    records_per_shard: int = 16,
-    source_prefix: str = "memory://demo",
+    dataset_id: str = "synthetic-dataset",
+    num_files: int = 1,
+    prefix_uri: str = "memory://synthetic",
     transform_name: str | None = None,
 ) -> DatasetManifest:
     samples: list[SampleRef] = []
-
-    for shard_idx in range(num_shards):
-        for offset in range(records_per_shard):
-            samples.append(
-                SampleRef(
-                    sample_id=f"{dataset_id}:shard-{shard_idx}:{offset}",
-                    source_uri=f"{source_prefix}/shard-{shard_idx}",
-                    transform_name=transform_name,
-                )
+    for index in range(num_files):
+        samples.append(
+            SampleRef(
+                sample_id=f"{dataset_id}:sample-{index}",
+                source_uri=f"{prefix_uri}/sample-{index}",
+                transform_name=transform_name,
             )
+        )
 
     return DatasetManifest(
         dataset_id=dataset_id,
         samples=samples,
         metadata={
-            "source": "demo",
+            "source": "synthetic",
             "storage": "memory",
-            "format": "demo",
-            "num_shards": num_shards,
-            "records_per_shard": records_per_shard,
+            "format": "synthetic",
             "num_samples": len(samples),
         },
     )
@@ -110,12 +105,12 @@ def _load_manifest_from_s3(
         LOGGER.exception("failed parsing manifest payload from %s", manifest_uri)
         return None
 
-    LOGGER.info(
-        "loaded cached manifest from %s num_samples=%s num_classes=%s",
-        manifest_uri,
-        manifest.sample_count(),
-        manifest.metadata.get("num_classes"),
-    )
+    # LOGGER.info(
+    #     "loaded cached manifest from %s num_samples=%s num_classes=%s",
+    #     manifest_uri,
+    #     manifest.sample_count(),
+    #     manifest.metadata.get("num_classes"),
+    # )
 
     return manifest
 
@@ -165,7 +160,7 @@ def build_s3_imagefolder_manifest(
     )
 
     if use_cached_manifest and not force_rebuild:
-        LOGGER.info("checking for cached manifest at %s", manifest_uri)
+        # LOGGER.info("checking for cached manifest at %s", manifest_uri)
 
         cached = _load_manifest_from_s3(
             manifest_uri=manifest_uri,
@@ -174,7 +169,7 @@ def build_s3_imagefolder_manifest(
         if cached is not None:
             return cached
 
-    LOGGER.info("building manifest from S3 image folder prefix %s", split_prefix)
+    # LOGGER.info("building manifest from S3 image folder prefix %s", split_prefix)
 
     extensions_lower = tuple(ext.lower() for ext in extensions)
 

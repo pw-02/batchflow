@@ -1,5 +1,5 @@
 """
-PyTorch demo for BatchFlow using the synthetic demo dataset.
+PyTorch synthetic for BatchFlow using the synthetic synthetic dataset.
 
 Supports one or more concurrent trainer jobs.
 """
@@ -21,7 +21,7 @@ from batchflow.common.utils import CsvLogger, SmoothedMeter
 from batchflow.config.config_types import WorkerConfig
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
-from batchflow.coordinator.manifest_builder import build_demo_manifest
+from batchflow.coordinator.manifest_builder import build_synthetic_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore
@@ -29,10 +29,10 @@ from batchflow.trainer.pytorch_dataset import (
     BatchFlowIterableDataset,
     BatchFlowTorchConfig,
 )
-from batchflow.worker.grpc_runtime import make_worker
+from batchflow.worker.worker_grpc_runtime import make_worker
 
 
-LOGGER = logging.getLogger("batchflow.dev.pytorch_demo_dataset")
+LOGGER = logging.getLogger("batchflow.dev.pytorch_synthetic_dataset")
 
 
 class TinyModel(nn.Module):
@@ -50,11 +50,12 @@ class TinyModel(nn.Module):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run a local PyTorch BatchFlow demo using the synthetic dataset."
+        description="Run a local PyTorch BatchFlow synthetic using the synthetic dataset."
     )
 
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--coordinator-port", type=int, default=50051)
+    parser.add_argument("--num-files", type=int, default=8)
 
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--max-steps", type=int, default=50)
@@ -69,16 +70,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--worker-start-port", type=int, default=60061)
 
-    parser.add_argument("--num-shards", type=int, default=1)
-    parser.add_argument("--records-per-shard", type=int, default=1000)
-
     parser.add_argument("--candidate-window-size", type=int, default=8)
     parser.add_argument("--reuse-threshold", type=float, default=1.0)
     parser.add_argument("--cache-cost-threshold", type=float, default=8.0)
     parser.add_argument("--target-ready-batches", type=int, default=4)
 
     parser.add_argument("--cache-root", default="")
-    parser.add_argument("--results-dir", default="demo_results")
+    parser.add_argument("--results-dir", default="synthetic_results")
     parser.add_argument("--keep-cache", action="store_true")
 
     parser.add_argument("--fetch-timeout-seconds", type=float, default=5.0)
@@ -127,13 +125,13 @@ def run_trainer(
     trainer_name = f"trainer-{trainer_index}"
     job_id = f"torch-job-{trainer_index}"
 
-    logger = logging.getLogger(f"batchflow.dev.pytorch_demo_dataset.{trainer_name}")
+    logger = logging.getLogger(f"batchflow.dev.pytorch_synthetic_dataset.{trainer_name}")
 
     dataset = BatchFlowIterableDataset(
         BatchFlowTorchConfig(
             coordinator_addr=coordinator_addr,
             job_id=job_id,
-            dataset_id="demo-dataset",
+            dataset_id="synthetic-dataset",
             epoch=0,
             rank=trainer_index,
             world_size=args.num_trainers,
@@ -167,7 +165,7 @@ def run_trainer(
 
     metrics_path = (
         Path(args.results_dir)
-        / f"demo_dataset_metrics_{run_id}"
+        / f"synthetic_dataset_metrics_{run_id}"
     )
     metrics_path = Path.joinpath(metrics_path, f"{trainer_name}_metrics.csv")
     # Ensure the parent directory exists before creating the CsvLogger
@@ -335,11 +333,10 @@ def main() -> None:
         scheduler=scheduler,
     )
 
-    manifest = build_demo_manifest(
-        dataset_id="demo-dataset",
-        num_shards=args.num_shards,
-        records_per_shard=args.records_per_shard,
-        source_prefix="memory://demo",
+    manifest = build_synthetic_manifest(
+        dataset_id="synthetic-dataset",
+        num_files=args.num_files,
+        source_prefix="memory://synthetic",
     )
     coordinator_service.register_dataset(manifest)
 
@@ -354,7 +351,7 @@ def main() -> None:
     if args.cache_root:
         cache_root = Path(args.cache_root)
     else:
-        cache_root = Path("tmp") / f"batchflow_torch_demo_dataset_cache_{run_id}"
+        cache_root = Path("tmp") / f"batchflow_torch_synthetic_dataset_cache_{run_id}"
 
     if cache_root.exists():
         shutil.rmtree(cache_root)

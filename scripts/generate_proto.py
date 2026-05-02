@@ -10,7 +10,7 @@ def main() -> int:
     # Assumes this file lives in <repo>/scripts/generate_proto.py
     root_dir = Path(__file__).resolve().parent.parent
     proto_dir = root_dir / "batchflow" / "proto"
-    out_dir = root_dir / "batchflow" / "generated"
+    out_dir = root_dir / "batchflow" / "proto"
     proto_file = proto_dir / "batchflow.proto"
 
     out_dir.mkdir(parents=True, exist_ok=True)

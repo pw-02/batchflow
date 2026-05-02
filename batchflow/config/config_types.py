@@ -47,6 +47,7 @@ class DatasetConfig:
     prefix_uri: str
     split: str
     transform_name: str
+    num_samples: int = 0 #used for synthetic manifest generation, not required for real datasets
 
 @dataclass
 class WorkerConfig:
@@ -74,16 +75,10 @@ class WorkerConfig:
 class WorkerHostConfig:
     id: str = "local-node"
     hostname: str = "127.0.0.1"
-
     worker_count: int = 1
     worker_port_start: int = 60061
     cache_dir: str = "worker_cache"
-
     worker_config: WorkerConfig = field(default_factory=WorkerConfig)
-
-    ssh_user: str | None = None
-    ssh_key_path: str | None = None
-
     def worker_port(self, worker_index: int) -> int:
         return self.worker_port_start + worker_index
 

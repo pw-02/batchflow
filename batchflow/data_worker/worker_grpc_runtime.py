@@ -20,8 +20,9 @@ from batchflow.cache.local_store import LocalCacheStore
 from batchflow.common.models import StorageClass
 from batchflow.common.s3io import read_s3_bytes, get_s3_client
 from batchflow.common.transforms import build_image_transform
-from batchflow.generated import batchflow_pb2, batchflow_pb2_grpc
+from batchflow.proto import batchflow_pb2
 from batchflow.config.config_types import WorkerConfig
+from batchflow.proto import batchflow_pb2_grpc
 LOGGER = logging.getLogger("batchflow.worker.grpc")
 
 
@@ -224,14 +225,14 @@ class WorkerRuntime:
         )
         self._thread.start()
 
-        LOGGER.info(
-            "grpc worker started worker_id=%s fetch_addr=%s:%s s3_fetch_threads=%s decode_threads=%s",
-            self.config.worker_id,
-            self.config.fetch_host,
-            self.config.fetch_port,
-            self.config.s3_fetch_threads,
-            self.config.decode_threads,
-        )
+        # LOGGER.info(
+        #     "grpc worker started worker_id=%s fetch_addr=%s:%s s3_fetch_threads=%s decode_threads=%s",
+        #     self.config.worker_id,
+        #     self.config.fetch_host,
+        #     self.config.fetch_port,
+        #     self.config.s3_fetch_threads,
+        #     self.config.decode_threads,
+        # )
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -403,7 +404,7 @@ class WorkerRuntime:
             and meta.get("format") == "image"
             for sample, meta in zip(spec.ordered_samples, sample_metas)
         )
-        all_memory_demo = all(
+        all_memory_synthetic = all(
             str(sample.source_uri).startswith("memory://")
             for sample in spec.ordered_samples
         )
@@ -411,10 +412,10 @@ class WorkerRuntime:
         if all_image_s3:
             return self._materialize_image_batch_binary(spec, sample_metas), "torch_image_batch_v1"
 
-        if all_memory_demo:
-            return self._materialize_demo_json_batch(spec), "json_demo_batch_v1"
+        if all_memory_synthetic:
+            return self._materialize_synthetic_json_batch(spec), "json_synthetic_batch_v1"
 
-        raise NotImplementedError("only image batches from S3 or memory:// demo batches are supported in this worker")
+        raise NotImplementedError("only image batches from S3 or memory:// synthetic batches are supported in this worker")
     
     
     
@@ -580,27 +581,21 @@ class WorkerRuntime:
         torch.save(batch_payload, buf)
         return buf.getvalue()
     
-    def _materialize_demo_json_batch(
+    def _materialize_synthetic_json_batch(
         self,
         spec: batchflow_pb2.BatchSpec,
     ) -> bytes:
         rows = []
 
         for sample in spec.ordered_samples:
-            shard_suffix = int(sample.shard_id.split("-")[-1])
-            x = int(sample.offset) + shard_suffix * 1000
-
+            x = int(sample.offset) 
             rows.append(
                 {
                     "sample_id": sample.sample_id,
                     "source_uri": sample.source_uri,
-                    "shard_id": sample.shard_id,
-                    "offset": int(sample.offset),
-
                     "x": x,
                     "x2": x * 2,
                     "label": x % 3,
-
                     "batch_id": spec.batch_id,
                     "batch_index": int(spec.batch_index),
                     "job_id": spec.job_id,

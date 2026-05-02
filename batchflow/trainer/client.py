@@ -23,7 +23,7 @@ LOGGER = logging.getLogger("batchflow.trainer")
 class TrainerConfig:
     job_id: str
 
-    dataset_id: str = "demo-dataset"
+    dataset_id: str = "synthetic-dataset"
 
     epoch: int = 0
     rank: int = 0
