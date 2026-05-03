@@ -117,6 +117,10 @@ class SyntheticBatchClient:
         metrics: list[dict[str, Any]] = []
 
         pending_polls_before_batch = 0
+        miss_polls_before_batch = 0
+        in_flight_polls_before_batch = 0
+        failed_polls_before_batch = 0
+
         wait_for_ready_start = time.perf_counter()
         run_start = time.perf_counter()
 
@@ -142,6 +146,8 @@ class SyntheticBatchClient:
                 get_next_time_sec = time.perf_counter() - get_next_start
 
                 handle = resp.batch_handle
+                handle_metadata = _metadata_to_dict(handle.metadata)
+                cache_result = handle_metadata.get("cache_result", "")
 
                 if resp.done:
                     LOGGER.info(f"Synthetic batch client finished job_id={self.job_id}")
@@ -150,10 +156,17 @@ class SyntheticBatchClient:
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
                     pending_polls_before_batch += 1
+
+                    if cache_result == "miss":
+                        miss_polls_before_batch += 1
+                    elif cache_result == "in_flight":
+                        in_flight_polls_before_batch += 1
+
                     time.sleep(self.request_poll_interval_seconds)
                     continue
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
+                    failed_polls_before_batch += 1
                     raise RuntimeError(
                         f"Coordinator returned failed batch handle: {handle}"
                     )
@@ -208,6 +221,12 @@ class SyntheticBatchClient:
                 batches_per_sec = batches_completed / max(elapsed_sec, 1e-9)
                 samples_per_sec = samples_completed / max(elapsed_sec, 1e-9)
 
+                client_cache_result = (
+                    "hot"
+                    if pending_polls_before_batch == 0
+                    else "miss"
+                )
+
                 metrics.append(
                     {
                         "timestamp_unix": time.time(),
@@ -216,13 +235,18 @@ class SyntheticBatchClient:
                         "batch_id": handle.batch_id,
                         "epoch": epoch,
                         "batch_index": batch_index,
-                        "delivery_mode": delivery_mode,
+                        # "delivery_mode": delivery_mode,
+                        # "cache_result": cache_result,
+                        "cache_result": client_cache_result,
+                        "pending_polls_before_batch": pending_polls_before_batch,
+                        "miss_polls_before_batch": miss_polls_before_batch,
+                        "in_flight_polls_before_batch": in_flight_polls_before_batch,
+                        "failed_polls_before_batch": failed_polls_before_batch,
                         "sample_ids": sample_ids,
                         "sample_count": len(fetched.samples),
                         "payload_bytes": fetched.payload_bytes,
                         "get_next_batch_time_sec": get_next_time_sec,
                         "wait_for_ready_time_sec": wait_for_ready_time_sec,
-                        "pending_polls_before_batch": pending_polls_before_batch,
                         "fetch_time_sec": fetched.fetch_time_sec,
                         "commit_time_sec": commit_time_sec,
                         "batch_latency_sec": batch_latency_sec,
@@ -250,6 +274,9 @@ class SyntheticBatchClient:
                     break
 
                 pending_polls_before_batch = 0
+                miss_polls_before_batch = 0
+                in_flight_polls_before_batch = 0
+                failed_polls_before_batch = 0
                 wait_for_ready_start = time.perf_counter()
 
             return SyntheticBatchClientResult(
@@ -283,7 +310,7 @@ class SyntheticBatchClient:
         self,
         handle: batchflow_pb2.BatchHandle,
     ) -> FetchedBatch:
-        metadata = {kv.key: kv.value for kv in handle.metadata}
+        metadata = _metadata_to_dict(handle.metadata)
 
         host = metadata.get("fetch_host")
         port = metadata.get("fetch_port")
@@ -315,6 +342,10 @@ class SyntheticBatchClient:
             payload_bytes=len(payload),
             fetch_time_sec=fetch_time_sec,
         )
+
+
+def _metadata_to_dict(items) -> dict[str, str]:
+    return {item.key: item.value for item in items}
 
 
 def _delivery_mode_name(value: int) -> str:
