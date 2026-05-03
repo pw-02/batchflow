@@ -1,138 +1,112 @@
 from __future__ import annotations
 
 from batchflow.common.core import (
-    BatchHandle,
     Batch,
+    BatchHandle,
     CacheEntry,
     CacheStatus,
     DeliveryMode,
     Job,
     MaterializeBatchTask,
+    MaterializeBatchTaskStatus,
     StorageClass,
     make_id,
     now_ms,
 )
-from batchflow.coordinator.store import CoordinatorStore, TaskState, TaskStatus
 from batchflow.config.config_types import SchedulerConfig
+from batchflow.coordinator.store import CoordinatorStore, MaterializeBatchTaskState
 
 
 class BatchflowScheduler:
     def __init__(self, config: SchedulerConfig | None = None) -> None:
         self.config = config or SchedulerConfig()
 
-    # -------------------------------------------------------------------------
-    # Scoring / planning helpers
-    # -------------------------------------------------------------------------
-
     def compute_job_urgency(self, job: Job, store: CoordinatorStore) -> float:
-        next_batch_index = job.cursor.next_batch_index
-        planned = store.get_planned_window(job.job_id)
-
-        ready_ahead = 0
-        for spec in planned:
-            if spec.batch_index < next_batch_index:
-                continue
-
-            if store.is_batch_ready(spec.batch_id):
-                ready_ahead += 1
-            elif store.is_batch_in_progress(spec.batch_id):
-                ready_ahead += 1
+        ready_ahead = store.count_ready_or_inflight_from_index(
+            job.job_id,
+            epoch=job.progress.epoch,
+            start_batch_index=job.progress.next_batch_index,
+        )
 
         deficit = max(0, self.config.target_ready_batches - ready_ahead)
-
         metrics = store.get_job_metrics(job.job_id)
-        now = now_ms()
 
         if metrics.last_commit_at_ms is None:
             stall_seconds = 1.0
         else:
-            stall_seconds = max(0.0, (now - metrics.last_commit_at_ms) / 1000.0)
+            stall_seconds = max(
+                0.0,
+                (now_ms() - metrics.last_commit_at_ms) / 1000.0,
+            )
 
-        stall_component = min(stall_seconds, 10.0)
-        pending_component = float(metrics.pending_batch_requests)
-
-        urgency = (
+        return (
             2.0 * float(deficit)
-            + 1.0 * stall_component
-            + 1.5 * pending_component
+            + min(stall_seconds, 10.0)
+            + 1.5 * float(metrics.pending_batch_requests)
         )
-
-        return urgency
 
     def score_batch(
         self,
-        spec: Batch,
+        batch: Batch,
+        *,
         job: Job,
         store: CoordinatorStore,
     ) -> float:
         urgency = self.compute_job_urgency(job, store)
 
-        distance = max(0, spec.batch_index - job.cursor.next_batch_index)
+        distance = max(
+            0,
+            batch.batch_index - job.progress.next_batch_index,
+        )
         proximity = 1.0 / (1.0 + distance)
 
-        exact_entry = store.get_cache_entry(spec.cache_key)
-        exact_ready = exact_entry is not None and exact_entry.status == CacheStatus.READY
+        cache_entry = store.get_cache_entry(batch.cache_key)
+        is_cached = (
+            cache_entry is not None
+            and cache_entry.status == CacheStatus.AVAILABLE
+        )
 
-        ready_bonus = self.config.ready_cache_bonus if exact_ready else 0.0
-        reuse_bonus = self.estimate_reuse_potential(spec, store)
-        materialization_cost = self.estimate_materialization_cost(spec, store)
-        size_penalty = self.estimate_size_penalty(spec)
+        ready_bonus = self.config.ready_cache_bonus if is_cached else 0.0
+        reuse_bonus = self.estimate_reuse_potential(batch, store)
+        materialization_cost = self.estimate_materialization_cost(batch)
 
-        score = (
+        return (
             ready_bonus
             + self.config.job_urgency_weight * urgency
             + self.config.batch_proximity_weight * proximity
             + self.config.reuse_weight * reuse_bonus
             + self.config.materialization_cost_weight * materialization_cost
-            # - self.config.batch_size_penalty_weight * size_penalty
         )
-
-        return score
 
     def estimate_reuse_potential(
         self,
-        spec: Batch,
+        batch: Batch,
         store: CoordinatorStore,
     ) -> float:
         compatible_jobs = 0
 
         for job in store.list_active_jobs():
-            if job.job_id == spec.job_id:
-                continue
-
             if (
-                job.dataset_id == spec.dataset_id
-                and job.batch_size == spec.batch_size
-                and job.epoch == spec.epoch
+                job.dataset_id == batch.dataset_id
+                and job.progress.epoch == batch.epoch
             ):
                 compatible_jobs += 1
 
-        return float(compatible_jobs)
+        return float(max(0, compatible_jobs - 1))
 
-    def estimate_materialization_cost(
-        self,
-        spec: Batch,
-        store: CoordinatorStore,
-    ) -> float:
-        return float(spec.batch_size)
-
-    def estimate_size_penalty(self, spec: Batch) -> float:
-        return float(spec.batch_size)
+    def estimate_materialization_cost(self, batch: Batch) -> float:
+        return float(batch.batch_size)
 
     def choose_next_batch_for_job(
         self,
         job_id: str,
         store: CoordinatorStore,
     ) -> Batch | None:
-        """
-        Background planning helper:
-        choose the best next candidate batch for a single job.
-        """
         if not store.is_job_active(job_id):
             return None
 
         job = store.get_job(job_id)
-        candidates = store.next_uncommitted_specs(job_id)
+        candidates = store.next_uncommitted_batches(job_id)
 
         if not candidates:
             return None
@@ -140,59 +114,57 @@ class BatchflowScheduler:
         window = candidates[: max(1, self.config.candidate_window_size)]
 
         scored = [
-            (self.score_batch(spec, job, store), spec)
-            for spec in window
+            (self.score_batch(batch, job=job, store=store), batch)
+            for batch in window
         ]
-
-        scored.sort(key=lambda x: x[0], reverse=True)
+        scored.sort(key=lambda item: item[0], reverse=True)
 
         return scored[0][1]
 
-    # -------------------------------------------------------------------------
-    # Hot-path lookup only
-    # -------------------------------------------------------------------------
-
     def resolve_batch_handle(
         self,
-        spec: Batch,
+        batch: Batch,
         store: CoordinatorStore,
     ) -> BatchHandle:
-        """
-        Pure lookup only. No side effects, no task creation.
-        """
-        handle = store.get_batch_handle(spec.batch_id)
+        handle = store.get_batch_handle(batch.batch_id)
         if handle is not None:
             return handle
 
-        task = store.get_task_for_batch(spec.batch_id)
-        if task is not None:
-            if task.status in (TaskStatus.PENDING, TaskStatus.RUNNING):
+        task_state = store.get_task_for_batch(batch.batch_id)
+        if task_state is not None:
+            if task_state.status in (
+                MaterializeBatchTaskStatus.PENDING,
+                MaterializeBatchTaskStatus.RUNNING,
+            ):
                 return BatchHandle(
-                    batch_id=spec.batch_id,
-                    cache_key=spec.cache_key,
+                    batch_id=batch.batch_id,
+                    cache_key=batch.cache_key,
                     delivery_mode=DeliveryMode.PENDING,
                     location="",
-                    metadata={"task_id": task.task.task_id},
+                    metadata={"task_id": task_state.task.task_id},
                 )
 
-            if task.status in (TaskStatus.FAILED, TaskStatus.CANCELLED):
+            if task_state.status in (
+                MaterializeBatchTaskStatus.FAILED,
+                MaterializeBatchTaskStatus.CANCELLED,
+            ):
                 return BatchHandle(
-                    batch_id=spec.batch_id,
-                    cache_key=spec.cache_key,
+                    batch_id=batch.batch_id,
+                    cache_key=batch.cache_key,
                     delivery_mode=DeliveryMode.FAILED,
                     location="",
                     metadata={
-                        "task_id": task.task.task_id,
-                        "reason": task.failure_reason
-                        or f"task status={task.status.value}",
+                        "task_id": task_state.task.task_id,
+                        "reason": task_state.failure_reason
+                        or f"task status={task_state.status.value}",
                     },
                 )
 
-        entry = store.get_cache_entry(spec.cache_key)
+        entry = store.get_cache_entry(batch.cache_key)
         if entry is not None and entry.status == CacheStatus.FAILED:
             return BatchHandle(
-                batch_id=spec.batch_id,
-                cache_key=spec.cache_key,
+                batch_id=batch.batch_id,
+                cache_key=batch.cache_key,
                 delivery_mode=DeliveryMode.FAILED,
                 location="",
                 metadata={
@@ -206,40 +178,33 @@ class BatchflowScheduler:
             )
 
         return BatchHandle(
-            batch_id=spec.batch_id,
-            cache_key=spec.cache_key,
+            batch_id=batch.batch_id,
+            cache_key=batch.cache_key,
             delivery_mode=DeliveryMode.PENDING,
             location="",
             metadata={},
         )
 
-    # -------------------------------------------------------------------------
-    # Materialization policy
-    # -------------------------------------------------------------------------
-
     def should_materialize(
         self,
-        spec: Batch,
+        batch: Batch,
         store: CoordinatorStore,
     ) -> bool:
-        if not store.is_job_active(spec.job_id):
+        if store.is_batch_ready(batch.batch_id):
             return False
 
-        if store.is_batch_ready(spec.batch_id):
-            return False
-
-        if store.is_batch_in_progress(spec.batch_id):
+        if store.is_batch_in_progress(batch.batch_id):
             return False
 
         return True
 
     def choose_storage_class(
         self,
-        spec: Batch,
+        batch: Batch,
         store: CoordinatorStore,
     ) -> StorageClass:
-        reuse = self.estimate_reuse_potential(spec, store)
-        cost = self.estimate_materialization_cost(spec, store)
+        reuse = self.estimate_reuse_potential(batch, store)
+        cost = self.estimate_materialization_cost(batch)
 
         if reuse >= self.config.reuse_threshold:
             return StorageClass.REUSABLE
@@ -251,38 +216,31 @@ class BatchflowScheduler:
 
     def build_task(
         self,
-        spec: Batch,
+        batch: Batch,
+        *,
+        job: Job,
         store: CoordinatorStore,
     ) -> MaterializeBatchTask:
-        job = store.get_job(spec.job_id)
-        priority = self.score_batch(spec, job, store)
-        storage_class = self.choose_storage_class(spec, store)
+        priority = self.score_batch(batch, job=job, store=store)
+        storage_class = self.choose_storage_class(batch, store)
 
         return MaterializeBatchTask(
             task_id=make_id("task"),
-            batch_spec=spec,
+            batch=batch,
             priority=priority,
             storage_class=storage_class,
             created_at_ms=now_ms(),
-            metadata={},
+            metadata={"job_id": job.job_id},
         )
-
-    # -------------------------------------------------------------------------
-    # Worker task assignment
-    # -------------------------------------------------------------------------
 
     def score_pending_task(
         self,
-        task_state: TaskState,
+        task_state: MaterializeBatchTaskState,
         store: CoordinatorStore,
     ) -> float:
-        """
-        Final worker-assignment score for an already-created pending task.
-        """
         task = task_state.task
 
         if self.config.scheduling_strategy == "fifo":
-            # Simple baseline: oldest task first.
             return -float(task.created_at_ms)
 
         base_score = float(task.priority)
@@ -291,14 +249,15 @@ class BatchflowScheduler:
             return base_score
 
         if self.config.scheduling_strategy == "trainer_feedback":
-            metrics = store.get_job_metrics(task.batch_spec.job_id)
-            data_bottleneck_percent = float(
-                getattr(metrics, "data_bottleneck_percent", 0.0)
-            )
+            job_id = str(task.metadata.get("job_id", ""))
+            if not job_id:
+                return base_score
 
+            metrics = store.get_job_metrics(job_id)
             return (
                 base_score
-                + self.config.trainer_bottleneck_weight * data_bottleneck_percent
+                + self.config.trainer_bottleneck_weight
+                * float(metrics.data_bottleneck_percent)
             )
 
         raise ValueError(
@@ -309,58 +268,39 @@ class BatchflowScheduler:
         self,
         worker_id: str,
         store: CoordinatorStore,
-    ) -> TaskState | None:
-        """
-        Only return already-created pending tasks.
-        Task creation is handled elsewhere by the coordinator maintainer.
-        """
+    ) -> MaterializeBatchTaskState | None:
         pending = store.list_pending_tasks()
 
         if not pending:
             return None
 
-        pending = [
-            task_state
-            for task_state in pending
-            if store.is_job_active(task_state.task.batch_spec.job_id)
-        ]
-
-        if not pending:
-            return None
-
-        pending = sorted(
-            pending,
+        pending.sort(
             key=lambda task_state: self.score_pending_task(task_state, store),
             reverse=True,
         )
 
         return pending[0]
 
-    # -------------------------------------------------------------------------
-    # Cache -> ready handle
-    # -------------------------------------------------------------------------
-
     def build_ready_handle(
         self,
         *,
-        spec: Batch,
+        batch: Batch,
         entry: CacheEntry,
     ) -> BatchHandle:
         mode = (
             DeliveryMode.CACHE
             if entry.storage_class == StorageClass.REUSABLE
-            else DeliveryMode.TRANSIENT
+            else DeliveryMode.FRESH
         )
 
         metadata = {
             "worker_id": entry.worker_id or "",
             "storage_class": entry.storage_class.value,
         }
-
         metadata.update({str(k): str(v) for k, v in entry.metadata.items()})
 
         return BatchHandle(
-            batch_id=spec.batch_id,
+            batch_id=batch.batch_id,
             cache_key=entry.cache_key,
             delivery_mode=mode,
             location=entry.location or "",

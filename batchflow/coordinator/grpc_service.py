@@ -15,14 +15,7 @@ from batchflow.common.proto_conversions import (
     task_state_to_proto,
 )
 from batchflow.coordinator.service import (
-    CommitBatchRequest,
-    CompleteTaskRequest,
     CoordinatorService,
-    FailTaskRequest,
-    FinishJobRequest,
-    GetNextBatchRequest,
-    PollTaskRequest,
-    StartJobRequest,
     TrainerRuntimeFeedback,
 )
 from batchflow.proto import batchflow_pb2
@@ -48,19 +41,17 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
 
     def StartJob(self, request, context):
         try:
-            resp = self.coordinator_service.start_job(
-                StartJobRequest(
-                    job_id=request.job_id,
-                    dataset_id=request.dataset_id,
-                    lookahead_batches=int(request.lookahead_batches),
-                    metadata=kv_list_to_dict(request.metadata),
-                )
+            result = self.coordinator_service.start_job(
+                job_id=request.job_id,
+                dataset_id=request.dataset_id,
+                lookahead_batches=int(request.lookahead_batches),
+                metadata=kv_list_to_dict(request.metadata),
             )
 
             return batchflow_pb2.StartJobResponse(
-                job_id=resp.job_id,
-                epoch=resp.epoch,
-                next_batch_index=resp.next_batch_index,
+                job_id=result.job_id,
+                epoch=result.epoch,
+                next_batch_index=result.next_batch_index,
             )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
@@ -83,20 +74,18 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                     ),
                 )
 
-            resp = self.coordinator_service.get_next_batch(
-                GetNextBatchRequest(
-                    job_id=request.job_id,
-                    runtime_feedback=runtime_feedback,
-                )
+            result = self.coordinator_service.get_next_batch(
+                job_id=request.job_id,
+                runtime_feedback=runtime_feedback,
             )
 
             return batchflow_pb2.GetNextBatchResponse(
-                batch_handle=batch_handle_to_proto(resp.batch_handle),
-                epoch=resp.epoch,
-                batch_index=resp.batch_index or 0,
-                has_batch_index=resp.batch_index is not None,
-                done=bool(resp.metadata.get("done", False)) if resp.metadata else False,
-                metadata=dict_to_kv_list(resp.metadata or {}),
+                batch_handle=batch_handle_to_proto(result.batch_handle),
+                epoch=result.epoch,
+                batch_index=result.batch_index or 0,
+                has_batch_index=result.batch_index is not None,
+                done=bool(result.metadata.get("done", False)) if result.metadata else False,
+                metadata=dict_to_kv_list(result.metadata or {}),
             )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
@@ -104,12 +93,10 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
     def CommitBatch(self, request, context):
         try:
             job = self.coordinator_service.commit_batch(
-                CommitBatchRequest(
-                    job_id=request.job_id,
-                    batch_id=request.batch_id,
-                    epoch=int(request.epoch),
-                    batch_index=int(request.batch_index),
-                )
+                job_id=request.job_id,
+                batch_id=request.batch_id,
+                epoch=int(request.epoch),
+                batch_index=int(request.batch_index),
             )
 
             return batchflow_pb2.CommitBatchResponse(
@@ -124,18 +111,16 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
 
     def FinishJob(self, request, context):
         try:
-            resp = self.coordinator_service.finish_job(
-                FinishJobRequest(
-                    job_id=request.job_id,
-                    reason=request.reason,
-                    status=job_status_from_proto(request.status),
-                )
+            result = self.coordinator_service.finish_job(
+                job_id=request.job_id,
+                reason=request.reason,
+                status=job_status_from_proto(request.status),
             )
 
             return batchflow_pb2.FinishJobResponse(
-                job_id=resp.job_id,
-                status=job_status_to_proto(resp.status),
-                reason=resp.reason,
+                job_id=result.job_id,
+                status=job_status_to_proto(result.status),
+                reason=result.reason,
             )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
@@ -168,7 +153,7 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
     def PollMaterializeBatchTask(self, request, context):
         try:
             task_state = self.coordinator_service.poll_materialize_batch_task(
-                PollTaskRequest(worker_id=request.worker_id)
+                worker_id=request.worker_id,
             )
 
             if task_state is None:
@@ -186,24 +171,22 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
     def CompleteMaterializeBatchTask(self, request, context):
         try:
             task_state = self.coordinator_service.complete_materialize_batch_task(
-                CompleteTaskRequest(
-                    task_id=request.task_id,
-                    worker_id=request.worker_id,
-                    location=request.location,
-                    size_bytes=int(request.size_bytes),
-                    storage_class=storage_class_from_proto(request.storage_class),
-                    expires_at_ms=(
-                        int(request.expires_at_ms)
-                        if request.expires_at_ms > 0
-                        else None
-                    ),
-                    metadata=kv_list_to_dict(request.metadata),
-                )
+                task_id=request.task_id,
+                worker_id=request.worker_id,
+                location=request.location,
+                size_bytes=int(request.size_bytes),
+                storage_class=storage_class_from_proto(request.storage_class),
+                expires_at_ms=(
+                    int(request.expires_at_ms)
+                    if request.expires_at_ms > 0
+                    else None
+                ),
+                metadata=kv_list_to_dict(request.metadata),
             )
 
             return batchflow_pb2.CompleteMaterializeBatchTaskResponse(
-                task_id=task_state.task.id,
-                batch_id=task_state.task.batch.id,
+                task_id=task_state.task.task_id,
+                batch_id=task_state.task.batch.batch_id,
             )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
@@ -211,15 +194,12 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
     def FailMaterializeBatchTask(self, request, context):
         try:
             task_state = self.coordinator_service.fail_materialize_batch_task(
-                FailTaskRequest(
-                    task_id=request.task_id,
-                    worker_id=request.worker_id,
-                    reason=request.reason,
-                )
+                task_id=request.task_id,
+                reason=request.reason,
             )
 
             return batchflow_pb2.FailMaterializeBatchTaskResponse(
-                task_id=task_state.task.id,
+                task_id=task_state.task.task_id,
                 reason=task_state.failure_reason,
             )
         except Exception as exc:

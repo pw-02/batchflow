@@ -94,6 +94,16 @@ class Dataset:
     @property
     def sample_count(self) -> int:
         return len(self.samples)
+    
+    @property
+    def batches_per_epoch(self) -> int:
+        if self.batch_size <= 0:
+            raise ValueError(f"batch_size must be > 0, got {self.batch_size}")
+
+        if self.drop_last:
+            return self.sample_count // self.batch_size
+
+        return (self.sample_count + self.batch_size - 1) // self.batch_size
 
 
 @dataclass(frozen=True)
@@ -103,9 +113,9 @@ class Batch:
     epoch: int
     batch_index: int
     batch_size: int
-    ordered_samples: list[Sample]
-    transform_seed: int
+    samples: list[Sample]
     planned_at_ms: int
+    transform_name: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -113,7 +123,7 @@ class Batch:
         return self.batch_id
 
     def sample_ids(self) -> list[str]:
-        return [sample.sample_id for sample in self.ordered_samples]
+        return [sample.sample_id for sample in self.samples]
 
 
 @dataclass(frozen=True)

@@ -27,21 +27,6 @@ LOGGER = logging.getLogger("batchflow.coordinator.service")
 
 
 @dataclass(frozen=True)
-class StartJobRequest:
-    job_id: str
-    dataset_id: str
-    lookahead_batches: int = 32
-    metadata: dict[str, Any] | None = None
-
-
-@dataclass(frozen=True)
-class StartJobResponse:
-    job_id: str
-    epoch: int
-    next_batch_index: int
-
-
-@dataclass(frozen=True)
 class TrainerRuntimeFeedback:
     data_bottleneck_percent: float = 0.0
     avg_data_time_sec: float = 0.0
@@ -51,13 +36,14 @@ class TrainerRuntimeFeedback:
 
 
 @dataclass(frozen=True)
-class GetNextBatchRequest:
+class StartJobResult:
     job_id: str
-    runtime_feedback: TrainerRuntimeFeedback | None = None
+    epoch: int
+    next_batch_index: int
 
 
 @dataclass(frozen=True)
-class GetNextBatchResponse:
+class GetNextBatchResult:
     batch_handle: BatchHandle
     epoch: int = 0
     batch_index: int | None = None
@@ -65,47 +51,9 @@ class GetNextBatchResponse:
 
 
 @dataclass(frozen=True)
-class CommitBatchRequest:
-    job_id: str
-    batch_id: str
-    epoch: int
-    batch_index: int
-
-
-@dataclass(frozen=True)
-class FinishJobRequest:
-    job_id: str
-    reason: str = "job finished"
-    status: JobStatus = JobStatus.COMPLETED
-
-
-@dataclass(frozen=True)
-class FinishJobResponse:
+class FinishJobResult:
     job_id: str
     status: JobStatus
-    reason: str
-
-
-@dataclass(frozen=True)
-class PollTaskRequest:
-    worker_id: str
-
-
-@dataclass(frozen=True)
-class CompleteTaskRequest:
-    task_id: str
-    worker_id: str
-    location: str
-    size_bytes: int
-    storage_class: StorageClass
-    expires_at_ms: int | None = None
-    metadata: dict[str, Any] | None = None
-
-
-@dataclass(frozen=True)
-class FailTaskRequest:
-    task_id: str
-    worker_id: str
     reason: str
 
 
@@ -140,12 +88,19 @@ class CoordinatorService:
     def register_dataset(self, dataset: Dataset) -> None:
         self.store.register_dataset(dataset)
 
-    def start_job(self, req: StartJobRequest) -> StartJobResponse:
+    def start_job(
+        self,
+        *,
+        job_id: str,
+        dataset_id: str,
+        lookahead_batches: int = 32,
+        metadata: dict[str, Any] | None = None,
+    ) -> StartJobResult:
         job = Job.create(
-            job_id=req.job_id,
-            dataset_id=req.dataset_id,
-            lookahead_batches=req.lookahead_batches,
-            metadata=req.metadata or {},
+            job_id=job_id,
+            dataset_id=dataset_id,
+            lookahead_batches=lookahead_batches,
+            metadata=metadata or {},
         )
 
         self.store.start_job(job)
@@ -154,32 +109,37 @@ class CoordinatorService:
         self._maintain_job(job.job_id)
         self._wake_event.set()
 
-        return StartJobResponse(
+        return StartJobResult(
             job_id=job.job_id,
             epoch=job.progress.epoch,
             next_batch_index=job.progress.next_batch_index,
         )
 
-    def get_next_batch(self, req: GetNextBatchRequest) -> GetNextBatchResponse:
-        if req.runtime_feedback is not None:
+    def get_next_batch(
+        self,
+        *,
+        job_id: str,
+        runtime_feedback: TrainerRuntimeFeedback | None = None,
+    ) -> GetNextBatchResult:
+        if runtime_feedback is not None:
             self.store.update_job_runtime_metrics(
-                req.job_id,
-                data_bottleneck_percent=req.runtime_feedback.data_bottleneck_percent,
-                avg_data_time_sec=req.runtime_feedback.avg_data_time_sec,
-                avg_compute_time_sec=req.runtime_feedback.avg_compute_time_sec,
+                job_id,
+                data_bottleneck_percent=runtime_feedback.data_bottleneck_percent,
+                avg_data_time_sec=runtime_feedback.avg_data_time_sec,
+                avg_compute_time_sec=runtime_feedback.avg_compute_time_sec,
                 avg_coordinator_wait_total_time_sec=(
-                    req.runtime_feedback.avg_coordinator_wait_total_time_sec
+                    runtime_feedback.avg_coordinator_wait_total_time_sec
                 ),
                 avg_coordinator_pending_polls=(
-                    req.runtime_feedback.avg_coordinator_pending_polls
+                    runtime_feedback.avg_coordinator_pending_polls
                 ),
             )
 
-        job = self.store.get_job(req.job_id)
-        self.store.note_get_next_batch_call(req.job_id)
+        job = self.store.get_job(job_id)
+        self.store.note_get_next_batch_call(job_id)
 
         if job.status != JobStatus.ACTIVE:
-            return GetNextBatchResponse(
+            return GetNextBatchResult(
                 batch_handle=BatchHandle(
                     batch_id="",
                     cache_key="",
@@ -207,7 +167,7 @@ class CoordinatorService:
             )
 
         if batch is None:
-            return GetNextBatchResponse(
+            return GetNextBatchResult(
                 batch_handle=BatchHandle(
                     batch_id="",
                     cache_key="",
@@ -221,38 +181,42 @@ class CoordinatorService:
             )
 
         handle = self.scheduler.resolve_batch_handle(batch, self.store)
-        self.store.note_batch_handle_served(req.job_id, handle.delivery_mode)
+        self.store.note_batch_handle_served(job_id, handle.delivery_mode)
 
         self._wake_event.set()
 
-        return GetNextBatchResponse(
+        return GetNextBatchResult(
             batch_handle=handle,
             epoch=batch.epoch,
             batch_index=batch.batch_index,
-            metadata={"job_id": req.job_id},
+            metadata={"job_id": job_id},
         )
 
-    def commit_batch(self, req: CommitBatchRequest) -> Job:
-        job = self.store.get_job(req.job_id)
+    def commit_batch(
+        self,
+        *,
+        job_id: str,
+        batch_id: str,
+        epoch: int,
+        batch_index: int,
+    ) -> Job:
+        job = self.store.get_job(job_id)
 
-        if req.epoch != job.progress.epoch:
+        if epoch != job.progress.epoch:
             raise ValueError(
-                f"commit epoch mismatch: job_id={req.job_id} "
-                f"expected={job.progress.epoch} got={req.epoch}"
+                f"commit epoch mismatch: job_id={job_id} "
+                f"expected={job.progress.epoch} got={epoch}"
             )
 
         job = self.store.commit_batch(
-            job_id=req.job_id,
-            batch_id=req.batch_id,
-            batch_index=req.batch_index,
+            job_id=job_id,
+            batch_id=batch_id,
+            batch_index=batch_index,
         )
 
         dataset = self.store.get_dataset(job.dataset_id)
 
-        total_batches = self.batch_coordinator.total_batches_for_epoch(
-            dataset=dataset,
-            epoch=job.progress.epoch,
-        )
+        total_batches = dataset.batches_per_epoch
 
         if job.progress.next_batch_index >= total_batches:
             job = self.store.update_job_progress(
@@ -266,17 +230,23 @@ class CoordinatorService:
 
         return job
 
-    def finish_job(self, req: FinishJobRequest) -> FinishJobResponse:
+    def finish_job(
+        self,
+        *,
+        job_id: str,
+        reason: str = "job finished",
+        status: JobStatus = JobStatus.COMPLETED,
+    ) -> FinishJobResult:
         job = self.store.finish_job(
-            req.job_id,
-            reason=req.reason,
-            status=req.status,
+            job_id,
+            reason=reason,
+            status=status,
         )
 
-        self.store.set_planned_window(req.job_id, [])
+        self.store.set_planned_window(job_id, [])
         self._wake_event.set()
 
-        return FinishJobResponse(
+        return FinishJobResult(
             job_id=job.job_id,
             status=job.status,
             reason=job.closed_reason,
@@ -300,12 +270,13 @@ class CoordinatorService:
 
     def poll_materialize_batch_task(
         self,
-        req: PollTaskRequest,
+        *,
+        worker_id: str,
     ) -> MaterializeBatchTaskState | None:
-        self.store.heartbeat_worker(req.worker_id)
+        self.store.heartbeat_worker(worker_id)
 
         task_state = self.scheduler.choose_next_task_for_worker(
-            req.worker_id,
+            worker_id,
             self.store,
         )
 
@@ -315,34 +286,41 @@ class CoordinatorService:
         if task_state.status == MaterializeBatchTaskStatus.PENDING:
             task_state = self.store.assign_task_to_worker(
                 task_state.task.task_id,
-                req.worker_id,
+                worker_id,
             )
 
         return task_state
 
     def complete_materialize_batch_task(
         self,
-        req: CompleteTaskRequest,
+        *,
+        task_id: str,
+        worker_id: str,
+        location: str,
+        size_bytes: int,
+        storage_class: StorageClass,
+        expires_at_ms: int | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> MaterializeBatchTaskState:
-        task_state = self.store.get_task(req.task_id)
+        task_state = self.store.get_task(task_id)
         batch = task_state.task.batch
 
         entry = CacheEntry(
             cache_key=batch.cache_key,
             status=CacheStatus.AVAILABLE,
-            storage_class=req.storage_class,
-            location=req.location,
-            size_bytes=req.size_bytes,
-            worker_id=req.worker_id,
+            storage_class=storage_class,
+            location=location,
+            size_bytes=size_bytes,
+            worker_id=worker_id,
             created_at_ms=now_ms(),
             last_accessed_at_ms=now_ms(),
-            expires_at_ms=req.expires_at_ms,
+            expires_at_ms=expires_at_ms,
             metadata={
                 "batch_id": batch.batch_id,
                 "dataset_id": batch.dataset_id,
                 "epoch": batch.epoch,
                 "batch_index": batch.batch_index,
-                **(req.metadata or {}),
+                **(metadata or {}),
             },
         )
 
@@ -352,7 +330,7 @@ class CoordinatorService:
         )
 
         task_state = self.store.complete_task(
-            req.task_id,
+            task_id,
             cache_entry=entry,
             batch_handle=handle,
         )
@@ -362,11 +340,13 @@ class CoordinatorService:
 
     def fail_materialize_batch_task(
         self,
-        req: FailTaskRequest,
+        *,
+        task_id: str,
+        reason: str,
     ) -> MaterializeBatchTaskState:
         task_state = self.store.fail_task(
-            req.task_id,
-            req.reason,
+            task_id,
+            reason,
         )
         self._wake_event.set()
         return task_state
@@ -427,7 +407,11 @@ class CoordinatorService:
                 break
 
             if self.scheduler.should_materialize(batch, self.store):
-                task = self.scheduler.build_task(batch, self.store)
+                task = self.scheduler.build_task(
+                    batch,
+                    job=job,
+                    store=self.store,
+                )
                 self.store.create_task(task)
                 ready_or_inflight += 1
                 did_work = True
@@ -465,35 +449,9 @@ class CoordinatorService:
 
         dataset = self.store.get_dataset(job.dataset_id)
 
-        if not future_batches or force:
-            start = max(0, job.progress.next_batch_index)
-            end = start + lookahead
-
-            new_batches = self.batch_coordinator.plan_range(
-                dataset=dataset,
-                job=job,
-                start_batch_index=start,
-                end_batch_index=end,
-            )
-
-            self.store.set_planned_window(job_id, new_batches)
-            return
-
-        max_existing_index = max(batch.batch_index for batch in future_batches)
-        start = max_existing_index + 1
-        target_end = max(job.progress.next_batch_index + lookahead, start)
-
-        if start >= target_end:
-            return
-
-        appended = self.batch_coordinator.plan_range(
+        new_batches = self.batch_coordinator.get_batches_for_job(
             dataset=dataset,
             job=job,
-            start_batch_index=start,
-            end_batch_index=target_end,
         )
 
-        merged = future_batches + appended
-        merged = merged[:lookahead]
-
-        self.store.set_planned_window(job_id, merged)
+        self.store.set_planned_window(job_id, new_batches)

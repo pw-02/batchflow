@@ -35,7 +35,7 @@ class WorkerState:
 
 
 @dataclass
-class TaskState:
+class MaterializeBatchTaskState:
     task: MaterializeBatchTask
     status: MaterializeBatchTaskStatus = MaterializeBatchTaskStatus.PENDING
     assigned_worker_id: str | None = None
@@ -91,7 +91,7 @@ class CoordinatorStore:
         self._jobs: dict[str, Job] = {}
         self._planned_batches: dict[str, list[Batch]] = {}
 
-        self._tasks: dict[str, TaskState] = {}
+        self._tasks: dict[str, MaterializeBatchTaskState] = {}
         self._tasks_by_batch_id: dict[str, str] = {}
 
         self._cache_entries: dict[str, CacheEntry] = {}
@@ -376,10 +376,10 @@ class CoordinatorStore:
     # Task management
     # -------------------------------------------------------------------------
 
-    def create_task(self, task: MaterializeBatchTask) -> TaskState:
+    def create_task(self, task: MaterializeBatchTask) -> MaterializeBatchTaskState:
         with self._lock:
             if not self.is_job_active(task.batch.job_id):
-                state = TaskState(task=task)
+                state = MaterializeBatchTaskState(task=task)
                 state.mark_cancelled("job is not active")
                 return state
 
@@ -401,7 +401,7 @@ class CoordinatorStore:
                 ):
                     del self._tasks_by_batch_id[task.batch.id]
 
-            state = TaskState(task=task)
+            state = MaterializeBatchTaskState(task=task)
 
             self._tasks[task.id] = state
             self._tasks_by_batch_id[task.batch.id] = task.id
@@ -427,20 +427,20 @@ class CoordinatorStore:
 
             return state
 
-    def get_task(self, task_id: str) -> TaskState:
+    def get_task(self, task_id: str) -> MaterializeBatchTaskState:
         with self._lock:
             if task_id not in self._tasks:
                 raise KeyError(f"unknown task: {task_id}")
             return self._tasks[task_id]
 
-    def get_task_for_batch(self, batch_id: str) -> TaskState | None:
+    def get_task_for_batch(self, batch_id: str) -> MaterializeBatchTaskState | None:
         with self._lock:
             task_id = self._tasks_by_batch_id.get(batch_id)
             if task_id is None:
                 return None
             return self._tasks[task_id]
 
-    def list_pending_tasks(self) -> list[TaskState]:
+    def list_pending_tasks(self) -> list[MaterializeBatchTaskState]:
         with self._lock:
             return [
                 task_state
@@ -452,7 +452,7 @@ class CoordinatorStore:
         self,
         task_id: str,
         worker_id: str,
-    ) -> TaskState:
+    ) -> MaterializeBatchTaskState:
         with self._lock:
             task_state = self.get_task(task_id)
             worker = self.get_worker(worker_id)
@@ -474,7 +474,7 @@ class CoordinatorStore:
         *,
         cache_entry: CacheEntry,
         batch_handle: BatchHandle,
-    ) -> TaskState:
+    ) -> MaterializeBatchTaskState:
         with self._lock:
             task_state = self.get_task(task_id)
             task_state.mark_completed()
@@ -491,7 +491,7 @@ class CoordinatorStore:
 
             return task_state
 
-    def fail_task(self, task_id: str, reason: str) -> TaskState:
+    def fail_task(self, task_id: str, reason: str) -> MaterializeBatchTaskState:
         with self._lock:
             task_state = self.get_task(task_id)
             task_state.mark_failed(reason)
