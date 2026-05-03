@@ -10,7 +10,7 @@ from batchflow.proto import batchflow_pb2
 from batchflow.proto import batchflow_pb2_grpc
 
 
-LOGGER = logging.getLogger("batchflow.worker_data_service")
+LOGGER = logging.getLogger("batchflow.worker")
 
 
 class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
@@ -26,7 +26,7 @@ class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
                 f"batch payload not found key={request.key}",
             )
             raise RuntimeError("unreachable after context.abort")
-        LOGGER.debug(
+        LOGGER.info(
             f"Fetched batch payload "
             f"key={request.key} "
             f"payload_bytes={entry.size_bytes}"

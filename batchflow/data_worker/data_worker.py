@@ -30,8 +30,8 @@ class DataWorker:
         s3_fetch_threads: int,
         decode_threads: int,
         transient_ttl: int,
-        payload_cleanup_interval_seconds: float = 5.0,
-        log_every_n_tasks: int = 10,
+        payload_cleanup_interval_seconds: float = 1000.0,
+        log_every_n_tasks: int = 2,
     ) -> None:
         self.worker_id = worker_id
         self.coordinator_address = coordinator_address
