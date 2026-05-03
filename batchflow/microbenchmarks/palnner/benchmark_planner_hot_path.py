@@ -57,7 +57,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from batchflow.common.classes import (
+from batchflow.common.core import (
     BatchHandle,
     CacheEntry,
     CacheStatus,
@@ -65,7 +65,7 @@ from batchflow.common.classes import (
     StorageClass,
 )
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
-from batchflow.coordinator.manifest_builder import build_synthetic_manifest
+from batchflow.coordinator.dataset_builder import build_synthetic_manifest
 
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.grpc_service import (

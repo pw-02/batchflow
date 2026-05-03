@@ -28,7 +28,7 @@ from typing import Any
 
 import grpc
 
-from batchflow.common.classes import (
+from batchflow.common.core import (
     CacheEntry,
     CacheStatus,
     StorageClass,

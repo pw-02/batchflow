@@ -54,7 +54,7 @@ class FakeJob:
 
 
 @dataclass
-class FakeBatchSpec:
+class FakeBatch:
     job_id: str
     batch_id: str
     cache_key: str
@@ -67,7 +67,7 @@ class FakeBatchSpec:
 @dataclass
 class FakeTask:
     task_id: str
-    batch_spec: FakeBatchSpec
+    batch_spec: FakeBatch
     priority: float
     created_at_ms: int = 0
 
@@ -111,7 +111,7 @@ def build_state(num_jobs: int, num_tasks: int):
     tasks: list[FakeTaskState] = []
     for i in range(num_tasks):
         job_id = f"job{i % num_jobs}"
-        spec = FakeBatchSpec(
+        spec = FakeBatch(
             job_id=job_id,
             batch_id=f"{job_id}_batch_{i}",
             cache_key=f"{job_id}_cache_{i}",

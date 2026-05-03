@@ -34,7 +34,7 @@ class BatchMaterializer:
 
     def materialize(
         self,
-        spec: batchflow_pb2.BatchSpec,
+        spec: batchflow_pb2.Batch,
     ) -> MaterializedPayload:
         sample_metas = [
             {
@@ -66,8 +66,8 @@ class BatchMaterializer:
 
     def _fetch_one_sample(
         self,
-        sample: batchflow_pb2.SampleRef,
-    ) -> tuple[batchflow_pb2.SampleRef, bytes, float]:
+        sample: batchflow_pb2.Sample,
+    ) -> tuple[batchflow_pb2.Sample, bytes, float]:
         io_start = time.perf_counter()
         raw = read_s3_bytes(sample.source_uri, s3_client=self.s3_client)
         worker_io_time_sec = time.perf_counter() - io_start
@@ -76,7 +76,7 @@ class BatchMaterializer:
 
     def _decode_transform_one_sample(
         self,
-        item: tuple[int, batchflow_pb2.SampleRef, bytes, float],
+        item: tuple[int, batchflow_pb2.Sample, bytes, float],
         *,
         sample_meta_by_id: dict[str, dict[str, str]],
         transform,
@@ -105,7 +105,7 @@ class BatchMaterializer:
 
     def _materialize_image_batch_binary(
         self,
-        spec: batchflow_pb2.BatchSpec,
+        spec: batchflow_pb2.Batch,
         sample_metas: list[dict[str, str]],
     ) -> bytes:
         transform_name = sample_metas[0].get("transform")
@@ -213,7 +213,7 @@ class BatchMaterializer:
 
     def _materialize_synthetic_json_batch(
         self,
-        spec: batchflow_pb2.BatchSpec,
+        spec: batchflow_pb2.Batch,
     ) -> bytes:
         rows: list[dict[str, Any]] = []
 
@@ -238,14 +238,14 @@ class BatchMaterializer:
         return json.dumps(rows, separators=(",", ":")).encode("utf-8")
 
 
-def _is_s3_image_batch(spec: batchflow_pb2.BatchSpec) -> bool:
+def _is_s3_image_batch(spec: batchflow_pb2.Batch) -> bool:
     return all(
         str(sample.source_uri).startswith("s3://")
         for sample in spec.ordered_samples
     )
 
 
-def _is_memory_synthetic_batch(spec: batchflow_pb2.BatchSpec) -> bool:
+def _is_memory_synthetic_batch(spec: batchflow_pb2.Batch) -> bool:
     return all(
         str(sample.source_uri).startswith("memory://synthetic")
         for sample in spec.ordered_samples

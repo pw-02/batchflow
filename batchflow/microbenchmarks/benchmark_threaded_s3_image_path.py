@@ -76,7 +76,7 @@ from PIL import Image
 
 from batchflow.common.s3io import read_s3_bytes
 from batchflow.common.transforms import build_image_transform
-from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.dataset_builder import build_s3_imagefolder_manifest
 
 try:
     import psutil

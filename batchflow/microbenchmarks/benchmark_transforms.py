@@ -1,10 +1,10 @@
 
 import io
 
-from batchflow.common.classes import DatasetManifest
+from batchflow.common.core import Dataset
 from dataclasses import dataclass
 from batchflow.common.transforms import build_image_transform
-from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.dataset_builder import build_s3_imagefolder_manifest
 from batchflow.common.s3io import read_s3_bytes
 from PIL import Image
 import time
@@ -19,7 +19,7 @@ class S3ImageSample:
     split: str
 
 def samples_from_manifest(
-    manifest: DatasetManifest,
+    manifest: Dataset,
     *,
     split: str,
 ) -> tuple[list[S3ImageSample], dict[str, int]]:

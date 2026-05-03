@@ -69,20 +69,20 @@ class CoordinatorServiceStub(object):
                 request_serializer=batchflow__pb2.HeartbeatWorkerRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.HeartbeatWorkerResponse.FromString,
                 _registered_method=True)
-        self.PollMaterializationTask = channel.unary_unary(
-                '/batchflow.v1.CoordinatorService/PollMaterializationTask',
-                request_serializer=batchflow__pb2.PollMaterializationTaskRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.PollMaterializationTaskResponse.FromString,
+        self.PollMaterializeBatchTask = channel.unary_unary(
+                '/batchflow.v1.CoordinatorService/PollMaterializeBatchTask',
+                request_serializer=batchflow__pb2.PollMaterializeBatchTaskRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.PollMaterializeBatchTaskResponse.FromString,
                 _registered_method=True)
-        self.CompleteMaterializationTask = channel.unary_unary(
-                '/batchflow.v1.CoordinatorService/CompleteMaterializationTask',
-                request_serializer=batchflow__pb2.CompleteMaterializationTaskRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.CompleteMaterializationTaskResponse.FromString,
+        self.CompleteMaterializeBatchTask = channel.unary_unary(
+                '/batchflow.v1.CoordinatorService/CompleteMaterializeBatchTask',
+                request_serializer=batchflow__pb2.CompleteMaterializeBatchTaskRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.CompleteMaterializeBatchTaskResponse.FromString,
                 _registered_method=True)
-        self.FailMaterializationTask = channel.unary_unary(
-                '/batchflow.v1.CoordinatorService/FailMaterializationTask',
-                request_serializer=batchflow__pb2.FailMaterializationTaskRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.FailMaterializationTaskResponse.FromString,
+        self.FailMaterializeBatchTask = channel.unary_unary(
+                '/batchflow.v1.CoordinatorService/FailMaterializeBatchTask',
+                request_serializer=batchflow__pb2.FailMaterializeBatchTaskRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.FailMaterializeBatchTaskResponse.FromString,
                 _registered_method=True)
 
 
@@ -131,19 +131,19 @@ class CoordinatorServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def PollMaterializationTask(self, request, context):
+    def PollMaterializeBatchTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def CompleteMaterializationTask(self, request, context):
+    def CompleteMaterializeBatchTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def FailMaterializationTask(self, request, context):
+    def FailMaterializeBatchTask(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -187,20 +187,20 @@ def add_CoordinatorServiceServicer_to_server(servicer, server):
                     request_deserializer=batchflow__pb2.HeartbeatWorkerRequest.FromString,
                     response_serializer=batchflow__pb2.HeartbeatWorkerResponse.SerializeToString,
             ),
-            'PollMaterializationTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.PollMaterializationTask,
-                    request_deserializer=batchflow__pb2.PollMaterializationTaskRequest.FromString,
-                    response_serializer=batchflow__pb2.PollMaterializationTaskResponse.SerializeToString,
+            'PollMaterializeBatchTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.PollMaterializeBatchTask,
+                    request_deserializer=batchflow__pb2.PollMaterializeBatchTaskRequest.FromString,
+                    response_serializer=batchflow__pb2.PollMaterializeBatchTaskResponse.SerializeToString,
             ),
-            'CompleteMaterializationTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.CompleteMaterializationTask,
-                    request_deserializer=batchflow__pb2.CompleteMaterializationTaskRequest.FromString,
-                    response_serializer=batchflow__pb2.CompleteMaterializationTaskResponse.SerializeToString,
+            'CompleteMaterializeBatchTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.CompleteMaterializeBatchTask,
+                    request_deserializer=batchflow__pb2.CompleteMaterializeBatchTaskRequest.FromString,
+                    response_serializer=batchflow__pb2.CompleteMaterializeBatchTaskResponse.SerializeToString,
             ),
-            'FailMaterializationTask': grpc.unary_unary_rpc_method_handler(
-                    servicer.FailMaterializationTask,
-                    request_deserializer=batchflow__pb2.FailMaterializationTaskRequest.FromString,
-                    response_serializer=batchflow__pb2.FailMaterializationTaskResponse.SerializeToString,
+            'FailMaterializeBatchTask': grpc.unary_unary_rpc_method_handler(
+                    servicer.FailMaterializeBatchTask,
+                    request_deserializer=batchflow__pb2.FailMaterializeBatchTaskRequest.FromString,
+                    response_serializer=batchflow__pb2.FailMaterializeBatchTaskResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -403,7 +403,7 @@ class CoordinatorService(object):
             _registered_method=True)
 
     @staticmethod
-    def PollMaterializationTask(request,
+    def PollMaterializeBatchTask(request,
             target,
             options=(),
             channel_credentials=None,
@@ -416,9 +416,9 @@ class CoordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.CoordinatorService/PollMaterializationTask',
-            batchflow__pb2.PollMaterializationTaskRequest.SerializeToString,
-            batchflow__pb2.PollMaterializationTaskResponse.FromString,
+            '/batchflow.v1.CoordinatorService/PollMaterializeBatchTask',
+            batchflow__pb2.PollMaterializeBatchTaskRequest.SerializeToString,
+            batchflow__pb2.PollMaterializeBatchTaskResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -430,7 +430,7 @@ class CoordinatorService(object):
             _registered_method=True)
 
     @staticmethod
-    def CompleteMaterializationTask(request,
+    def CompleteMaterializeBatchTask(request,
             target,
             options=(),
             channel_credentials=None,
@@ -443,9 +443,9 @@ class CoordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.CoordinatorService/CompleteMaterializationTask',
-            batchflow__pb2.CompleteMaterializationTaskRequest.SerializeToString,
-            batchflow__pb2.CompleteMaterializationTaskResponse.FromString,
+            '/batchflow.v1.CoordinatorService/CompleteMaterializeBatchTask',
+            batchflow__pb2.CompleteMaterializeBatchTaskRequest.SerializeToString,
+            batchflow__pb2.CompleteMaterializeBatchTaskResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -457,7 +457,7 @@ class CoordinatorService(object):
             _registered_method=True)
 
     @staticmethod
-    def FailMaterializationTask(request,
+    def FailMaterializeBatchTask(request,
             target,
             options=(),
             channel_credentials=None,
@@ -470,9 +470,9 @@ class CoordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.CoordinatorService/FailMaterializationTask',
-            batchflow__pb2.FailMaterializationTaskRequest.SerializeToString,
-            batchflow__pb2.FailMaterializationTaskResponse.FromString,
+            '/batchflow.v1.CoordinatorService/FailMaterializeBatchTask',
+            batchflow__pb2.FailMaterializeBatchTaskRequest.SerializeToString,
+            batchflow__pb2.FailMaterializeBatchTaskResponse.FromString,
             options,
             channel_credentials,
             insecure,

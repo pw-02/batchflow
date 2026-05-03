@@ -11,7 +11,7 @@ from typing import Any, Protocol
 import hydra
 from omegaconf import DictConfig, OmegaConf
 
-from batchflow.common.classes import DatasetManifest
+from batchflow.common.core import Dataset
 from batchflow.config.config_types import (
     CoordinatorConfig,
     DatasetConfig,
@@ -20,11 +20,11 @@ from batchflow.config.config_types import (
     parse_dataset_config,
     parse_deployment_config,
 )
-from batchflow.coordinator.grpc_service import serve_grpc
-from batchflow.coordinator.manifest_builder import (
-    build_s3_imagefolder_manifest,
-    build_synthetic_manifest,
+from batchflow.coordinator.dataset_builder import (
+    build_s3_imagefolder_dataset,
+    build_synthetic_dataset,
 )
+from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.service import CoordinatorService
 from batchflow.data_worker.data_worker import DataWorker
 
@@ -139,30 +139,42 @@ class ManagedProcessHandle:
         )
 
 
-def build_dataset_manifest_from_config(
-    dataset_config: DatasetConfig,
-) -> DatasetManifest:
+def build_registered_dataset_from_config(
+dataset_config: DatasetConfig,) -> Dataset:
     prefix_uri = str(dataset_config.prefix_uri)
 
     LOGGER.info("Preparing dataset %r", dataset_config.dataset_id)
-    LOGGER.info("  source:    %s", prefix_uri)
-    LOGGER.info("  split:     %s", dataset_config.split)
-    LOGGER.info("  transform: %s", dataset_config.transform_name)
+    LOGGER.info("  source:     %s", prefix_uri)
+    LOGGER.info("  split:      %s", dataset_config.split)
+    LOGGER.info("  transform:  %s", dataset_config.transform_name)
+    LOGGER.info("  batch size: %s", dataset_config.batch_size)
+    LOGGER.info("  drop last:  %s", dataset_config.drop_last)
+    LOGGER.info("  shuffle:    %s", dataset_config.shuffle)
+    LOGGER.info("  seed:       %s", dataset_config.seed)
 
     if prefix_uri.startswith("s3://"):
-        return build_s3_imagefolder_manifest(
+        return build_s3_imagefolder_dataset(
             dataset_id=str(dataset_config.dataset_id),
             prefix_uri=prefix_uri,
+            batch_size=dataset_config.batch_size,
             split=str(dataset_config.split),
             transform_name=dataset_config.transform_name,
+            drop_last=dataset_config.drop_last,
+            shuffle=dataset_config.shuffle,
+            seed=dataset_config.seed,
             force_rebuild=False,
         )
 
     if _is_synthetic_memory_uri(prefix_uri):
-        return build_synthetic_manifest(
+        return build_synthetic_dataset(
             dataset_id=str(dataset_config.dataset_id),
             prefix_uri=prefix_uri,
-            num_files=dataset_config.num_samples,
+            num_samples=dataset_config.num_samples,
+            batch_size=dataset_config.batch_size,
+            transform_name=dataset_config.transform_name,
+            drop_last=dataset_config.drop_last,
+            shuffle=dataset_config.shuffle,
+            seed=dataset_config.seed,
         )
 
     raise ValueError(f"Unsupported dataset prefix_uri: {prefix_uri}")
@@ -178,13 +190,15 @@ def start_coordinator(
     LOGGER.info("  scheduler:        %s", coordinator_config.scheduler.scheduling_strategy)
 
     coordinator_service = CoordinatorService(config=coordinator_config)
-    manifest = build_dataset_manifest_from_config(dataset_config)
-    coordinator_service.register_dataset(manifest)
+
+    dataset = build_registered_dataset_from_config(dataset_config)
+    coordinator_service.register_dataset(dataset)
 
     LOGGER.info(
-        "Dataset ready: %s, %s samples",
-        manifest.dataset_id,
-        manifest.sample_count(),
+        "Dataset ready: %s, samples=%s, batch_size=%s",
+        dataset.dataset_id,
+        dataset.sample_count,
+        dataset.batch_size,
     )
 
     server = serve_grpc(

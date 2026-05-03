@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from batchflow.common.classes import (
+from batchflow.common.core import (
     BatchHandle,
-    BatchSpec,
+    Batch,
     CacheEntry,
     CacheStatus,
     DeliveryMode,
-    JobState,
-    MaterializationTask,
+    Job,
+    MaterializeBatchTask,
     StorageClass,
     make_id,
     now_ms,
@@ -24,7 +24,7 @@ class BatchflowScheduler:
     # Scoring / planning helpers
     # -------------------------------------------------------------------------
 
-    def compute_job_urgency(self, job: JobState, store: CoordinatorStore) -> float:
+    def compute_job_urgency(self, job: Job, store: CoordinatorStore) -> float:
         next_batch_index = job.cursor.next_batch_index
         planned = store.get_planned_window(job.job_id)
 
@@ -61,8 +61,8 @@ class BatchflowScheduler:
 
     def score_batch(
         self,
-        spec: BatchSpec,
-        job: JobState,
+        spec: Batch,
+        job: Job,
         store: CoordinatorStore,
     ) -> float:
         urgency = self.compute_job_urgency(job, store)
@@ -91,7 +91,7 @@ class BatchflowScheduler:
 
     def estimate_reuse_potential(
         self,
-        spec: BatchSpec,
+        spec: Batch,
         store: CoordinatorStore,
     ) -> float:
         compatible_jobs = 0
@@ -111,19 +111,19 @@ class BatchflowScheduler:
 
     def estimate_materialization_cost(
         self,
-        spec: BatchSpec,
+        spec: Batch,
         store: CoordinatorStore,
     ) -> float:
         return float(spec.batch_size)
 
-    def estimate_size_penalty(self, spec: BatchSpec) -> float:
+    def estimate_size_penalty(self, spec: Batch) -> float:
         return float(spec.batch_size)
 
     def choose_next_batch_for_job(
         self,
         job_id: str,
         store: CoordinatorStore,
-    ) -> BatchSpec | None:
+    ) -> Batch | None:
         """
         Background planning helper:
         choose the best next candidate batch for a single job.
@@ -154,7 +154,7 @@ class BatchflowScheduler:
 
     def resolve_batch_handle(
         self,
-        spec: BatchSpec,
+        spec: Batch,
         store: CoordinatorStore,
     ) -> BatchHandle:
         """
@@ -219,7 +219,7 @@ class BatchflowScheduler:
 
     def should_materialize(
         self,
-        spec: BatchSpec,
+        spec: Batch,
         store: CoordinatorStore,
     ) -> bool:
         if not store.is_job_active(spec.job_id):
@@ -235,7 +235,7 @@ class BatchflowScheduler:
 
     def choose_storage_class(
         self,
-        spec: BatchSpec,
+        spec: Batch,
         store: CoordinatorStore,
     ) -> StorageClass:
         reuse = self.estimate_reuse_potential(spec, store)
@@ -251,14 +251,14 @@ class BatchflowScheduler:
 
     def build_task(
         self,
-        spec: BatchSpec,
+        spec: Batch,
         store: CoordinatorStore,
-    ) -> MaterializationTask:
+    ) -> MaterializeBatchTask:
         job = store.get_job(spec.job_id)
         priority = self.score_batch(spec, job, store)
         storage_class = self.choose_storage_class(spec, store)
 
-        return MaterializationTask(
+        return MaterializeBatchTask(
             task_id=make_id("task"),
             batch_spec=spec,
             priority=priority,
@@ -343,7 +343,7 @@ class BatchflowScheduler:
     def build_ready_handle(
         self,
         *,
-        spec: BatchSpec,
+        spec: Batch,
         entry: CacheEntry,
     ) -> BatchHandle:
         mode = (

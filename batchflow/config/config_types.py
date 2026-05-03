@@ -48,6 +48,10 @@ class DatasetConfig:
     split: str
     transform_name: str
     num_samples: int = 0 #used for synthetic manifest generation, not required for real datasets
+    batch_size: int = 64
+    drop_last: bool = False
+    shuffle: bool = True
+    seed: int = 123
 
 @dataclass
 class WorkerConfig:

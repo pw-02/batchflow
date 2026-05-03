@@ -21,7 +21,7 @@ from batchflow.common.utils import CsvLogger, SmoothedMeter
 from batchflow.config.config_types import WorkerConfig
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
-from batchflow.coordinator.manifest_builder import build_synthetic_manifest
+from batchflow.coordinator.dataset_builder import build_synthetic_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.grpc_service import CoordinatorService
 from batchflow.coordinator.store import CoordinatorStore

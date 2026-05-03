@@ -54,7 +54,7 @@ class Shard:
 
 
 @dataclasses.dataclass(frozen=True)
-class DatasetManifest:
+class Dataset:
     dataset_name: str
     version: str
     shards: List[Shard]
@@ -107,16 +107,16 @@ class SessionState:
 
 class Registry:
     def __init__(self) -> None:
-        self._datasets: Dict[tuple[str, str], DatasetManifest] = {}
+        self._datasets: Dict[tuple[str, str], Dataset] = {}
         self._pipelines: Dict[str, PipelineSpec] = {}
 
-    def register_dataset(self, manifest: DatasetManifest) -> None:
+    def register_dataset(self, manifest: Dataset) -> None:
         self._datasets[(manifest.dataset_name, manifest.version)] = manifest
 
     def register_pipeline(self, spec: PipelineSpec) -> None:
         self._pipelines[spec.name] = spec
 
-    def get_dataset(self, dataset_name: str, version: str) -> DatasetManifest:
+    def get_dataset(self, dataset_name: str, version: str) -> Dataset:
         key = (dataset_name, version)
         if key not in self._datasets:
             raise KeyError(f"Unknown dataset: {dataset_name}:{version}")
@@ -373,7 +373,7 @@ class TorchLikeRemoteIterable:
 # -----------------------------------------------------------------------------
 
 
-def build_synthetic_manifest(num_shards: int = 8, records_per_shard: int = 10) -> DatasetManifest:
+def build_synthetic_manifest(num_shards: int = 8, records_per_shard: int = 10) -> Dataset:
     shards: List[Shard] = []
     for shard_idx in range(num_shards):
         rows = []
@@ -386,7 +386,7 @@ def build_synthetic_manifest(num_shards: int = 8, records_per_shard: int = 10) -
             )
         shards.append(Shard(shard_id=f"shard-{shard_idx}", records=rows))
 
-    return DatasetManifest(
+    return Dataset(
         dataset_name="synthetic",
         version="v1",
         shards=shards,

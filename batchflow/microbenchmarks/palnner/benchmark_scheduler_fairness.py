@@ -58,7 +58,7 @@ class FakeJob:
 
 
 @dataclass
-class FakeBatchSpec:
+class FakeBatch:
     job_id: str
     batch_id: str
     cache_key: str
@@ -71,7 +71,7 @@ class FakeBatchSpec:
 @dataclass
 class FakeTask:
     task_id: str
-    batch_spec: FakeBatchSpec
+    batch_spec: FakeBatch
     priority: float
     created_at_ms: int = 0
 
@@ -98,7 +98,7 @@ class FakeStore:
 
 
 def make_task(job_id: str, batch_index: int, priority: float, created_at_ms: int) -> FakeTaskState:
-    spec = FakeBatchSpec(
+    spec = FakeBatch(
         job_id=job_id,
         batch_id=f"{job_id}_batch_{batch_index}",
         cache_key=f"{job_id}_cache_{batch_index}",

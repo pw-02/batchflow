@@ -3,13 +3,13 @@ from __future__ import annotations
 import random
 import threading
 from dataclasses import dataclass
-from typing import Iterable, List
+from typing import Iterable
 
-from batchflow.common.classes import (
-    BatchSpec,
-    DatasetManifest,
-    JobState,
-    SampleRef,
+from batchflow.common.core import (
+    Batch,
+    Dataset,
+    Job,
+    Sample,
     now_ms,
     stable_hash,
 )
@@ -30,15 +30,19 @@ class EpochPlanKey:
 @dataclass
 class EpochPlan:
     key: EpochPlanKey
-    ordered_samples: List[SampleRef]
-    batch_groups: List[List[SampleRef]]
+    ordered_samples: list[Sample]
+    batches: list[list[Sample]]
 
 
 class BatchCoordinator:
     """
-    Rolling coordinator with cached per-epoch batch grouping.
-    - build epoch plan once per (dataset/job-shape/epoch)
-    - slice the already prepared batch_groups for the rolling window
+    Builds and caches deterministic epoch batch plans.
+
+    Compatible jobs share:
+    - ordered samples
+    - batch grouping
+    - batch IDs
+    - cache keys
     """
 
     def __init__(self, default_lookahead: int = 32) -> None:
@@ -49,19 +53,19 @@ class BatchCoordinator:
     def plan_window(
         self,
         *,
-        manifest: DatasetManifest,
-        job: JobState,
-    ) -> List[BatchSpec]:
+        manifest: Dataset,
+        job: Job,
+    ) -> list[Batch]:
         epoch_plan = self._get_or_build_epoch_plan(manifest=manifest, job=job)
 
         lookahead = max(1, job.lookahead_batches or self.default_lookahead)
         start = max(0, job.cursor.next_batch_index)
-        end = min(len(epoch_plan.batch_groups), start + lookahead)
+        end = min(len(epoch_plan.batches), start + lookahead)
 
         return [
             self._make_batch_spec(
                 job=job,
-                samples=epoch_plan.batch_groups[batch_index],
+                samples=epoch_plan.batches[batch_index],
                 batch_index=batch_index,
             )
             for batch_index in range(start, end)
@@ -70,23 +74,20 @@ class BatchCoordinator:
     def plan_range(
         self,
         *,
-        manifest: DatasetManifest,
-        job: JobState,
+        manifest: Dataset,
+        job: Job,
         start_batch_index: int,
         end_batch_index: int,
-    ) -> List[BatchSpec]:
-        """
-        Plan only a specific batch-index range using the cached epoch plan.
-        """
+    ) -> list[Batch]:
         epoch_plan = self._get_or_build_epoch_plan(manifest=manifest, job=job)
 
         start = max(0, start_batch_index)
-        end = min(len(epoch_plan.batch_groups), max(start, end_batch_index))
+        end = min(len(epoch_plan.batches), max(start, end_batch_index))
 
         return [
             self._make_batch_spec(
                 job=job,
-                samples=epoch_plan.batch_groups[batch_index],
+                samples=epoch_plan.batches[batch_index],
                 batch_index=batch_index,
             )
             for batch_index in range(start, end)
@@ -95,39 +96,34 @@ class BatchCoordinator:
     def plan_all_for_epoch(
         self,
         *,
-        manifest: DatasetManifest,
-        job: JobState,
-    ) -> List[BatchSpec]:
+        manifest: Dataset,
+        job: Job,
+    ) -> list[Batch]:
         epoch_plan = self._get_or_build_epoch_plan(manifest=manifest, job=job)
 
         return [
-            self._make_batch_spec(job=job, samples=group, batch_index=batch_index)
-            for batch_index, group in enumerate(epoch_plan.batch_groups)
+            self._make_batch_spec(
+                job=job,
+                samples=batch_samples,
+                batch_index=batch_index,
+            )
+            for batch_index, batch_samples in enumerate(epoch_plan.batches)
         ]
 
     def total_batches_for_job(
         self,
         *,
-        manifest: DatasetManifest,
-        job: JobState,
+        manifest: Dataset,
+        job: Job,
     ) -> int:
         epoch_plan = self._get_or_build_epoch_plan(manifest=manifest, job=job)
-        return len(epoch_plan.batch_groups)
-
-    def invalidate_job_epoch_plan(
-        self,
-        *,
-        job: JobState,
-    ) -> None:
-        key = self._epoch_plan_key(job)
-        with self._lock:
-            self._epoch_plans.pop(key, None)
+        return len(epoch_plan.batches)
 
     def _get_or_build_epoch_plan(
         self,
         *,
-        manifest: DatasetManifest,
-        job: JobState,
+        manifest: Dataset,
+        job: Job,
     ) -> EpochPlan:
         key = self._epoch_plan_key(job)
 
@@ -136,8 +132,11 @@ class BatchCoordinator:
             if cached is not None:
                 return cached
 
-        ordered_samples = self._ordered_samples_for_job(manifest=manifest, job=job)
-        batch_groups = self._group_samples(
+        ordered_samples = self._ordered_samples_for_job(
+            manifest=manifest,
+            job=job,
+        )
+        batches = self._group_samples(
             ordered_samples,
             batch_size=job.batch_size,
             drop_last=job.drop_last,
@@ -146,18 +145,18 @@ class BatchCoordinator:
         epoch_plan = EpochPlan(
             key=key,
             ordered_samples=ordered_samples,
-            batch_groups=batch_groups,
+            batches=batches,
         )
 
         with self._lock:
             existing = self._epoch_plans.get(key)
             if existing is not None:
                 return existing
+
             self._epoch_plans[key] = epoch_plan
+            return epoch_plan
 
-        return epoch_plan
-
-    def _epoch_plan_key(self, job: JobState) -> EpochPlanKey:
+    def _epoch_plan_key(self, job: Job) -> EpochPlanKey:
         return EpochPlanKey(
             dataset_id=job.dataset_id,
             epoch=job.epoch,
@@ -172,60 +171,63 @@ class BatchCoordinator:
     def _ordered_samples_for_job(
         self,
         *,
-        manifest: DatasetManifest,
-        job: JobState,
-    ) -> List[SampleRef]:
+        manifest: Dataset,
+        job: Job,
+    ) -> list[Sample]:
         samples = list(manifest.samples)
 
         if job.shuffle:
             rnd = random.Random(job.seed + job.epoch)
             rnd.shuffle(samples)
 
-        samples = samples[job.rank :: job.world_size]
-        return samples
+        return samples[job.rank :: job.world_size]
 
     def _group_samples(
         self,
-        ordered_samples: List[SampleRef],
+        ordered_samples: list[Sample],
         *,
         batch_size: int,
         drop_last: bool,
-    ) -> List[List[SampleRef]]:
+    ) -> list[list[Sample]]:
         if batch_size <= 0:
             raise ValueError(f"batch_size must be > 0, got {batch_size}")
 
-        groups: List[List[SampleRef]] = []
+        batches: list[list[Sample]] = []
+
         for start in range(0, len(ordered_samples), batch_size):
-            group = ordered_samples[start : start + batch_size]
-            if len(group) < batch_size and drop_last:
+            batch_samples = ordered_samples[start : start + batch_size]
+
+            if len(batch_samples) < batch_size and drop_last:
                 break
-            if group:
-                groups.append(group)
-        return groups
+
+            if batch_samples:
+                batches.append(batch_samples)
+
+        return batches
 
     def _make_batch_spec(
         self,
         *,
-        job: JobState,
-        samples: List[SampleRef],
+        job: Job,
+        samples: list[Sample],
         batch_index: int,
-    ) -> BatchSpec:
+    ) -> Batch:
         transform_seed = self._transform_seed(
             job=job,
             batch_index=batch_index,
             samples=samples,
         )
-        cache_key = self._cache_key(
+
+        batch_id = self._batch_id(
             job=job,
             batch_index=batch_index,
             samples=samples,
             transform_seed=transform_seed,
         )
-        batch_id = f"{job.job_id}_epoch{job.epoch}_rank{job.rank}_batch{batch_index}"
 
-        return BatchSpec(
+        return Batch(
             batch_id=batch_id,
-            cache_key=cache_key,
+            cache_key=batch_id,
             job_id=job.job_id,
             dataset_id=job.dataset_id,
             epoch=job.epoch,
@@ -237,36 +239,46 @@ class BatchCoordinator:
             transform_seed=transform_seed,
             planned_at_ms=now_ms(),
             metadata={
-                "coordinator": "rolling_cached",
-                "drop_last": job.drop_last,
-                "shuffle": job.shuffle,
+                "coordinator": "shared_epoch_batches",
+                "drop_last": str(job.drop_last),
+                "shuffle": str(job.shuffle),
+                "seed": str(job.seed),
             },
         )
+
+    def _batch_id(
+        self,
+        *,
+        job: Job,
+        batch_index: int,
+        samples: Iterable[Sample],
+        transform_seed: int,
+    ) -> str:
+        digest = stable_hash(
+            [
+                "batch-id",
+                job.dataset_id,
+                job.epoch,
+                job.rank,
+                job.world_size,
+                job.batch_size,
+                job.drop_last,
+                job.shuffle,
+                job.seed,
+                batch_index,
+                transform_seed,
+                tuple(sample.sample_id for sample in samples),
+            ]
+        )
+        return f"batch-{digest[:16]}"
 
     def _transform_seed(
         self,
         *,
-        job: JobState,
+        job: Job,
         batch_index: int,
-        samples: Iterable[SampleRef],
+        samples: Iterable[Sample],
     ) -> int:
-        """
-        Derive a transform seed that is stable across compatible jobs.
-
-        Compatible jobs should get identical transform seeds so that
-        materialized batches can be reused across jobs within an epoch.
-
-        Intentionally excludes:
-        - job.job_id
-
-        Intentionally includes:
-        - dataset identity
-        - pipeline identity
-        - epoch / distributed layout
-        - batch shape semantics
-        - sample ids
-        - seed
-        """
         digest = stable_hash(
             [
                 "transform-seed",
@@ -277,41 +289,11 @@ class BatchCoordinator:
                 job.batch_size,
                 job.drop_last,
                 job.shuffle,
+                job.seed,
                 batch_index,
                 tuple(sample.sample_id for sample in samples),
-                job.seed,
             ]
         )
+
         value = int(digest[:16], 16)
         return value % (2**63 - 1)
-
-    def _cache_key(
-        self,
-        *,
-        job: JobState,
-        batch_index: int,
-        samples: Iterable[SampleRef],
-        transform_seed: int,
-    ) -> str:
-        """
-        Cache key should identify reusable materialized content, not the consumer job.
-
-        Intentionally excludes:
-        - job.job_id
-        """
-        digest = stable_hash(
-            [
-                "cache-key",
-                job.dataset_id,
-                job.epoch,
-                job.rank,
-                job.world_size,
-                job.batch_size,
-                job.drop_last,
-                job.shuffle,
-                batch_index,
-                transform_seed,
-                tuple(sample.sample_id for sample in samples),
-            ]
-        )
-        return digest

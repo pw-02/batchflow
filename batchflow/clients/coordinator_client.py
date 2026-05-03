@@ -52,10 +52,10 @@ class CoordinatorGrpcClient:
     def poll_materialization_task(
         self,
         worker_id: str,
-    ) -> batchflow_pb2.PollMaterializationTaskResponse:
+    ) -> batchflow_pb2.PollMaterializeBatchTaskResponse:
         assert self.stub is not None
-        return self.stub.PollMaterializationTask(
-            batchflow_pb2.PollMaterializationTaskRequest(worker_id=worker_id)
+        return self.stub.PollMaterializeBatchTask(
+            batchflow_pb2.PollMaterializeBatchTaskRequest(worker_id=worker_id)
         )
 
     def complete_materialization_task(
@@ -68,10 +68,10 @@ class CoordinatorGrpcClient:
         storage_class: int,
         expires_at_ms: int = 0,
         metadata: dict[str, str] | None = None,
-    ) -> batchflow_pb2.CompleteMaterializationTaskResponse:
+    ) -> batchflow_pb2.CompleteMaterializeBatchTaskResponse:
         assert self.stub is not None
-        return self.stub.CompleteMaterializationTask(
-            batchflow_pb2.CompleteMaterializationTaskRequest(
+        return self.stub.CompleteMaterializeBatchTask(
+            batchflow_pb2.CompleteMaterializeBatchTaskRequest(
                 task_id=task_id,
                 worker_id=worker_id,
                 location=location,
@@ -91,10 +91,10 @@ class CoordinatorGrpcClient:
         task_id: str,
         worker_id: str,
         reason: str,
-    ) -> batchflow_pb2.FailMaterializationTaskResponse:
+    ) -> batchflow_pb2.FailMaterializeBatchTaskResponse:
         assert self.stub is not None
-        return self.stub.FailMaterializationTask(
-            batchflow_pb2.FailMaterializationTaskRequest(
+        return self.stub.FailMaterializeBatchTask(
+            batchflow_pb2.FailMaterializeBatchTaskRequest(
                 task_id=task_id,
                 worker_id=worker_id,
                 reason=reason,

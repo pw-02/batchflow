@@ -2,3 +2,8 @@ dataset_id: cifar10
 prefix_uri: s3://cifar10-bf
 split: train
 transform_name: cifar10_train
+
+batch_size: 64
+drop_last: false
+shuffle: true
+seed: 123

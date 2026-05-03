@@ -1,6 +1,4 @@
 """
-Local development harness for BatchFlow.
-
 - Spins up coordinator + workers
 - Runs one synthetic batch client job
 - Writes synthetic metrics to results/synthetic_runs/

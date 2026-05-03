@@ -13,7 +13,7 @@ from torch import nn
 
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.grpc_service import serve_grpc
-from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.dataset_builder import build_s3_imagefolder_manifest
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.grpc_service import coordinatorService
 from batchflow.coordinator.store import coordinatorStore

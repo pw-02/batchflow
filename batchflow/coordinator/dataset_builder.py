@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
 from typing import Any
 
-from batchflow.common.classes import DatasetManifest, SampleRef
+from batchflow.common.core import Dataset, Sample
 from batchflow.common.s3io import iter_s3_prefix, read_s3_json, write_s3_json
 
 LOGGER = logging.getLogger("batchflow.service")
@@ -18,33 +17,40 @@ IMAGE_EXTENSIONS: tuple[str, ...] = (
 )
 
 
-def build_synthetic_manifest(
+def build_synthetic_dataset(
     *,
     dataset_id: str = "synthetic-dataset",
-    num_files: int = 100,
+    num_samples: int = 100,
     prefix_uri: str = "memory://synthetic",
+    batch_size: int,
     transform_name: str | None = None,
-) -> DatasetManifest:
-    samples: list[SampleRef] = []
-    for index in range(num_files):
-        samples.append(
-            SampleRef(
-                sample_id=f"{dataset_id}:sample-{index}",
-                source_uri=f"{prefix_uri}/sample-{index}",
-                label="class-a" if index % 2 == 0 else "class-b",
-                class_name="class-a" if index % 2 == 0 else "class-b",
-                transform_name=transform_name,
-            )
+    drop_last: bool = False,
+    shuffle: bool = True,
+    seed: int = 0,
+) -> Dataset:
+    samples = [
+        Sample(
+            id=f"{dataset_id}:sample-{index}",
+            source_uri=f"{prefix_uri}/sample-{index}",
+            transform_name=transform_name,
         )
+        for index in range(num_samples)
+    ]
 
-    return DatasetManifest(
+    return Dataset(
         dataset_id=dataset_id,
         samples=samples,
+        batch_size=batch_size,
+        transform_name=transform_name,
+        drop_last=drop_last,
+        shuffle=shuffle,
+        seed=seed,
         metadata={
             "source": "synthetic",
             "storage": "memory",
             "format": "synthetic",
             "num_samples": len(samples),
+            "prefix_uri": prefix_uri,
         },
     )
 
@@ -59,34 +65,55 @@ def _default_manifest_uri(
     return f"{base}/batchflow/manifests/{dataset_id}_{split}.manifest.json"
 
 
-def _manifest_from_payload(payload: dict[str, Any],transform_name: str | None = None,) -> DatasetManifest:
+def _dataset_from_payload(
+    payload: dict[str, Any],
+    *,
+    batch_size: int,
+    transform_name: str | None = None,
+    drop_last: bool = False,
+    shuffle: bool = True,
+    seed: int = 0,
+) -> Dataset:
     metadata = dict(payload.get("metadata", {}))
+
     samples = [
-        SampleRef(
-            sample_id=str(item["sample_id"]),
+        Sample(
+            id=str(item["sample_id"]),
             source_uri=str(item["source_uri"]),
             label=int(item["label"]) if item.get("label") is not None else None,
-            class_name=str(item["class_name"]) if item.get("class_name") is not None else None,
+            class_name=(
+                str(item["class_name"])
+                if item.get("class_name") is not None
+                else None
+            ),
             transform_name=transform_name,
         )
         for item in payload.get("samples", [])
     ]
 
     metadata["num_samples"] = len(samples)
-    return DatasetManifest(
+
+    return Dataset(
         dataset_id=str(payload["dataset_id"]),
         samples=samples,
+        batch_size=batch_size,
+        transform_name=transform_name,
         metadata=metadata,
+        drop_last=drop_last,
+        shuffle=shuffle,
+        seed=seed,
     )
 
 
-
-
-def _load_manifest_from_s3(
+def _load_dataset_from_s3(
     *,
     manifest_uri: str,
+    batch_size: int,
     transform_name: str | None = None,
-) -> DatasetManifest | None:
+    drop_last: bool = False,
+    shuffle: bool = True,
+    seed: int = 0,
+) -> Dataset | None:
     try:
         payload = read_s3_json(manifest_uri)
     except Exception as exc:
@@ -102,57 +129,57 @@ def _load_manifest_from_s3(
         return None
 
     try:
-        manifest = _manifest_from_payload(payload, transform_name=transform_name)
+        return _dataset_from_payload(
+            payload,
+            batch_size=batch_size,
+            transform_name=transform_name,
+            drop_last=drop_last,
+            shuffle=shuffle,
+            seed=seed,
+        )
     except Exception:
         LOGGER.exception("failed parsing manifest payload from %s", manifest_uri)
         return None
 
-    # LOGGER.info(
-    #     "loaded cached manifest from %s num_samples=%s num_classes=%s",
-    #     manifest_uri,
-    #     manifest.sample_count(),
-    #     manifest.metadata.get("num_classes"),
-    # )
 
-    return manifest
-
-
-def _save_manifest_to_s3(
+def _save_dataset_manifest_to_s3(
     *,
-    manifest: DatasetManifest,
+    dataset: Dataset,
     manifest_uri: str,
 ) -> None:
     payload = {
-        "dataset_id": manifest.dataset_id,
-        "metadata": dict(manifest.metadata),
+        "dataset_id": dataset.dataset_id,
+        "metadata": dict(dataset.metadata),
         "samples": [
             {
-                "sample_id": sample.sample_id,
+                "sample_id": sample.id,
                 "source_uri": sample.source_uri,
                 "label": sample.label,
                 "class_name": sample.class_name,
-                # transform_name intentionally not saved.
             }
-            for sample in manifest.samples
+            for sample in dataset.samples
         ],
     }
 
     write_s3_json(manifest_uri, payload)
 
 
-def build_s3_imagefolder_manifest(
+def build_s3_imagefolder_dataset(
     *,
     dataset_id: str,
     prefix_uri: str,
+    batch_size: int,
     split: str = "train",
     extensions: tuple[str, ...] = IMAGE_EXTENSIONS,
     transform_name: str | None = None,
+    drop_last: bool = False,
+    shuffle: bool = True,
+    seed: int = 0,
     manifest_uri: str | None = None,
     use_cached_manifest: bool = True,
     write_manifest_if_missing: bool = True,
     force_rebuild: bool = False,
-) -> DatasetManifest:
-    
+) -> Dataset:
     base = prefix_uri.rstrip("/")
     split_prefix = f"{base}/{split}/"
 
@@ -163,16 +190,16 @@ def build_s3_imagefolder_manifest(
     )
 
     if use_cached_manifest and not force_rebuild:
-        # LOGGER.info("checking for cached manifest at %s", manifest_uri)
-
-        cached = _load_manifest_from_s3(
+        cached = _load_dataset_from_s3(
             manifest_uri=manifest_uri,
+            batch_size=batch_size,
             transform_name=transform_name,
+            drop_last=drop_last,
+            shuffle=shuffle,
+            seed=seed,
         )
         if cached is not None:
             return cached
-
-    # LOGGER.info("building manifest from S3 image folder prefix %s", split_prefix)
 
     extensions_lower = tuple(ext.lower() for ext in extensions)
 
@@ -212,8 +239,8 @@ def build_s3_imagefolder_manifest(
     }
 
     samples = [
-        SampleRef(
-            sample_id=f"{dataset_id}:{split}:{index}",
+        Sample(
+            id=f"{dataset_id}:{split}:{index}",
             source_uri=uri,
             label=class_to_idx[class_name],
             class_name=class_name,
@@ -222,9 +249,14 @@ def build_s3_imagefolder_manifest(
         for index, (uri, class_name) in enumerate(uri_class_pairs)
     ]
 
-    manifest = DatasetManifest(
+    dataset = Dataset(
         dataset_id=dataset_id,
         samples=samples,
+        batch_size=batch_size,
+        transform_name=transform_name,
+        drop_last=drop_last,
+        shuffle=shuffle,
+        seed=seed,
         metadata={
             "storage": "s3",
             "format": "image_folder",
@@ -242,16 +274,16 @@ def build_s3_imagefolder_manifest(
         LOGGER.info(
             "saving manifest to %s num_samples=%s num_classes=%s",
             manifest_uri,
-            manifest.sample_count(),
-            manifest.metadata.get("num_classes"),
+            dataset.sample_count,
+            dataset.metadata.get("num_classes"),
         )
 
         try:
-            _save_manifest_to_s3(
-                manifest=manifest,
+            _save_dataset_manifest_to_s3(
+                dataset=dataset,
                 manifest_uri=manifest_uri,
             )
         except Exception:
             LOGGER.exception("failed to save manifest to %s", manifest_uri)
 
-    return manifest
+    return dataset

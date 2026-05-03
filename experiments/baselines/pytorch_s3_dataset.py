@@ -9,10 +9,10 @@ import torch
 from PIL import Image
 from torch.utils.data import Dataset
 
-from batchflow.common.classes import DatasetManifest
+from batchflow.common.core import Dataset
 from batchflow.common.s3io import read_s3_bytes
 from batchflow.common.transforms import build_image_transform
-from batchflow.coordinator.manifest_builder import build_s3_imagefolder_manifest
+from batchflow.coordinator.dataset_builder import build_s3_imagefolder_manifest
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class S3ImageSample:
 
 
 def samples_from_manifest(
-    manifest: DatasetManifest,
+    manifest: Dataset,
     *,
     split: str,
 ) -> tuple[list[S3ImageSample], dict[str, int]]:

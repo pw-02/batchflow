@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
-from batchflow.common.classes import CacheStatus, StorageClass, now_ms
+from batchflow.common.core import CacheStatus, StorageClass, now_ms
 
 # ---------------------------------------------------------------------
 # Lightweight fake coordinator state
@@ -71,7 +71,7 @@ class FakeJobMetrics:
 
 
 @dataclass
-class FakeBatchSpec:
+class FakeBatch:
     job_id: str
     batch_id: str
     cache_key: str
@@ -98,7 +98,7 @@ class FakeStore:
         *,
         jobs: dict[str, FakeJob],
         metrics: dict[str, FakeJobMetrics],
-        planned_windows: dict[str, list[FakeBatchSpec]] | None = None,
+        planned_windows: dict[str, list[FakeBatch]] | None = None,
         ready_batch_ids: set[str] | None = None,
         in_progress_batch_ids: set[str] | None = None,
         cache_entries: dict[str, FakeCacheEntry] | None = None,
@@ -122,7 +122,7 @@ class FakeStore:
     def get_job_metrics(self, job_id: str) -> FakeJobMetrics:
         return self._metrics[job_id]
 
-    def get_planned_window(self, job_id: str) -> list[FakeBatchSpec]:
+    def get_planned_window(self, job_id: str) -> list[FakeBatch]:
         return list(self._planned_windows.get(job_id, []))
 
     def is_batch_ready(self, batch_id: str) -> bool:
@@ -134,7 +134,7 @@ class FakeStore:
     def get_cache_entry(self, cache_key: str) -> FakeCacheEntry | None:
         return self._cache_entries.get(cache_key)
 
-    def next_uncommitted_specs(self, job_id: str) -> list[FakeBatchSpec]:
+    def next_uncommitted_specs(self, job_id: str) -> list[FakeBatch]:
         job = self._jobs[job_id]
         candidates = self._planned_windows.get(job_id, [])
         return [spec for spec in candidates if spec.batch_index >= job.cursor.next_batch_index]
@@ -168,8 +168,8 @@ def make_spec(
     batch_size: int = 16,
     dataset_id: str = "dset",
     epoch: int = 0,
-) -> FakeBatchSpec:
-    return FakeBatchSpec(
+) -> FakeBatch:
+    return FakeBatch(
         job_id=job_id,
         batch_id=f"{job_id}_batch_{batch_index}",
         cache_key=f"{job_id}_cache_{batch_index}",
@@ -184,7 +184,7 @@ def print_score_breakdown(
     *,
     scheduler: BatchflowScheduler,
     job: FakeJob,
-    spec: FakeBatchSpec,
+    spec: FakeBatch,
     store: FakeStore,
 ) -> None:
     urgency = scheduler.compute_job_urgency(job, store)

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
-from batchflow.coordinator.manifest_builder import (
+from batchflow.coordinator.dataset_builder import (
     build_synthetic_manifest,
     build_s3_imagefolder_manifest,
 )

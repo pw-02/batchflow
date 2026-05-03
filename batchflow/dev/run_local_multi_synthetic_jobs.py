@@ -1,6 +1,4 @@
 """
-Local development harness for BatchFlow.
-
 - Spins up coordinator + workers
 - Runs multiple synthetic batch client jobs concurrently
 - Supports running clients as threads or processes
