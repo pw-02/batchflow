@@ -10,13 +10,11 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
-
-import grpc
 from tqdm import tqdm
 
 from batchflow.proto import batchflow_pb2
-from batchflow.proto import batchflow_pb2_grpc
-
+from batchflow.clients.coordinator_client import CoordinatorGrpcClient
+from batchflow.clients.worker_client import WorkerFetchClient
 
 LOGGER = logging.getLogger("batchflow.dev.synthetic_batch_client")
 
@@ -34,131 +32,6 @@ class SyntheticBatchClientResult:
     batches_completed: int
     samples_completed: int
     metrics: list[dict[str, Any]] = field(default_factory=list)
-
-
-class CoordinatorGrpcClient:
-    def __init__(self, coordinator_address: str) -> None:
-        self.coordinator_address = coordinator_address
-        self.channel: grpc.Channel | None = None
-        self.stub: batchflow_pb2_grpc.CoordinatorServiceStub | None = None
-
-    def connect(self) -> None:
-        self.channel = grpc.insecure_channel(
-            self.coordinator_address,
-            options=[
-                ("grpc.max_send_message_length", 64 * 1024 * 1024),
-                ("grpc.max_receive_message_length", 64 * 1024 * 1024),
-            ],
-        )
-        self.stub = batchflow_pb2_grpc.CoordinatorServiceStub(self.channel)
-
-    def close(self) -> None:
-        if self.channel is not None:
-            self.channel.close()
-            self.channel = None
-            self.stub = None
-
-    def start_job(
-        self,
-        *,
-        job_id: str,
-        dataset_id: str,
-        lookahead_batches: int,
-    ) -> batchflow_pb2.StartJobResponse:
-        assert self.stub is not None
-        return self.stub.StartJob(
-            batchflow_pb2.StartJobRequest(
-                job_id=job_id,
-                dataset_id=dataset_id,
-                lookahead_batches=lookahead_batches,
-            )
-        )
-
-    def get_next_batch(self, job_id: str) -> batchflow_pb2.GetNextBatchResponse:
-        assert self.stub is not None
-        return self.stub.GetNextBatch(
-            batchflow_pb2.GetNextBatchRequest(job_id=job_id)
-        )
-
-    def commit_batch(
-        self,
-        *,
-        job_id: str,
-        batch_id: str,
-        epoch: int,
-        batch_index: int,
-    ) -> batchflow_pb2.CommitBatchResponse:
-        assert self.stub is not None
-        return self.stub.CommitBatch(
-            batchflow_pb2.CommitBatchRequest(
-                job_id=job_id,
-                batch_id=batch_id,
-                epoch=epoch,
-                batch_index=batch_index,
-            )
-        )
-
-    def finish_job(
-        self,
-        *,
-        job_id: str,
-        reason: str,
-        status: int,
-    ) -> batchflow_pb2.FinishJobResponse:
-        assert self.stub is not None
-        return self.stub.FinishJob(
-            batchflow_pb2.FinishJobRequest(
-                job_id=job_id,
-                reason=reason,
-                status=status,
-            )
-        )
-
-
-class WorkerFetchClient:
-    def __init__(self) -> None:
-        self._channels: dict[str, grpc.Channel] = {}
-        self._stubs: dict[str, batchflow_pb2_grpc.WorkerDataServiceStub] = {}
-
-    def fetch_batch(
-        self,
-        *,
-        host: str,
-        port: int,
-        key: str,
-        storage_class: int,
-    ) -> bytes:
-        addr = f"{host}:{port}"
-        stub = self._get_stub(addr)
-
-        resp = stub.FetchBatch(
-            batchflow_pb2.FetchBatchRequest(
-                key=key,
-                storage_class=storage_class,
-            )
-        )
-        return resp.payload
-
-    def close(self) -> None:
-        for channel in self._channels.values():
-            channel.close()
-
-        self._channels.clear()
-        self._stubs.clear()
-
-    def _get_stub(self, addr: str) -> batchflow_pb2_grpc.WorkerDataServiceStub:
-        if addr not in self._stubs:
-            channel = grpc.insecure_channel(
-                addr,
-                options=[
-                    ("grpc.max_send_message_length", 64 * 1024 * 1024),
-                    ("grpc.max_receive_message_length", 64 * 1024 * 1024),
-                ],
-            )
-            self._channels[addr] = channel
-            self._stubs[addr] = batchflow_pb2_grpc.WorkerDataServiceStub(channel)
-
-        return self._stubs[addr]
 
 
 class SyntheticBatchClient:
@@ -277,7 +150,7 @@ class SyntheticBatchClient:
                     batchflow_pb2.DELIVERY_MODE_WORKER,
                 ):
                     batch_received_at = time.perf_counter()
-                    coordinator_wait_time_sec = batch_received_at - coordinator_wait_start
+                    wait_for_ready_time_sec = batch_received_at - coordinator_wait_start
 
                     epoch = int(resp.epoch)
                     batch_index = resp.batch_index if resp.has_batch_index else -1
@@ -306,7 +179,7 @@ class SyntheticBatchClient:
                     batch_latency_sec = batch_done_at - batch_received_at
                     elapsed_sec = batch_done_at - run_start
 
-                    wait_total_sec += coordinator_wait_time_sec
+                    wait_total_sec += wait_for_ready_time_sec
                     fetch_total_sec += fetched.fetch_time_sec
                     commit_total_sec += commit_time_sec
                     batch_latency_total_sec += batch_latency_sec
@@ -331,7 +204,7 @@ class SyntheticBatchClient:
                             "sample_count": len(fetched.samples),
                             "payload_bytes": fetched.payload_bytes,
                             "get_next_batch_time_sec": get_next_time_sec,
-                            "coordinator_wait_time_sec": coordinator_wait_time_sec,
+                            "wait_for_ready_time_sec": wait_for_ready_time_sec,
                             "pending_polls_before_batch": pending_polls_before_batch,
                             "fetch_time_sec": fetched.fetch_time_sec,
                             "commit_time_sec": commit_time_sec,
@@ -350,19 +223,19 @@ class SyntheticBatchClient:
 
                     if progress_bar is not None:
                         progress_bar.update(1)
-                        progress_bar.set_postfix(
-                            {
-                                "mode": delivery_mode,
-                                "epoch": epoch,
-                                "idx": batch_index,
-                                "samples": samples_completed,
-                                "wait": f"{avg_wait_sec:.3f}s",
-                                "fetch": f"{avg_fetch_sec:.3f}s",
-                                "commit": f"{avg_commit_sec:.3f}s",
-                                "lat": f"{avg_batch_latency_sec:.3f}s",
-                                "b/s": f"{batches_per_sec:.2f}",
-                            }
-                        )
+                        # progress_bar.set_postfix(
+                        #     {
+                        #         "mode": delivery_mode,
+                        #         "epoch": epoch,
+                        #         "idx": batch_index,
+                        #         "samples": samples_completed,
+                        #         "wait": f"{avg_wait_sec:.3f}s",
+                        #         "fetch": f"{avg_fetch_sec:.3f}s",
+                        #         "commit": f"{avg_commit_sec:.3f}s",
+                        #         "lat": f"{avg_batch_latency_sec:.3f}s",
+                        #         "b/s": f"{batches_per_sec:.2f}",
+                        #     }
+                        # )
 
                     if max_batches is not None and batches_completed >= max_batches:
                         LOGGER.info(

@@ -7,6 +7,13 @@ import grpc
 from batchflow.proto import batchflow_pb2
 from batchflow.proto import batchflow_pb2_grpc
 
+def _dict_to_kv_list(
+    metadata: dict[str, str] | None,
+) -> list[batchflow_pb2.KeyValue]:
+    return [
+        batchflow_pb2.KeyValue(key=str(key), value=str(value))
+        for key, value in (metadata or {}).items()
+    ]
 
 class CoordinatorGrpcClient:
     def __init__(self, coordinator_address: str) -> None:
@@ -146,10 +153,64 @@ class CoordinatorGrpcClient:
         )
 
 
-def _dict_to_kv_list(
-    metadata: dict[str, str] | None,
-) -> list[batchflow_pb2.KeyValue]:
-    return [
-        batchflow_pb2.KeyValue(key=str(key), value=str(value))
-        for key, value in (metadata or {}).items()
-    ]
+
+
+
+    def start_job(
+        self,
+        *,
+        job_id: str,
+        dataset_id: str,
+        lookahead_batches: int,
+    ) -> batchflow_pb2.StartJobResponse:
+        assert self.stub is not None
+        return self.stub.StartJob(
+            batchflow_pb2.StartJobRequest(
+                job_id=job_id,
+                dataset_id=dataset_id,
+                lookahead_batches=lookahead_batches,
+            )
+        )
+
+    def get_next_batch(self, job_id: str) -> batchflow_pb2.GetNextBatchResponse:
+        assert self.stub is not None
+        return self.stub.GetNextBatch(
+            batchflow_pb2.GetNextBatchRequest(job_id=job_id)
+        )
+
+    def commit_batch(
+        self,
+        *,
+        job_id: str,
+        batch_id: str,
+        epoch: int,
+        batch_index: int,
+    ) -> batchflow_pb2.CommitBatchResponse:
+        assert self.stub is not None
+        return self.stub.CommitBatch(
+            batchflow_pb2.CommitBatchRequest(
+                job_id=job_id,
+                batch_id=batch_id,
+                epoch=epoch,
+                batch_index=batch_index,
+            )
+        )
+
+    def finish_job(
+        self,
+        *,
+        job_id: str,
+        reason: str,
+        status: int,
+    ) -> batchflow_pb2.FinishJobResponse:
+        assert self.stub is not None
+        return self.stub.FinishJob(
+            batchflow_pb2.FinishJobRequest(
+                job_id=job_id,
+                reason=reason,
+                status=status,
+            )
+        )
+
+
+
