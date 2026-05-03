@@ -54,7 +54,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--client-start-stagger-seconds",
         type=float,
-        default=10.0,
+        default=20.0,
     )
 
     parser.add_argument("--default-lookahead", type=int, default=16)
