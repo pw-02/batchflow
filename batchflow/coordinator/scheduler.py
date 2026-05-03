@@ -227,11 +227,13 @@ class BatchflowScheduler:
         return MaterializeBatchTask(
             task_id=make_id("task"),
             batch=batch,
+            job_id=job.job_id,
             priority=priority,
             storage_class=storage_class,
             created_at_ms=now_ms(),
-            metadata={"job_id": job.job_id},
+            metadata={},
         )
+    
 
     def score_pending_task(
         self,
@@ -249,7 +251,7 @@ class BatchflowScheduler:
             return base_score
 
         if self.config.scheduling_strategy == "trainer_feedback":
-            job_id = str(task.metadata.get("job_id", ""))
+            job_id = str(task.job_id)
             if not job_id:
                 return base_score
 

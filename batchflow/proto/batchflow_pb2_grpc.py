@@ -39,10 +39,10 @@ class CoordinatorServiceStub(object):
                 request_serializer=batchflow__pb2.RegisterDatasetRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.RegisterDatasetResponse.FromString,
                 _registered_method=True)
-        self.OpenJob = channel.unary_unary(
-                '/batchflow.v1.CoordinatorService/OpenJob',
-                request_serializer=batchflow__pb2.OpenJobRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.OpenJobResponse.FromString,
+        self.StartJob = channel.unary_unary(
+                '/batchflow.v1.CoordinatorService/StartJob',
+                request_serializer=batchflow__pb2.StartJobRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.StartJobResponse.FromString,
                 _registered_method=True)
         self.GetNextBatch = channel.unary_unary(
                 '/batchflow.v1.CoordinatorService/GetNextBatch',
@@ -54,10 +54,10 @@ class CoordinatorServiceStub(object):
                 request_serializer=batchflow__pb2.CommitBatchRequest.SerializeToString,
                 response_deserializer=batchflow__pb2.CommitBatchResponse.FromString,
                 _registered_method=True)
-        self.CloseJob = channel.unary_unary(
-                '/batchflow.v1.CoordinatorService/CloseJob',
-                request_serializer=batchflow__pb2.CloseJobRequest.SerializeToString,
-                response_deserializer=batchflow__pb2.CloseJobResponse.FromString,
+        self.FinishJob = channel.unary_unary(
+                '/batchflow.v1.CoordinatorService/FinishJob',
+                request_serializer=batchflow__pb2.FinishJobRequest.SerializeToString,
+                response_deserializer=batchflow__pb2.FinishJobResponse.FromString,
                 _registered_method=True)
         self.RegisterWorker = channel.unary_unary(
                 '/batchflow.v1.CoordinatorService/RegisterWorker',
@@ -95,7 +95,7 @@ class CoordinatorServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def OpenJob(self, request, context):
+    def StartJob(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -113,7 +113,7 @@ class CoordinatorServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def CloseJob(self, request, context):
+    def FinishJob(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -157,10 +157,10 @@ def add_CoordinatorServiceServicer_to_server(servicer, server):
                     request_deserializer=batchflow__pb2.RegisterDatasetRequest.FromString,
                     response_serializer=batchflow__pb2.RegisterDatasetResponse.SerializeToString,
             ),
-            'OpenJob': grpc.unary_unary_rpc_method_handler(
-                    servicer.OpenJob,
-                    request_deserializer=batchflow__pb2.OpenJobRequest.FromString,
-                    response_serializer=batchflow__pb2.OpenJobResponse.SerializeToString,
+            'StartJob': grpc.unary_unary_rpc_method_handler(
+                    servicer.StartJob,
+                    request_deserializer=batchflow__pb2.StartJobRequest.FromString,
+                    response_serializer=batchflow__pb2.StartJobResponse.SerializeToString,
             ),
             'GetNextBatch': grpc.unary_unary_rpc_method_handler(
                     servicer.GetNextBatch,
@@ -172,10 +172,10 @@ def add_CoordinatorServiceServicer_to_server(servicer, server):
                     request_deserializer=batchflow__pb2.CommitBatchRequest.FromString,
                     response_serializer=batchflow__pb2.CommitBatchResponse.SerializeToString,
             ),
-            'CloseJob': grpc.unary_unary_rpc_method_handler(
-                    servicer.CloseJob,
-                    request_deserializer=batchflow__pb2.CloseJobRequest.FromString,
-                    response_serializer=batchflow__pb2.CloseJobResponse.SerializeToString,
+            'FinishJob': grpc.unary_unary_rpc_method_handler(
+                    servicer.FinishJob,
+                    request_deserializer=batchflow__pb2.FinishJobRequest.FromString,
+                    response_serializer=batchflow__pb2.FinishJobResponse.SerializeToString,
             ),
             'RegisterWorker': grpc.unary_unary_rpc_method_handler(
                     servicer.RegisterWorker,
@@ -241,7 +241,7 @@ class CoordinatorService(object):
             _registered_method=True)
 
     @staticmethod
-    def OpenJob(request,
+    def StartJob(request,
             target,
             options=(),
             channel_credentials=None,
@@ -254,9 +254,9 @@ class CoordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.CoordinatorService/OpenJob',
-            batchflow__pb2.OpenJobRequest.SerializeToString,
-            batchflow__pb2.OpenJobResponse.FromString,
+            '/batchflow.v1.CoordinatorService/StartJob',
+            batchflow__pb2.StartJobRequest.SerializeToString,
+            batchflow__pb2.StartJobResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -322,7 +322,7 @@ class CoordinatorService(object):
             _registered_method=True)
 
     @staticmethod
-    def CloseJob(request,
+    def FinishJob(request,
             target,
             options=(),
             channel_credentials=None,
@@ -335,9 +335,9 @@ class CoordinatorService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/batchflow.v1.CoordinatorService/CloseJob',
-            batchflow__pb2.CloseJobRequest.SerializeToString,
-            batchflow__pb2.CloseJobResponse.FromString,
+            '/batchflow.v1.CoordinatorService/FinishJob',
+            batchflow__pb2.FinishJobRequest.SerializeToString,
+            batchflow__pb2.FinishJobResponse.FromString,
             options,
             channel_credentials,
             insecure,

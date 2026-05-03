@@ -173,27 +173,27 @@ message HeartbeatWorkerResponse {
 
 message Batch {
   string batch_id = 1;
-  string job_id = 2;
-  string dataset_id = 3;
-  int32 epoch = 4;
-  int32 batch_index = 5;
-  int32 batch_size = 6;
-  repeated Sample ordered_samples = 7;
-  int64 transform_seed = 8;
-  int64 planned_at_ms = 9;
-  repeated KeyValue metadata = 10;
+  string dataset_id = 2;
+  int32 epoch = 3;
+  int32 batch_index = 4;
+  int32 batch_size = 5;
+  repeated Sample samples = 6;
+  int64 planned_at_ms = 7;
+  string transform_name = 8;
+  repeated KeyValue metadata = 9;
 }
+
 
 message MaterializeBatchTask {
   string task_id = 1;
   Batch batch = 2;
-  double priority = 3;
-  StorageClass storage_class = 4;
-  int64 created_at_ms = 5;
-  int64 not_before_ms = 6;
-  repeated KeyValue metadata = 7;
+  string job_id = 3;
+  double priority = 4;
+  StorageClass storage_class = 5;
+  int64 created_at_ms = 6;
+  int64 not_before_ms = 7;
+  repeated KeyValue metadata = 8;
 }
-
 message PollMaterializeBatchTaskRequest {
   string worker_id = 1;
 }

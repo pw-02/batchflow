@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import Any
 
 from batchflow.common.core import (
@@ -17,21 +16,9 @@ from batchflow.common.core import (
     JobStatus,
     MaterializeBatchTask,
     MaterializeBatchTaskStatus,
+    Worker,
     now_ms,
 )
-
-
-@dataclass
-class WorkerState:
-    worker_id: str
-    hostname: str
-    registered_at_ms: int = field(default_factory=now_ms)
-    last_heartbeat_at_ms: int = field(default_factory=now_ms)
-    active_task_ids: set[str] = field(default_factory=set)
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-    def touch(self) -> None:
-        self.last_heartbeat_at_ms = now_ms()
 
 
 @dataclass
@@ -82,7 +69,6 @@ class JobMetrics:
     avg_coordinator_pending_polls: float = 0.0
     last_runtime_metrics_update_ms: int = 0
 
-
 class CoordinatorStore:
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -97,12 +83,8 @@ class CoordinatorStore:
         self._cache_entries: dict[str, CacheEntry] = {}
         self._batch_handles: dict[str, BatchHandle] = {}
 
-        self._workers: dict[str, WorkerState] = {}
+        self._workers: dict[str, Worker] = {}
         self._job_metrics: dict[str, JobMetrics] = {}
-
-    # -------------------------------------------------------------------------
-    # Dataset management
-    # -------------------------------------------------------------------------
 
     def register_dataset(self, dataset: Dataset) -> None:
         with self._lock:
@@ -117,10 +99,6 @@ class CoordinatorStore:
     def list_datasets(self) -> list[Dataset]:
         with self._lock:
             return list(self._datasets.values())
-
-    # -------------------------------------------------------------------------
-    # Job management
-    # -------------------------------------------------------------------------
 
     def start_job(self, job: Job) -> None:
         with self._lock:
@@ -173,7 +151,7 @@ class CoordinatorStore:
             job.closed_reason = reason
 
             for task_state in self._tasks.values():
-                if task_state.task.batch.job_id != job_id:
+                if task_state.task.job_id != job_id:
                     continue
 
                 if task_state.status == MaterializeBatchTaskStatus.PENDING:
@@ -190,10 +168,6 @@ class CoordinatorStore:
             job = self.get_job(job_id)
             job.progress = progress
             return job
-
-    # -------------------------------------------------------------------------
-    # Job metrics
-    # -------------------------------------------------------------------------
 
     def get_job_metrics(self, job_id: str) -> JobMetrics:
         with self._lock:
@@ -249,10 +223,6 @@ class CoordinatorStore:
                 avg_coordinator_pending_polls
             )
             metrics.last_runtime_metrics_update_ms = now_ms()
-
-    # -------------------------------------------------------------------------
-    # Planned batches
-    # -------------------------------------------------------------------------
 
     def set_planned_window(
         self,
@@ -310,7 +280,9 @@ class CoordinatorStore:
                 if batch.batch_index < start_batch_index:
                     continue
 
-                if self.is_batch_ready(batch.id) or self.is_batch_in_progress(batch.id):
+                if self.is_batch_ready(batch.batch_id) or self.is_batch_in_progress(
+                    batch.batch_id,
+                ):
                     count += 1
 
             return count
@@ -334,26 +306,22 @@ class CoordinatorStore:
 
             return job
 
-    # -------------------------------------------------------------------------
-    # Worker management
-    # -------------------------------------------------------------------------
-
     def register_worker(
         self,
         worker_id: str,
         hostname: str,
         metadata: dict[str, Any] | None = None,
-    ) -> WorkerState:
+    ) -> Worker:
         with self._lock:
-            state = WorkerState(
+            worker = Worker(
                 worker_id=worker_id,
                 hostname=hostname,
                 metadata=metadata or {},
             )
-            self._workers[worker_id] = state
-            return state
+            self._workers[worker_id] = worker
+            return worker
 
-    def heartbeat_worker(self, worker_id: str) -> WorkerState:
+    def heartbeat_worker(self, worker_id: str) -> Worker:
         with self._lock:
             if worker_id not in self._workers:
                 raise KeyError(f"unknown worker: {worker_id}")
@@ -362,28 +330,29 @@ class CoordinatorStore:
             worker.touch()
             return worker
 
-    def get_worker(self, worker_id: str) -> WorkerState:
+    def get_worker(self, worker_id: str) -> Worker:
         with self._lock:
             if worker_id not in self._workers:
                 raise KeyError(f"unknown worker: {worker_id}")
             return self._workers[worker_id]
 
-    def list_workers(self) -> list[WorkerState]:
+    def list_workers(self) -> list[Worker]:
         with self._lock:
             return list(self._workers.values())
 
-    # -------------------------------------------------------------------------
-    # Task management
-    # -------------------------------------------------------------------------
-
-    def create_task(self, task: MaterializeBatchTask) -> MaterializeBatchTaskState:
+    def create_task(
+        self,
+        task: MaterializeBatchTask,
+    ) -> MaterializeBatchTaskState:
         with self._lock:
-            if not self.is_job_active(task.batch.job_id):
+            job_id = task.job_id
+
+            if job_id and not self.is_job_active(job_id):
                 state = MaterializeBatchTaskState(task=task)
                 state.mark_cancelled("job is not active")
                 return state
 
-            existing_task_id = self._tasks_by_batch_id.get(task.batch.id)
+            existing_task_id = self._tasks_by_batch_id.get(task.batch.batch_id)
 
             if existing_task_id is not None:
                 existing_state = self._tasks[existing_task_id]
@@ -399,12 +368,12 @@ class CoordinatorStore:
                     MaterializeBatchTaskStatus.FAILED,
                     MaterializeBatchTaskStatus.CANCELLED,
                 ):
-                    del self._tasks_by_batch_id[task.batch.id]
+                    del self._tasks_by_batch_id[task.batch.batch_id]
 
             state = MaterializeBatchTaskState(task=task)
 
-            self._tasks[task.id] = state
-            self._tasks_by_batch_id[task.batch.id] = task.id
+            self._tasks[task.task_id] = state
+            self._tasks_by_batch_id[task.batch.batch_id] = task.task_id
 
             if task.batch.cache_key not in self._cache_entries:
                 self._cache_entries[task.batch.cache_key] = CacheEntry(
@@ -412,8 +381,9 @@ class CoordinatorStore:
                     status=CacheStatus.PENDING,
                     storage_class=task.storage_class,
                     metadata={
-                        "batch_id": task.batch.id,
-                        "job_id": task.batch.job_id,
+                        "batch_id": task.batch.batch_id,
+                        "job_id": job_id,
+                        "dataset_id": task.batch.dataset_id,
                         "epoch": task.batch.epoch,
                         "batch_index": task.batch.batch_index,
                     },
@@ -460,7 +430,9 @@ class CoordinatorStore:
             if task_state.status != MaterializeBatchTaskStatus.PENDING:
                 return task_state
 
-            if not self.is_job_active(task_state.task.batch.job_id):
+            job_id = task_state.task.job_id
+
+            if job_id and not self.is_job_active(job_id):
                 task_state.mark_cancelled("job closed before assignment")
                 return task_state
 
@@ -485,9 +457,11 @@ class CoordinatorStore:
                     worker.active_task_ids.discard(task_id)
 
             self._cache_entries[cache_entry.cache_key] = cache_entry
-            self._batch_handles[task_state.task.batch.id] = batch_handle
+            self._batch_handles[task_state.task.batch.batch_id] = batch_handle
 
-            self.note_materialization_completed(task_state.task.batch.job_id)
+            job_id = task_state.task.job_id
+            if job_id:
+                self.note_materialization_completed(job_id)
 
             return task_state
 
@@ -509,10 +483,6 @@ class CoordinatorStore:
                 entry.metadata["failure_reason"] = reason
 
             return task_state
-
-    # -------------------------------------------------------------------------
-    # Cache / handle metadata
-    # -------------------------------------------------------------------------
 
     def put_cache_entry(self, entry: CacheEntry) -> None:
         with self._lock:
@@ -543,10 +513,6 @@ class CoordinatorStore:
     def delete_batch_handle(self, batch_id: str) -> None:
         with self._lock:
             self._batch_handles.pop(batch_id, None)
-
-    # -------------------------------------------------------------------------
-    # Coordinator convenience lookups
-    # -------------------------------------------------------------------------
 
     def is_batch_ready(self, batch_id: str) -> bool:
         with self._lock:

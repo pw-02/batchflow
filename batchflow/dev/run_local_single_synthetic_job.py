@@ -115,6 +115,10 @@ def main() -> None:
         split="train",
         transform_name=None,
         num_samples=args.num_dataset_samples,
+        batch_size=args.batch_size,
+        drop_last=False,
+        shuffle=True,
+        seed=123,
     )
 
     handles = []
@@ -131,7 +135,6 @@ def main() -> None:
         client = SyntheticBatchClient(
             coordinator_address=deployment_config.coordinator.addr,
             dataset_id=dataset_config.dataset_id,
-            batch_size=args.batch_size,
             lookahead_batches=args.default_lookahead,
         )
 

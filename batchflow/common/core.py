@@ -125,17 +125,16 @@ class Batch:
     def sample_ids(self) -> list[str]:
         return [sample.sample_id for sample in self.samples]
 
-
 @dataclass(frozen=True)
 class MaterializeBatchTask:
     task_id: str
     batch: Batch
+    job_id: str
     priority: float
     storage_class: StorageClass
     created_at_ms: int
     not_before_ms: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
-
 
 @dataclass
 class CacheEntry:

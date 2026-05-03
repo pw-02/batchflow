@@ -30,7 +30,7 @@ def build_synthetic_dataset(
 ) -> Dataset:
     samples = [
         Sample(
-            id=f"{dataset_id}:sample-{index}",
+            sample_id=f"{index}",
             source_uri=f"{prefix_uri}/sample-{index}",
             transform_name=transform_name,
         )
@@ -78,7 +78,7 @@ def _dataset_from_payload(
 
     samples = [
         Sample(
-            id=str(item["sample_id"]),
+            sample_id=str(item["sample_id"]),
             source_uri=str(item["source_uri"]),
             label=int(item["label"]) if item.get("label") is not None else None,
             class_name=(
@@ -152,7 +152,7 @@ def _save_dataset_manifest_to_s3(
         "metadata": dict(dataset.metadata),
         "samples": [
             {
-                "sample_id": sample.id,
+                "sample_id": sample.sample_id,
                 "source_uri": sample.source_uri,
                 "label": sample.label,
                 "class_name": sample.class_name,
@@ -240,7 +240,7 @@ def build_s3_imagefolder_dataset(
 
     samples = [
         Sample(
-            id=f"{dataset_id}:{split}:{index}",
+            sample_id=f"{dataset_id}:{split}:{index}",
             source_uri=uri,
             label=class_to_idx[class_name],
             class_name=class_name,

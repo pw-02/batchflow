@@ -87,7 +87,7 @@ def job_status_to_proto(value: JobStatus) -> int:
 
 def sample_from_proto(pb: batchflow_pb2.Sample) -> Sample:
     return Sample(
-        id=pb.sample_id,
+        sample_id=pb.sample_id,
         source_uri=pb.source_uri,
         label=int(pb.label) if pb.has_label else None,
         class_name=pb.class_name or None,
@@ -99,7 +99,7 @@ def sample_to_proto(sample: Sample) -> batchflow_pb2.Sample:
     has_label = sample.label is not None
 
     return batchflow_pb2.Sample(
-        sample_id=sample.id,
+        sample_id=sample.sample_id,
         source_uri=sample.source_uri,
         label=int(sample.label) if has_label else 0,
         has_label=has_label,
@@ -134,32 +134,32 @@ def batch_handle_to_proto(handle: BatchHandle) -> batchflow_pb2.BatchHandle:
 
 def batch_to_proto(batch: Batch) -> batchflow_pb2.Batch:
     return batchflow_pb2.Batch(
-        batch_id=batch.id,
-        job_id=batch.job_id,
+        batch_id=batch.batch_id,
         dataset_id=batch.dataset_id,
         epoch=batch.epoch,
         batch_index=batch.batch_index,
         batch_size=batch.batch_size,
-        ordered_samples=[
+        samples=[
             sample_to_proto(sample)
-            for sample in batch.ordered_samples
+            for sample in batch.samples
         ],
-        transform_seed=batch.transform_seed,
         planned_at_ms=batch.planned_at_ms,
+        transform_name=batch.transform_name or "",
         metadata=dict_to_kv_list(batch.metadata),
     )
 
-
 def materialize_batch_task_to_proto(task) -> batchflow_pb2.MaterializeBatchTask:
     return batchflow_pb2.MaterializeBatchTask(
-        task_id=task.id,
+        task_id=task.task_id,
         batch=batch_to_proto(task.batch),
+        job_id=task.job_id,
         priority=task.priority,
         storage_class=storage_class_to_proto(task.storage_class),
         created_at_ms=task.created_at_ms,
         not_before_ms=task.not_before_ms,
         metadata=dict_to_kv_list(task.metadata),
     )
+
 
 
 def task_state_to_proto(task_state) -> batchflow_pb2.MaterializeBatchTask:

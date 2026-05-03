@@ -1,12 +1,5 @@
 """
 Synthetic batch client for local development.
-
-This is not a production trainer. It is a small reference client that:
-- opens a job
-- polls for batches
-- fetches batches from workers
-- commits batches back to the coordinator
-- records simple end-to-end BatchFlow metrics
 """
 
 from __future__ import annotations
@@ -62,12 +55,21 @@ class CoordinatorGrpcClient:
         if self.channel is not None:
             self.channel.close()
 
-    def open_job(
+    def start_job(
         self,
-        request: batchflow_pb2.OpenJobRequest,
-    ) -> batchflow_pb2.OpenJobResponse:
+        *,
+        job_id: str,
+        dataset_id: str,
+        lookahead_batches: int,
+    ) -> batchflow_pb2.StartJobResponse:
         assert self.stub is not None
-        return self.stub.OpenJob(request)
+        return self.stub.StartJob(
+            batchflow_pb2.StartJobRequest(
+                job_id=job_id,
+                dataset_id=dataset_id,
+                lookahead_batches=lookahead_batches,
+            )
+        )
 
     def get_next_batch(self, job_id: str) -> batchflow_pb2.GetNextBatchResponse:
         assert self.stub is not None
@@ -80,6 +82,7 @@ class CoordinatorGrpcClient:
         *,
         job_id: str,
         batch_id: str,
+        epoch: int,
         batch_index: int,
     ) -> batchflow_pb2.CommitBatchResponse:
         assert self.stub is not None
@@ -87,20 +90,21 @@ class CoordinatorGrpcClient:
             batchflow_pb2.CommitBatchRequest(
                 job_id=job_id,
                 batch_id=batch_id,
+                epoch=epoch,
                 batch_index=batch_index,
             )
         )
 
-    def close_job(
+    def finish_job(
         self,
         *,
         job_id: str,
         reason: str,
         status: int,
-    ) -> batchflow_pb2.CloseJobResponse:
+    ) -> batchflow_pb2.FinishJobResponse:
         assert self.stub is not None
-        return self.stub.CloseJob(
-            batchflow_pb2.CloseJobRequest(
+        return self.stub.FinishJob(
+            batchflow_pb2.FinishJobRequest(
                 job_id=job_id,
                 reason=reason,
                 status=status,
@@ -161,13 +165,6 @@ class SyntheticBatchClient:
         coordinator_address: str = "127.0.0.1:50051",
         dataset_id: str = "synthetic-dataset",
         job_id: str | None = None,
-        epoch: int = 0,
-        rank: int = 0,
-        world_size: int = 1,
-        batch_size: int = 4,
-        drop_last: bool = False,
-        shuffle: bool = True,
-        seed: int = 123,
         lookahead_batches: int = 16,
         request_poll_interval_seconds: float = 0.2,
         commit_delay_seconds: float = 0.01,
@@ -175,16 +172,7 @@ class SyntheticBatchClient:
         self.coordinator_address = coordinator_address
         self.dataset_id = dataset_id
         self.job_id = job_id or f"job-{uuid.uuid4().hex[:8]}"
-
-        self.epoch = epoch
-        self.rank = rank
-        self.world_size = world_size
-        self.batch_size = batch_size
-        self.drop_last = drop_last
-        self.shuffle = shuffle
-        self.seed = seed
         self.lookahead_batches = lookahead_batches
-
         self.request_poll_interval_seconds = request_poll_interval_seconds
         self.commit_delay_seconds = commit_delay_seconds
 
@@ -196,40 +184,32 @@ class SyntheticBatchClient:
     def start(self) -> None:
         self.coordinator_client.connect()
 
-        resp = self.coordinator_client.open_job(
-            batchflow_pb2.OpenJobRequest(
-                job_id=self.job_id,
-                dataset_id=self.dataset_id,
-                epoch=self.epoch,
-                rank=self.rank,
-                world_size=self.world_size,
-                batch_size=self.batch_size,
-                drop_last=self.drop_last,
-                shuffle=self.shuffle,
-                seed=self.seed,
-                lookahead_batches=self.lookahead_batches,
-            )
+        resp = self.coordinator_client.start_job(
+            job_id=self.job_id,
+            dataset_id=self.dataset_id,
+            lookahead_batches=self.lookahead_batches,
         )
 
         self._opened_job_id = resp.job_id
         self.job_id = resp.job_id
 
         LOGGER.info(
-            "Synthetic batch client opened job job_id=%s next_batch_index=%s",
+            "Synthetic batch client started job_id=%s epoch=%s next_batch_index=%s",
             resp.job_id,
+            resp.epoch,
             resp.next_batch_index,
         )
 
     def stop(
         self,
         *,
-        close_job: bool = True,
+        finish_job: bool = True,
         reason: str = "synthetic batch client stopped",
         status: int = batchflow_pb2.JOB_STATUS_CANCELLED,
     ) -> None:
         try:
-            if close_job and self._opened_job_id:
-                self.coordinator_client.close_job(
+            if finish_job and self._opened_job_id:
+                self.coordinator_client.finish_job(
                     job_id=self._opened_job_id,
                     reason=reason,
                     status=status,
@@ -273,13 +253,14 @@ class SyntheticBatchClient:
 
                 if handle.delivery_mode in (
                     batchflow_pb2.DELIVERY_MODE_CACHE,
-                    batchflow_pb2.DELIVERY_MODE_TRANSIENT,
+                    batchflow_pb2.DELIVERY_MODE_FRESH,
                 ):
                     batch_received_at = time.perf_counter()
                     coordinator_wait_time_sec = (
                         batch_received_at - coordinator_wait_start
                     )
 
+                    epoch = int(resp.epoch)
                     batch_index = resp.batch_index if resp.has_batch_index else -1
                     delivery_mode = _delivery_mode_name(handle.delivery_mode)
 
@@ -287,10 +268,11 @@ class SyntheticBatchClient:
 
                     LOGGER.info(
                         "Synthetic batch client received job_id=%s batch_id=%s "
-                        "batch_index=%s mode=%s samples=%s payload_bytes=%s "
-                        "fetch_time_sec=%.4f pending_polls=%s",
+                        "epoch=%s batch_index=%s mode=%s samples=%s "
+                        "payload_bytes=%s fetch_time_sec=%.4f pending_polls=%s",
                         self.job_id,
                         handle.batch_id,
+                        epoch,
                         batch_index,
                         delivery_mode,
                         len(fetched.samples),
@@ -312,6 +294,7 @@ class SyntheticBatchClient:
                     self.coordinator_client.commit_batch(
                         job_id=self.job_id,
                         batch_id=handle.batch_id,
+                        epoch=epoch,
                         batch_index=batch_index,
                     )
                     commit_time_sec = time.perf_counter() - commit_start
@@ -329,6 +312,7 @@ class SyntheticBatchClient:
                             "job_id": self.job_id,
                             "dataset_id": self.dataset_id,
                             "batch_id": handle.batch_id,
+                            "epoch": epoch,
                             "batch_index": batch_index,
                             "delivery_mode": delivery_mode,
                             "sample_count": len(fetched.samples),
@@ -347,7 +331,6 @@ class SyntheticBatchClient:
 
                     pending_polls_before_batch = 0
                     coordinator_wait_start = time.perf_counter()
-
                     continue
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
@@ -367,13 +350,13 @@ class SyntheticBatchClient:
         finally:
             if completed_normally:
                 self.stop(
-                    close_job=True,
+                    finish_job=True,
                     reason="synthetic batch client completed job",
                     status=batchflow_pb2.JOB_STATUS_COMPLETED,
                 )
             else:
                 self.stop(
-                    close_job=True,
+                    finish_job=True,
                     reason="synthetic batch client interrupted",
                     status=batchflow_pb2.JOB_STATUS_CANCELLED,
                 )
@@ -396,7 +379,7 @@ class SyntheticBatchClient:
 
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
             storage_class = batchflow_pb2.STORAGE_CLASS_REUSABLE
-        elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_TRANSIENT:
+        elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FRESH:
             storage_class = batchflow_pb2.STORAGE_CLASS_TRANSIENT
         else:
             raise RuntimeError(
@@ -429,7 +412,7 @@ class SyntheticBatchClient:
 def _delivery_mode_name(value: int) -> str:
     mapping = {
         batchflow_pb2.DELIVERY_MODE_CACHE: "cache",
-        batchflow_pb2.DELIVERY_MODE_TRANSIENT: "transient",
+        batchflow_pb2.DELIVERY_MODE_FRESH: "fresh",
         batchflow_pb2.DELIVERY_MODE_PENDING: "pending",
         batchflow_pb2.DELIVERY_MODE_FAILED: "failed",
     }
