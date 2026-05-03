@@ -1,9 +1,3 @@
-"""
-- Spins up coordinator + workers
-- Runs one synthetic batch client job
-- Writes synthetic metrics to results/synthetic_runs/
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -41,9 +35,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--num-workers", type=int, default=1)
     parser.add_argument("--worker-start-port", type=int, default=60061)
 
-    parser.add_argument("--default-lookahead", type=int, default=16)
-    parser.add_argument("--num-dataset-samples", type=int, default=256)
-    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--default-lookahead", type=int, default=5)
+    parser.add_argument("--num-dataset-samples", type=int, default=10)
+    parser.add_argument("--shuffle-dataset", action="store_true", default=False)
+    parser.add_argument("--batch-size", type=int, default=5)
+    parser.add_argument("--max-batches", type=int, default=50)
 
     parser.add_argument("--candidate-window-size", type=int, default=8)
     parser.add_argument("--reuse-threshold", type=float, default=10.0)
@@ -117,7 +113,7 @@ def main() -> None:
         num_samples=args.num_dataset_samples,
         batch_size=args.batch_size,
         drop_last=False,
-        shuffle=True,
+        shuffle=args.shuffle_dataset,
         seed=123,
     )
 
@@ -138,7 +134,7 @@ def main() -> None:
             lookahead_batches=args.default_lookahead,
         )
 
-        result = client.run()
+        result = client.run(max_batches=args.max_batches)
 
         write_csv(
             results_root / "synthetic_metrics.csv",

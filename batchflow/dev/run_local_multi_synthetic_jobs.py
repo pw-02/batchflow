@@ -50,12 +50,14 @@ def parse_args() -> argparse.Namespace:
         "--client-mode",
         choices=["threads", "processes"],
         default="threads",
-        help="Run synthetic clients as threads or separate processes.",
     )
 
     parser.add_argument("--default-lookahead", type=int, default=16)
     parser.add_argument("--num-dataset-samples", type=int, default=256)
     parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--shuffle-dataset", action="store_true", default=False)
+
+    parser.add_argument("--max-batches", type=int, default=10)
 
     parser.add_argument("--candidate-window-size", type=int, default=8)
     parser.add_argument("--reuse-threshold", type=float, default=1.0)
@@ -84,8 +86,8 @@ def run_client_job(
     client_index: int,
     coordinator_address: str,
     dataset_id: str,
-    batch_size: int,
     lookahead_batches: int,
+    max_batches: int | None,
     run_id: str,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     client_name = f"synthetic-client-{client_index}"
@@ -102,21 +104,12 @@ def run_client_job(
             coordinator_address=coordinator_address,
             dataset_id=dataset_id,
             job_id=job_id,
-            batch_size=batch_size,
             lookahead_batches=lookahead_batches,
         )
 
         logger.info("Starting client=%s job_id=%s", client_name, job_id)
 
-        result = client.run()
-
-        logger.info(
-            "Client finished client=%s job_id=%s batches=%s samples=%s",
-            client_name,
-            result.job_id,
-            result.batches_completed,
-            result.samples_completed,
-        )
+        result = client.run(max_batches=max_batches)
 
         duration_sec = time.perf_counter() - start_time
 
@@ -150,7 +143,7 @@ def run_client_job(
 
         logger.exception("Client failed client=%s job_id=%s", client_name, job_id)
 
-        summary_row = {
+        return [], {
             "timestamp_unix": time.time(),
             "run_id": run_id,
             "client_name": client_name,
@@ -162,16 +155,14 @@ def run_client_job(
             "error": error,
         }
 
-        return [], summary_row
-
 
 def run_client_thread_entry(
     *,
     client_index: int,
     coordinator_address: str,
     dataset_id: str,
-    batch_size: int,
     lookahead_batches: int,
+    max_batches: int | None,
     run_id: str,
     result_queue: Queue,
 ) -> None:
@@ -180,8 +171,8 @@ def run_client_thread_entry(
             client_index=client_index,
             coordinator_address=coordinator_address,
             dataset_id=dataset_id,
-            batch_size=batch_size,
             lookahead_batches=lookahead_batches,
+            max_batches=max_batches,
             run_id=run_id,
         )
     )
@@ -192,8 +183,8 @@ def run_client_process_entry(
     client_index: int,
     coordinator_address: str,
     dataset_id: str,
-    batch_size: int,
     lookahead_batches: int,
+    max_batches: int | None,
     run_id: str,
     result_queue: mp.Queue,
 ) -> None:
@@ -207,8 +198,8 @@ def run_client_process_entry(
             client_index=client_index,
             coordinator_address=coordinator_address,
             dataset_id=dataset_id,
-            batch_size=batch_size,
             lookahead_batches=lookahead_batches,
+            max_batches=max_batches,
             run_id=run_id,
         )
     )
@@ -219,8 +210,8 @@ def run_clients_as_threads(
     num_clients: int,
     coordinator_address: str,
     dataset_id: str,
-    batch_size: int,
     lookahead_batches: int,
+    max_batches: int | None,
     run_id: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     result_queue: Queue = Queue()
@@ -233,8 +224,8 @@ def run_clients_as_threads(
                 "client_index": client_index,
                 "coordinator_address": coordinator_address,
                 "dataset_id": dataset_id,
-                "batch_size": batch_size,
                 "lookahead_batches": lookahead_batches,
+                "max_batches": max_batches,
                 "run_id": run_id,
                 "result_queue": result_queue,
             },
@@ -265,8 +256,8 @@ def run_clients_as_processes(
     num_clients: int,
     coordinator_address: str,
     dataset_id: str,
-    batch_size: int,
     lookahead_batches: int,
+    max_batches: int | None,
     run_id: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     ctx = mp.get_context("spawn")
@@ -280,8 +271,8 @@ def run_clients_as_processes(
                 "client_index": client_index,
                 "coordinator_address": coordinator_address,
                 "dataset_id": dataset_id,
-                "batch_size": batch_size,
                 "lookahead_batches": lookahead_batches,
+                "max_batches": max_batches,
                 "run_id": run_id,
                 "result_queue": result_queue,
             },
@@ -357,6 +348,10 @@ def main() -> None:
         split="train",
         transform_name=None,
         num_samples=args.num_dataset_samples,
+        batch_size=args.batch_size,
+        drop_last=False,
+        shuffle=args.shuffle_dataset,
+        seed=123,
     )
 
     handles = []
@@ -375,8 +370,8 @@ def main() -> None:
                 num_clients=args.num_clients,
                 coordinator_address=deployment_config.coordinator.addr,
                 dataset_id=dataset_config.dataset_id,
-                batch_size=args.batch_size,
                 lookahead_batches=args.default_lookahead,
+                max_batches=args.max_batches,
                 run_id=run_id,
             )
         else:
@@ -384,8 +379,8 @@ def main() -> None:
                 num_clients=args.num_clients,
                 coordinator_address=deployment_config.coordinator.addr,
                 dataset_id=dataset_config.dataset_id,
-                batch_size=args.batch_size,
                 lookahead_batches=args.default_lookahead,
+                max_batches=args.max_batches,
                 run_id=run_id,
             )
 

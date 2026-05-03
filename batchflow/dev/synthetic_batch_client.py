@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import grpc
+from tqdm import tqdm
 
 from batchflow.proto import batchflow_pb2
 from batchflow.proto import batchflow_pb2_grpc
@@ -54,6 +55,8 @@ class CoordinatorGrpcClient:
     def close(self) -> None:
         if self.channel is not None:
             self.channel.close()
+            self.channel = None
+            self.stub = None
 
     def start_job(
         self,
@@ -168,6 +171,7 @@ class SyntheticBatchClient:
         lookahead_batches: int = 16,
         request_poll_interval_seconds: float = 0.2,
         commit_delay_seconds: float = 0.01,
+        show_progress: bool = True,
     ) -> None:
         self.coordinator_address = coordinator_address
         self.dataset_id = dataset_id
@@ -175,6 +179,7 @@ class SyntheticBatchClient:
         self.lookahead_batches = lookahead_batches
         self.request_poll_interval_seconds = request_poll_interval_seconds
         self.commit_delay_seconds = commit_delay_seconds
+        self.show_progress = show_progress
 
         self.coordinator_client = CoordinatorGrpcClient(coordinator_address)
         self.worker_fetch_client = WorkerFetchClient()
@@ -218,7 +223,11 @@ class SyntheticBatchClient:
             self.coordinator_client.close()
             self.worker_fetch_client.close()
 
-    def run(self) -> SyntheticBatchClientResult:
+    def run(
+        self,
+        *,
+        max_batches: int | None = None,
+    ) -> SyntheticBatchClientResult:
         self.start()
 
         completed_normally = False
@@ -230,6 +239,21 @@ class SyntheticBatchClient:
         coordinator_wait_start = time.perf_counter()
         run_start = time.perf_counter()
 
+        wait_total_sec = 0.0
+        fetch_total_sec = 0.0
+        commit_total_sec = 0.0
+        batch_latency_total_sec = 0.0
+
+        progress_bar = None
+        if self.show_progress:
+            progress_bar = tqdm(
+                total=max_batches,
+                desc=f"{self.job_id}",
+                unit="batch",
+                dynamic_ncols=True,
+                leave=True,
+            )
+
         try:
             while True:
                 get_next_start = time.perf_counter()
@@ -239,10 +263,7 @@ class SyntheticBatchClient:
                 handle = resp.batch_handle
 
                 if resp.done:
-                    LOGGER.info(
-                        "Synthetic batch client finished job_id=%s",
-                        self.job_id,
-                    )
+                    LOGGER.info("Synthetic batch client finished job_id=%s", self.job_id)
                     completed_normally = True
                     break
 
@@ -253,12 +274,10 @@ class SyntheticBatchClient:
 
                 if handle.delivery_mode in (
                     batchflow_pb2.DELIVERY_MODE_CACHE,
-                    batchflow_pb2.DELIVERY_MODE_FRESH,
+                    batchflow_pb2.DELIVERY_MODE_WORKER,
                 ):
                     batch_received_at = time.perf_counter()
-                    coordinator_wait_time_sec = (
-                        batch_received_at - coordinator_wait_start
-                    )
+                    coordinator_wait_time_sec = batch_received_at - coordinator_wait_start
 
                     epoch = int(resp.epoch)
                     batch_index = resp.batch_index if resp.has_batch_index else -1
@@ -266,29 +285,10 @@ class SyntheticBatchClient:
 
                     fetched = self._fetch_batch_via_worker(handle)
 
-                    LOGGER.info(
-                        "Synthetic batch client received job_id=%s batch_id=%s "
-                        "epoch=%s batch_index=%s mode=%s samples=%s "
-                        "payload_bytes=%s fetch_time_sec=%.4f pending_polls=%s",
-                        self.job_id,
-                        handle.batch_id,
-                        epoch,
-                        batch_index,
-                        delivery_mode,
-                        len(fetched.samples),
-                        fetched.payload_bytes,
-                        fetched.fetch_time_sec,
-                        pending_polls_before_batch,
-                    )
-
-                    if fetched.samples:
-                        LOGGER.info(
-                            "Synthetic batch client preview first_sample=%s",
-                            fetched.samples[0],
-                        )
-
                     if self.commit_delay_seconds > 0:
                         time.sleep(self.commit_delay_seconds)
+
+                    sample_ids = [sample.get("sample_id", "") for sample in fetched.samples]
 
                     commit_start = time.perf_counter()
                     self.coordinator_client.commit_batch(
@@ -306,6 +306,18 @@ class SyntheticBatchClient:
                     batch_latency_sec = batch_done_at - batch_received_at
                     elapsed_sec = batch_done_at - run_start
 
+                    wait_total_sec += coordinator_wait_time_sec
+                    fetch_total_sec += fetched.fetch_time_sec
+                    commit_total_sec += commit_time_sec
+                    batch_latency_total_sec += batch_latency_sec
+
+                    avg_wait_sec = wait_total_sec / batches_completed
+                    avg_fetch_sec = fetch_total_sec / batches_completed
+                    avg_commit_sec = commit_total_sec / batches_completed
+                    avg_batch_latency_sec = batch_latency_total_sec / batches_completed
+                    batches_per_sec = batches_completed / max(elapsed_sec, 1e-9)
+                    samples_per_sec = samples_completed / max(elapsed_sec, 1e-9)
+
                     metrics.append(
                         {
                             "timestamp_unix": time.time(),
@@ -315,6 +327,7 @@ class SyntheticBatchClient:
                             "epoch": epoch,
                             "batch_index": batch_index,
                             "delivery_mode": delivery_mode,
+                            "sample_ids": sample_ids,
                             "sample_count": len(fetched.samples),
                             "payload_bytes": fetched.payload_bytes,
                             "get_next_batch_time_sec": get_next_time_sec,
@@ -324,19 +337,48 @@ class SyntheticBatchClient:
                             "commit_time_sec": commit_time_sec,
                             "batch_latency_sec": batch_latency_sec,
                             "elapsed_sec": elapsed_sec,
+                            "avg_wait_sec": avg_wait_sec,
+                            "avg_fetch_sec": avg_fetch_sec,
+                            "avg_commit_sec": avg_commit_sec,
+                            "avg_batch_latency_sec": avg_batch_latency_sec,
+                            "batches_per_sec": batches_per_sec,
+                            "samples_per_sec": samples_per_sec,
                             "batches_completed": batches_completed,
                             "samples_completed": samples_completed,
                         }
                     )
+
+                    if progress_bar is not None:
+                        progress_bar.update(1)
+                        progress_bar.set_postfix(
+                            {
+                                "mode": delivery_mode,
+                                "epoch": epoch,
+                                "idx": batch_index,
+                                "samples": samples_completed,
+                                "wait": f"{avg_wait_sec:.3f}s",
+                                "fetch": f"{avg_fetch_sec:.3f}s",
+                                "commit": f"{avg_commit_sec:.3f}s",
+                                "lat": f"{avg_batch_latency_sec:.3f}s",
+                                "b/s": f"{batches_per_sec:.2f}",
+                            }
+                        )
+
+                    if max_batches is not None and batches_completed >= max_batches:
+                        LOGGER.info(
+                            "Synthetic batch client reached max_batches=%s job_id=%s",
+                            max_batches,
+                            self.job_id,
+                        )
+                        completed_normally = True
+                        break
 
                     pending_polls_before_batch = 0
                     coordinator_wait_start = time.perf_counter()
                     continue
 
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
-                    raise RuntimeError(
-                        f"Coordinator returned failed batch handle: {handle}"
-                    )
+                    raise RuntimeError(f"Coordinator returned failed batch handle: {handle}")
 
                 raise RuntimeError(f"Unexpected delivery mode={handle.delivery_mode}")
 
@@ -348,6 +390,9 @@ class SyntheticBatchClient:
             )
 
         finally:
+            if progress_bar is not None:
+                progress_bar.close()
+
             if completed_normally:
                 self.stop(
                     finish_job=True,
@@ -379,7 +424,7 @@ class SyntheticBatchClient:
 
         if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_CACHE:
             storage_class = batchflow_pb2.STORAGE_CLASS_REUSABLE
-        elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FRESH:
+        elif handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_WORKER:
             storage_class = batchflow_pb2.STORAGE_CLASS_TRANSIENT
         else:
             raise RuntimeError(
@@ -412,7 +457,7 @@ class SyntheticBatchClient:
 def _delivery_mode_name(value: int) -> str:
     mapping = {
         batchflow_pb2.DELIVERY_MODE_CACHE: "cache",
-        batchflow_pb2.DELIVERY_MODE_FRESH: "fresh",
+        batchflow_pb2.DELIVERY_MODE_WORKER: "worker",
         batchflow_pb2.DELIVERY_MODE_PENDING: "pending",
         batchflow_pb2.DELIVERY_MODE_FAILED: "failed",
     }
@@ -424,7 +469,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
 
     client = SyntheticBatchClient()
-    result = client.run()
+    result = client.run(max_batches=10)
 
     LOGGER.info(
         "Synthetic batch client result job_id=%s batches=%s samples=%s",

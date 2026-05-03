@@ -44,7 +44,7 @@ class MaterializeBatchTaskStatus(str, Enum):
 
 class DeliveryMode(str, Enum):
     CACHE = "cache"
-    FRESH = "fresh"
+    WORKER = "worker"
     PENDING = "pending"
     FAILED = "failed"
 

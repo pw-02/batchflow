@@ -57,7 +57,7 @@ class JobMetrics:
     get_next_batch_calls: int = 0
     pending_batch_requests: int = 0
     cache_hits: int = 0
-    fresh_hits: int = 0
+    worker_hits: int = 0
     pending_responses: int = 0
     materializations: int = 0
     last_commit_at_ms: int | None = None
@@ -191,8 +191,8 @@ class CoordinatorStore:
 
             if mode == DeliveryMode.CACHE:
                 metrics.cache_hits += 1
-            elif mode == DeliveryMode.FRESH:
-                metrics.fresh_hits += 1
+            elif mode == DeliveryMode.WORKER:
+                metrics.worker_hits += 1
             elif mode == DeliveryMode.PENDING:
                 metrics.pending_responses += 1
 

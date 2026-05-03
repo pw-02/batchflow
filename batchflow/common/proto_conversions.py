@@ -49,8 +49,8 @@ def storage_class_to_proto(value: StorageClass) -> int:
 def delivery_mode_to_proto(value: DeliveryMode) -> int:
     if value == DeliveryMode.CACHE:
         return batchflow_pb2.DELIVERY_MODE_CACHE
-    if value == DeliveryMode.FRESH:
-        return batchflow_pb2.DELIVERY_MODE_FRESH
+    if value == DeliveryMode.WORKER:
+        return batchflow_pb2.DELIVERY_MODE_WORKER
     if value == DeliveryMode.PENDING:
         return batchflow_pb2.DELIVERY_MODE_PENDING
     if value == DeliveryMode.FAILED:

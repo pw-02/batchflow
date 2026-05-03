@@ -292,7 +292,7 @@ class BatchflowScheduler:
         mode = (
             DeliveryMode.CACHE
             if entry.storage_class == StorageClass.REUSABLE
-            else DeliveryMode.FRESH
+            else DeliveryMode.WORKER
         )
 
         metadata = {
