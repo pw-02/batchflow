@@ -30,6 +30,8 @@ class DataWorker:
         s3_fetch_threads: int,
         decode_threads: int,
         transient_ttl: int,
+        payload_cleanup_interval_seconds: float = 5.0,
+        log_every_n_tasks: int = 10,
     ) -> None:
         self.worker_id = worker_id
         self.coordinator_address = coordinator_address
@@ -39,6 +41,8 @@ class DataWorker:
         self.poll_interval_seconds = poll_interval_seconds
         self.heartbeat_interval_seconds = heartbeat_interval_seconds
         self.transient_ttl = transient_ttl
+        self.payload_cleanup_interval_seconds = payload_cleanup_interval_seconds
+        self.log_every_n_tasks = log_every_n_tasks
 
         self.coordinator_client = CoordinatorGrpcClient(coordinator_address)
         self.payload_store = InMemoryPayloadStore()
@@ -50,7 +54,12 @@ class DataWorker:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_heartbeat = 0.0
+        self._last_payload_cleanup = 0.0
         self._data_server: grpc.Server | None = None
+
+        self._completed_task_count = 0
+        self._materialized_task_count = 0
+        self._reused_task_count = 0
 
     def start(self) -> None:
         LOGGER.info(
@@ -103,7 +112,13 @@ class DataWorker:
 
         self.coordinator_client.close()
 
-        LOGGER.info(f"Worker stopped worker_id={self.worker_id}")
+        LOGGER.info(
+            f"Worker stopped "
+            f"worker_id={self.worker_id} "
+            f"completed_tasks={self._completed_task_count} "
+            f"materialized_tasks={self._materialized_task_count} "
+            f"reused_tasks={self._reused_task_count}"
+        )
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -111,6 +126,7 @@ class DataWorker:
 
             try:
                 self._maybe_heartbeat()
+                self._maybe_cleanup_payload_store()
 
                 resp = self.coordinator_client.poll_materialize_batch_task(
                     self.worker_id,
@@ -123,8 +139,15 @@ class DataWorker:
                 task = resp.task
                 batch = task.batch
                 task_id = task.task_id
+                fetch_key = batch.batch_id
 
-                LOGGER.info(
+                if task.storage_class not in (
+                    batchflow_pb2.STORAGE_CLASS_REUSABLE,
+                    batchflow_pb2.STORAGE_CLASS_TRANSIENT,
+                ):
+                    raise ValueError(f"unknown storage_class={task.storage_class}")
+
+                LOGGER.debug(
                     f"Picked materialization task "
                     f"worker_id={self.worker_id} "
                     f"task_id={task_id} "
@@ -136,41 +159,52 @@ class DataWorker:
                     f"storage_class={task.storage_class}"
                 )
 
+                existing_entry = self.payload_store.get(key=fetch_key)
+
+                if existing_entry is not None:
+                    self.coordinator_client.complete_materialize_batch_task(
+                        task_id=task_id,
+                        worker_id=self.worker_id,
+                        location=f"grpc://{self.fetch_host}:{self.fetch_port}",
+                        size_bytes=existing_entry.size_bytes,
+                        storage_class=task.storage_class,
+                        expires_at_ms=existing_entry.evict_after_ms,
+                        metadata={
+                            "fetch_host": self.fetch_host,
+                            "fetch_port": str(self.fetch_port),
+                            "fetch_key": fetch_key,
+                            "payload_format": "existing_payload",
+                            "reused_local_payload": "true",
+                            "evict_after_ms": str(existing_entry.evict_after_ms),
+                        },
+                    )
+
+                    self._record_completed_task(
+                        batch_id=batch.batch_id,
+                        action="reused",
+                        payload_bytes=existing_entry.size_bytes,
+                        storage_class=task.storage_class,
+                    )
+
+                    continue
+
                 materialize_start = time.perf_counter()
                 materialized = self.materializer.materialize(batch)
                 materialize_time_sec = time.perf_counter() - materialize_start
 
-                LOGGER.info(
-                    f"Materialized batch "
-                    f"worker_id={self.worker_id} "
-                    f"task_id={task_id} "
-                    f"batch_id={batch.batch_id} "
-                    f"payload_bytes={len(materialized.payload)} "
-                    f"payload_format={materialized.payload_format} "
-                    f"duration_sec={materialize_time_sec:.4f}"
-                )
-
-                if task.storage_class not in (
-                    batchflow_pb2.STORAGE_CLASS_REUSABLE,
-                    batchflow_pb2.STORAGE_CLASS_TRANSIENT,
-                ):
-                    raise ValueError(f"unknown storage_class={task.storage_class}")
-
-                fetch_key = batch.batch_id
                 ttl_seconds = (
                     self.transient_ttl
                     if task.storage_class == batchflow_pb2.STORAGE_CLASS_TRANSIENT
                     else None
                 )
 
-                expires_at_ms = self.payload_store.put(
+                evict_after_ms = self.payload_store.put(
                     key=fetch_key,
-                    storage_class=task.storage_class,
                     payload=materialized.payload,
                     ttl_seconds=ttl_seconds,
                 )
 
-                LOGGER.info(
+                LOGGER.debug(
                     f"Stored batch payload "
                     f"worker_id={self.worker_id} "
                     f"task_id={task_id} "
@@ -178,7 +212,9 @@ class DataWorker:
                     f"fetch_key={fetch_key} "
                     f"storage_class={task.storage_class} "
                     f"payload_bytes={len(materialized.payload)} "
-                    f"expires_at_ms={expires_at_ms}"
+                    f"payload_format={materialized.payload_format} "
+                    f"materialize_time_sec={materialize_time_sec:.6f} "
+                    f"evict_after_ms={evict_after_ms}"
                 )
 
                 self.coordinator_client.complete_materialize_batch_task(
@@ -187,24 +223,25 @@ class DataWorker:
                     location=f"grpc://{self.fetch_host}:{self.fetch_port}",
                     size_bytes=len(materialized.payload),
                     storage_class=task.storage_class,
-                    expires_at_ms=expires_at_ms,
+                    expires_at_ms=evict_after_ms,
                     metadata={
                         "fetch_host": self.fetch_host,
                         "fetch_port": str(self.fetch_port),
                         "fetch_key": fetch_key,
                         "payload_format": materialized.payload_format,
                         "materialize_time_sec": f"{materialize_time_sec:.6f}",
+                        "evict_after_ms": str(evict_after_ms),
+                        "reused_local_payload": "false",
                     },
                 )
 
-                LOGGER.info(
-                    f"Completed materialization task "
-                    f"worker_id={self.worker_id} "
-                    f"task_id={task_id} "
-                    f"batch_id={batch.batch_id}"
+                self._record_completed_task(
+                    batch_id=batch.batch_id,
+                    action="materialized",
+                    payload_bytes=len(materialized.payload),
+                    storage_class=task.storage_class,
+                    duration_sec=materialize_time_sec,
                 )
-
-                self.payload_store.cleanup_expired()
 
             except Exception as exc:
                 LOGGER.exception(
@@ -231,9 +268,69 @@ class DataWorker:
 
                 time.sleep(self.poll_interval_seconds)
 
+    def _record_completed_task(
+        self,
+        *,
+        batch_id: str,
+        action: str,
+        payload_bytes: int,
+        storage_class: int,
+        duration_sec: float | None = None,
+    ) -> None:
+        self._completed_task_count += 1
+
+        if action == "materialized":
+            self._materialized_task_count += 1
+        elif action == "reused":
+            self._reused_task_count += 1
+
+        if not self._should_log_task_progress():
+            return
+
+        duration_part = (
+            f" last_duration_sec={duration_sec:.4f}"
+            if duration_sec is not None
+            else ""
+        )
+
+        LOGGER.info(
+            f"Worker progress "
+            f"worker_id={self.worker_id} "
+            f"completed_tasks={self._completed_task_count} "
+            f"materialized_tasks={self._materialized_task_count} "
+            f"reused_tasks={self._reused_task_count} "
+            f"last_action={action} "
+            f"last_batch_id={batch_id} "
+            f"last_storage_class={storage_class} "
+            f"last_payload_bytes={payload_bytes}"
+            f"{duration_part}"
+        )
+
+    def _should_log_task_progress(self) -> bool:
+        if self.log_every_n_tasks <= 0:
+            return False
+
+        return self._completed_task_count % self.log_every_n_tasks == 0
+
     def _maybe_heartbeat(self) -> None:
         now = time.time()
 
         if now - self._last_heartbeat >= self.heartbeat_interval_seconds:
             self.coordinator_client.heartbeat_worker(self.worker_id)
             self._last_heartbeat = now
+
+    def _maybe_cleanup_payload_store(self) -> None:
+        now = time.time()
+
+        if now - self._last_payload_cleanup < self.payload_cleanup_interval_seconds:
+            return
+
+        removed_count = self.payload_store.cleanup_expired()
+        self._last_payload_cleanup = now
+
+        if removed_count > 0:
+            LOGGER.info(
+                f"Cleaned expired payloads "
+                f"worker_id={self.worker_id} "
+                f"removed_count={removed_count}"
+            )

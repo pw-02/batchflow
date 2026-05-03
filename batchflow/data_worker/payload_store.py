@@ -9,65 +9,96 @@ from batchflow.common.core import now_ms
 @dataclass
 class StoredPayload:
     payload: bytes
-    expires_at_ms: int = 0
+    created_at_ms: int
+    last_accessed_at_ms: int
+    evict_after_ms: int = 0
+
+    @property
+    def size_bytes(self) -> int:
+        return len(self.payload)
 
 
 class InMemoryPayloadStore:
+    """
+    Worker-local in-memory payload store.
+
+    Important:
+    - key identifies the payload bytes.
+    - evict_after_ms means "eligible for cleanup after this time",
+      not "invalid after this time".
+    """
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._payloads: dict[tuple[int, str], StoredPayload] = {}
+        self._payloads: dict[str, StoredPayload] = {}
 
     def put(
         self,
         *,
         key: str,
-        storage_class: int,
         payload: bytes,
         ttl_seconds: float | None = None,
     ) -> int:
-        expires_at_ms = 0
+        current_time_ms = now_ms()
+        evict_after_ms = 0
 
         if ttl_seconds is not None and ttl_seconds > 0:
-            expires_at_ms = now_ms() + int(ttl_seconds * 1000)
+            evict_after_ms = current_time_ms + int(ttl_seconds * 1000)
 
         with self._lock:
-            self._payloads[(storage_class, key)] = StoredPayload(
+            self._payloads[key] = StoredPayload(
                 payload=payload,
-                expires_at_ms=expires_at_ms,
+                created_at_ms=current_time_ms,
+                last_accessed_at_ms=current_time_ms,
+                evict_after_ms=evict_after_ms,
             )
 
-        return expires_at_ms
+        return evict_after_ms
 
-    def get(
-        self,
-        *,
-        key: str,
-        storage_class: int,
-    ) -> bytes | None:
+    def get(self, *, key: str) -> StoredPayload | None:
         current_time_ms = now_ms()
-        store_key = (storage_class, key)
 
         with self._lock:
-            item = self._payloads.get(store_key)
+            entry = self._payloads.get(key)
 
-            if item is None:
+            if entry is None:
                 return None
 
-            if item.expires_at_ms and item.expires_at_ms <= current_time_ms:
-                del self._payloads[store_key]
-                return None
+            entry.last_accessed_at_ms = current_time_ms
+            return entry
 
-            return item.payload
+    def contains(self, *, key: str) -> bool:
+        with self._lock:
+            return key in self._payloads
 
-    def cleanup_expired(self) -> None:
+    def remove(self, *, key: str) -> bool:
+        with self._lock:
+            return self._payloads.pop(key, None) is not None
+
+    def clear(self) -> None:
+        with self._lock:
+            self._payloads.clear()
+
+    def size(self) -> int:
+        with self._lock:
+            return len(self._payloads)
+
+    def total_bytes(self) -> int:
+        with self._lock:
+            return sum(entry.size_bytes for entry in self._payloads.values())
+
+    def cleanup_expired(self) -> int:
         current_time_ms = now_ms()
 
         with self._lock:
             expired_keys = [
                 key
-                for key, item in self._payloads.items()
-                if item.expires_at_ms and item.expires_at_ms <= current_time_ms
+                for key, entry in self._payloads.items()
+                if entry.evict_after_ms
+                and entry.evict_after_ms <= current_time_ms
             ]
 
             for key in expired_keys:
                 del self._payloads[key]
+
+            return len(expired_keys)

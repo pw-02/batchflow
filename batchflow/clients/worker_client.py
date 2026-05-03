@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-import grpc
 from typing import Optional
+
+import grpc
+
 from batchflow.proto import batchflow_pb2
 from batchflow.proto import batchflow_pb2_grpc
 
@@ -17,7 +19,6 @@ class WorkerFetchClient:
         host: str,
         port: int,
         key: str,
-        storage_class: int,
         timeout_seconds: Optional[float] = None,
     ) -> bytes:
         addr = f"{host}:{port}"
@@ -26,15 +27,16 @@ class WorkerFetchClient:
         resp = stub.FetchBatch(
             batchflow_pb2.FetchBatchRequest(
                 key=key,
-                storage_class=storage_class,
             ),
             timeout=timeout_seconds,
         )
+
         return resp.payload
 
     def close(self) -> None:
         for channel in self._channels.values():
             channel.close()
+
         self._channels.clear()
         self._stubs.clear()
 
@@ -49,4 +51,5 @@ class WorkerFetchClient:
             )
             self._channels[addr] = channel
             self._stubs[addr] = batchflow_pb2_grpc.WorkerDataServiceStub(channel)
+
         return self._stubs[addr]

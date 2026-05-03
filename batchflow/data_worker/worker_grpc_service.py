@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from concurrent import futures
 
 import grpc
@@ -9,30 +10,31 @@ from batchflow.proto import batchflow_pb2
 from batchflow.proto import batchflow_pb2_grpc
 
 
+LOGGER = logging.getLogger("batchflow.worker_data_service")
+
+
 class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
     def __init__(self, payload_store: InMemoryPayloadStore) -> None:
         self.payload_store = payload_store
-
+    
     def FetchBatch(self, request, context):
-        payload = self.payload_store.get(
-            key=request.key,
-            storage_class=request.storage_class,
-        )
+        entry = self.payload_store.get(key=request.key)
 
-        if payload is None:
+        if entry is None:
             context.abort(
                 grpc.StatusCode.NOT_FOUND,
-                f"batch not found: key={request.key} "
-                f"storage_class={request.storage_class}",
+                f"batch payload not found key={request.key}",
             )
             raise RuntimeError("unreachable after context.abort")
-
+        LOGGER.debug(
+            f"Fetched batch payload "
+            f"key={request.key} "
+            f"payload_bytes={entry.size_bytes}"
+        )
         return batchflow_pb2.FetchBatchResponse(
             key=request.key,
-            storage_class=request.storage_class,
-            payload=payload,
+            payload=entry.payload,
         )
-
 
 def serve_worker_data_grpc(
     *,
