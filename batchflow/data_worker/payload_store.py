@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import threading
-import time
 from dataclasses import dataclass
+
+from batchflow.common.core import now_ms
 
 
 @dataclass
 class StoredPayload:
     payload: bytes
     expires_at_ms: int = 0
+
 
 class InMemoryPayloadStore:
     def __init__(self) -> None:
@@ -26,7 +28,7 @@ class InMemoryPayloadStore:
         expires_at_ms = 0
 
         if ttl_seconds is not None and ttl_seconds > 0:
-            expires_at_ms = int((time.time() + ttl_seconds) * 1000)
+            expires_at_ms = now_ms() + int(ttl_seconds * 1000)
 
         with self._lock:
             self._payloads[(storage_class, key)] = StoredPayload(
@@ -42,28 +44,29 @@ class InMemoryPayloadStore:
         key: str,
         storage_class: int,
     ) -> bytes | None:
-        now_ms = int(time.time() * 1000)
+        current_time_ms = now_ms()
+        store_key = (storage_class, key)
 
         with self._lock:
-            item = self._payloads.get((storage_class, key))
+            item = self._payloads.get(store_key)
 
             if item is None:
                 return None
 
-            if item.expires_at_ms and item.expires_at_ms <= now_ms:
-                del self._payloads[(storage_class, key)]
+            if item.expires_at_ms and item.expires_at_ms <= current_time_ms:
+                del self._payloads[store_key]
                 return None
 
             return item.payload
 
     def cleanup_expired(self) -> None:
-        now_ms = int(time.time() * 1000)
+        current_time_ms = now_ms()
 
         with self._lock:
             expired_keys = [
                 key
                 for key, item in self._payloads.items()
-                if item.expires_at_ms and item.expires_at_ms <= now_ms
+                if item.expires_at_ms and item.expires_at_ms <= current_time_ms
             ]
 
             for key in expired_keys:

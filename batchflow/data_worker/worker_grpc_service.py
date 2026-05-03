@@ -25,6 +25,7 @@ class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
                 f"batch not found: key={request.key} "
                 f"storage_class={request.storage_class}",
             )
+            raise RuntimeError("unreachable after context.abort")
 
         return batchflow_pb2.FetchBatchResponse(
             key=request.key,

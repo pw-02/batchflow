@@ -104,7 +104,7 @@ class DataWorker:
             try:
                 self._maybe_heartbeat()
 
-                resp = self.coordinator_client.poll_materialization_task(
+                resp = self.coordinator_client.poll_materialize_batch_task(
                     self.worker_id,
                 )
 
@@ -113,32 +113,32 @@ class DataWorker:
                     continue
 
                 task = resp.task
-                spec = task.batch_spec
+                batch = task.batch
                 task_id = task.task_id
 
-                materialized = self.materializer.materialize(spec)
+                materialized = self.materializer.materialize(batch)
 
-                if task.storage_class == batchflow_pb2.STORAGE_CLASS_REUSABLE:
-                    fetch_key = spec.cache_key
-                    expires_at_ms = self.payload_store.put(
-                        key=fetch_key,
-                        storage_class=batchflow_pb2.STORAGE_CLASS_REUSABLE,
-                        payload=materialized.payload,
-                    )
-
-                elif task.storage_class == batchflow_pb2.STORAGE_CLASS_TRANSIENT:
-                    fetch_key = spec.batch_id
-                    expires_at_ms = self.payload_store.put(
-                        key=fetch_key,
-                        storage_class=batchflow_pb2.STORAGE_CLASS_TRANSIENT,
-                        payload=materialized.payload,
-                        ttl_seconds=self.transient_ttl,
-                    )
-
-                else:
+                if task.storage_class not in (
+                    batchflow_pb2.STORAGE_CLASS_REUSABLE,
+                    batchflow_pb2.STORAGE_CLASS_TRANSIENT,
+                ):
                     raise ValueError(f"unknown storage_class={task.storage_class}")
 
-                self.coordinator_client.complete_materialization_task(
+                fetch_key = batch.batch_id
+                ttl_seconds = (
+                    self.transient_ttl
+                    if task.storage_class == batchflow_pb2.STORAGE_CLASS_TRANSIENT
+                    else None
+                )
+
+                expires_at_ms = self.payload_store.put(
+                    key=fetch_key,
+                    storage_class=task.storage_class,
+                    payload=materialized.payload,
+                    ttl_seconds=ttl_seconds,
+                )
+
+                self.coordinator_client.complete_materialize_batch_task(
                     task_id=task.task_id,
                     worker_id=self.worker_id,
                     location=f"grpc://{self.fetch_host}:{self.fetch_port}",
@@ -164,7 +164,7 @@ class DataWorker:
 
                 if task_id is not None:
                     try:
-                        self.coordinator_client.fail_materialization_task(
+                        self.coordinator_client.fail_materialize_batch_task(
                             task_id=task_id,
                             worker_id=self.worker_id,
                             reason=str(exc),

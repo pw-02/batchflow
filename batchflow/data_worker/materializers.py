@@ -34,30 +34,21 @@ class BatchMaterializer:
 
     def materialize(
         self,
-        spec: batchflow_pb2.Batch,
+        batch: batchflow_pb2.Batch,
     ) -> MaterializedPayload:
-        sample_metas = [
-            {
-                "label": sample.label,
-                "class_name": sample.class_name,
-                "transform": sample.transform_name,
-            }
-            for sample in spec.ordered_samples
-        ]
-
-        if _is_s3_image_batch(spec):
+        if _is_s3_image_batch(batch):
             return MaterializedPayload(
-                payload=self._materialize_image_batch_binary(spec, sample_metas),
+                payload=self._materialize_image_batch_binary(batch),
                 payload_format="torch_image_batch_v1",
             )
 
-        if _is_memory_synthetic_batch(spec):
+        if _is_memory_synthetic_batch(batch):
             return MaterializedPayload(
-                payload=self._materialize_synthetic_json_batch(spec),
+                payload=self._materialize_synthetic_json_batch(batch),
                 payload_format="json_synthetic_batch_v1",
             )
 
-        sample_uris = [sample.source_uri for sample in spec.ordered_samples[:3]]
+        sample_uris = [sample.source_uri for sample in batch.samples[:3]]
 
         raise NotImplementedError(
             "unsupported batch type; expected S3 image batch or memory synthetic batch. "
@@ -78,11 +69,9 @@ class BatchMaterializer:
         self,
         item: tuple[int, batchflow_pb2.Sample, bytes, float],
         *,
-        sample_meta_by_id: dict[str, dict[str, str]],
         transform,
     ) -> tuple[int, dict[str, Any]]:
         idx, sample, raw, worker_io_time_sec = item
-        sample_meta = sample_meta_by_id[sample.sample_id]
 
         decode_start = time.perf_counter()
         image = Image.open(io.BytesIO(raw)).convert("RGB")
@@ -94,9 +83,9 @@ class BatchMaterializer:
 
         return idx, {
             "image_tensor": image_tensor,
-            "label": int(sample_meta["label"]),
+            "label": int(sample.label) if sample.has_label else -1,
             "sample_id": sample.sample_id,
-            "class_name": sample_meta.get("class_name", ""),
+            "class_name": sample.class_name,
             "source_uri": sample.source_uri,
             "worker_io_time_sec": worker_io_time_sec,
             "worker_decode_time_sec": worker_decode_time_sec,
@@ -105,27 +94,20 @@ class BatchMaterializer:
 
     def _materialize_image_batch_binary(
         self,
-        spec: batchflow_pb2.Batch,
-        sample_metas: list[dict[str, str]],
+        batch: batchflow_pb2.Batch,
     ) -> bytes:
-        transform_name = sample_metas[0].get("transform")
-        transform = build_image_transform(transform_name)
+        transform = build_image_transform(batch.transform_name or None)
 
         if self.s3_fetch_threads <= 1:
             fetched = [
                 self._fetch_one_sample(sample)
-                for sample in spec.ordered_samples
+                for sample in batch.samples
             ]
         else:
             with ThreadPoolExecutor(max_workers=self.s3_fetch_threads) as executor:
                 fetched = list(
-                    executor.map(self._fetch_one_sample, spec.ordered_samples)
+                    executor.map(self._fetch_one_sample, batch.samples)
                 )
-
-        sample_meta_by_id = {
-            sample.sample_id: meta
-            for sample, meta in zip(spec.ordered_samples, sample_metas)
-        }
 
         indexed_fetched = [
             (idx, sample, raw, worker_io_time_sec)
@@ -136,7 +118,6 @@ class BatchMaterializer:
             decoded_transformed = [
                 self._decode_transform_one_sample(
                     item,
-                    sample_meta_by_id=sample_meta_by_id,
                     transform=transform,
                 )
                 for item in indexed_fetched
@@ -147,7 +128,6 @@ class BatchMaterializer:
                     executor.map(
                         lambda item: self._decode_transform_one_sample(
                             item,
-                            sample_meta_by_id=sample_meta_by_id,
                             transform=transform,
                         ),
                         indexed_fetched,
@@ -187,16 +167,22 @@ class BatchMaterializer:
             "class_name": class_names,
             "source_uri": source_uris,
             "worker_io_time_sec": torch.tensor(worker_io_times, dtype=torch.float32),
-            "worker_decode_time_sec": torch.tensor(worker_decode_times, dtype=torch.float32),
-            "worker_transform_time_sec": torch.tensor(worker_transform_times, dtype=torch.float32),
+            "worker_decode_time_sec": torch.tensor(
+                worker_decode_times,
+                dtype=torch.float32,
+            ),
+            "worker_transform_time_sec": torch.tensor(
+                worker_transform_times,
+                dtype=torch.float32,
+            ),
             "worker_stack_time_sec": float(worker_stack_time_sec),
             "worker_serialize_time_sec": 0.0,
             "batch_size": len(images),
-            "batch_id": spec.batch_id,
-            "batch_index": int(spec.batch_index),
-            "job_id": spec.job_id,
-            "epoch": int(spec.epoch),
-            "rank": int(spec.rank),
+            "batch_id": batch.batch_id,
+            "dataset_id": batch.dataset_id,
+            "batch_index": int(batch.batch_index),
+            "epoch": int(batch.epoch),
+            "transform_name": batch.transform_name,
         }
 
         serialize_start = time.perf_counter()
@@ -213,11 +199,11 @@ class BatchMaterializer:
 
     def _materialize_synthetic_json_batch(
         self,
-        spec: batchflow_pb2.Batch,
+        batch: batchflow_pb2.Batch,
     ) -> bytes:
         rows: list[dict[str, Any]] = []
 
-        for sample in spec.ordered_samples:
+        for sample in batch.samples:
             x = _synthetic_sample_index(sample.source_uri)
 
             rows.append(
@@ -227,28 +213,28 @@ class BatchMaterializer:
                     "x": x,
                     "x2": x * 2,
                     "label": x % 3,
-                    "batch_id": spec.batch_id,
-                    "batch_index": int(spec.batch_index),
-                    "job_id": spec.job_id,
-                    "epoch": int(spec.epoch),
-                    "rank": int(spec.rank),
+                    "batch_id": batch.batch_id,
+                    "dataset_id": batch.dataset_id,
+                    "batch_index": int(batch.batch_index),
+                    "epoch": int(batch.epoch),
+                    "transform_name": batch.transform_name,
                 }
             )
 
         return json.dumps(rows, separators=(",", ":")).encode("utf-8")
 
 
-def _is_s3_image_batch(spec: batchflow_pb2.Batch) -> bool:
+def _is_s3_image_batch(batch: batchflow_pb2.Batch) -> bool:
     return all(
         str(sample.source_uri).startswith("s3://")
-        for sample in spec.ordered_samples
+        for sample in batch.samples
     )
 
 
-def _is_memory_synthetic_batch(spec: batchflow_pb2.Batch) -> bool:
+def _is_memory_synthetic_batch(batch: batchflow_pb2.Batch) -> bool:
     return all(
         str(sample.source_uri).startswith("memory://synthetic")
-        for sample in spec.ordered_samples
+        for sample in batch.samples
     )
 
 
