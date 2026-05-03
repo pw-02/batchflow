@@ -42,7 +42,7 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--coordinator-port", type=int, default=50051)
-    parser.add_argument("--num-workers", type=int, default=2)
+    parser.add_argument("--num-workers", type=int, default=1)
     parser.add_argument("--worker-start-port", type=int, default=60061)
 
     parser.add_argument("--num-clients", type=int, default=2)
@@ -50,6 +50,11 @@ def parse_args() -> argparse.Namespace:
         "--client-mode",
         choices=["threads", "processes"],
         default="threads",
+    )
+    parser.add_argument(
+        "--client-start-stagger-seconds",
+        type=float,
+        default=10.0,
     )
 
     parser.add_argument("--default-lookahead", type=int, default=16)
@@ -89,16 +94,28 @@ def run_client_job(
     lookahead_batches: int,
     max_batches: int | None,
     run_id: str,
+    start_delay_seconds: float,
+
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    
+
     client_name = f"synthetic-client-{client_index}"
     job_id = f"synthetic-job-{client_index}"
 
     logger = logging.getLogger(f"batchflow.dev.{client_name}")
 
+
+    if start_delay_seconds > 0:
+        logger.info(
+            "Delaying start client=%s delay=%.2fs",
+            client_name,
+            start_delay_seconds,
+        )
+        time.sleep(start_delay_seconds)
+
     start_time = time.perf_counter()
     status = "ok"
     error = ""
-
     try:
         client = SyntheticBatchClient(
             coordinator_address=coordinator_address,
@@ -164,6 +181,7 @@ def run_client_thread_entry(
     lookahead_batches: int,
     max_batches: int | None,
     run_id: str,
+    start_delay_seconds: float,
     result_queue: Queue,
 ) -> None:
     result_queue.put(
@@ -174,6 +192,7 @@ def run_client_thread_entry(
             lookahead_batches=lookahead_batches,
             max_batches=max_batches,
             run_id=run_id,
+            start_delay_seconds=start_delay_seconds,
         )
     )
 
@@ -186,6 +205,7 @@ def run_client_process_entry(
     lookahead_batches: int,
     max_batches: int | None,
     run_id: str,
+    start_delay_seconds: float,
     result_queue: mp.Queue,
 ) -> None:
     logging.basicConfig(
@@ -201,6 +221,7 @@ def run_client_process_entry(
             lookahead_batches=lookahead_batches,
             max_batches=max_batches,
             run_id=run_id,
+            start_delay_seconds=start_delay_seconds,
         )
     )
 
@@ -213,11 +234,14 @@ def run_clients_as_threads(
     lookahead_batches: int,
     max_batches: int | None,
     run_id: str,
+    client_start_stagger_seconds: float = 0.0,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     result_queue: Queue = Queue()
     threads: list[threading.Thread] = []
 
     for client_index in range(num_clients):
+        start_delay = client_index * client_start_stagger_seconds
+
         thread = threading.Thread(
             target=run_client_thread_entry,
             kwargs={
@@ -227,6 +251,7 @@ def run_clients_as_threads(
                 "lookahead_batches": lookahead_batches,
                 "max_batches": max_batches,
                 "run_id": run_id,
+                "start_delay_seconds": start_delay,
                 "result_queue": result_queue,
             },
             name=f"synthetic-client-{client_index}",
@@ -259,12 +284,14 @@ def run_clients_as_processes(
     lookahead_batches: int,
     max_batches: int | None,
     run_id: str,
+    client_start_stagger_seconds: float = 0.0,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     ctx = mp.get_context("spawn")
     result_queue = ctx.Queue()
     processes: list[mp.Process] = []
-
     for client_index in range(num_clients):
+        start_delay = client_index * client_start_stagger_seconds
+
         process = ctx.Process(
             target=run_client_process_entry,
             kwargs={
@@ -274,6 +301,7 @@ def run_clients_as_processes(
                 "lookahead_batches": lookahead_batches,
                 "max_batches": max_batches,
                 "run_id": run_id,
+                "start_delay_seconds": start_delay,
                 "result_queue": result_queue,
             },
             name=f"synthetic-client-{client_index}",
@@ -373,6 +401,7 @@ def main() -> None:
                 lookahead_batches=args.default_lookahead,
                 max_batches=args.max_batches,
                 run_id=run_id,
+                client_start_stagger_seconds=args.client_start_stagger_seconds,
             )
         else:
             metrics_rows, summary_rows = run_clients_as_processes(
@@ -382,6 +411,7 @@ def main() -> None:
                 lookahead_batches=args.default_lookahead,
                 max_batches=args.max_batches,
                 run_id=run_id,
+                client_start_stagger_seconds=args.client_start_stagger_seconds,
             )
         
         #sort mettic rows by timestamp

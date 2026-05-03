@@ -53,6 +53,13 @@ class DataWorker:
         self._data_server: grpc.Server | None = None
 
     def start(self) -> None:
+        LOGGER.info(
+            f"Starting worker "
+            f"worker_id={self.worker_id} "
+            f"coordinator_address={self.coordinator_address} "
+            f"fetch_address={self.fetch_host}:{self.fetch_port}"
+        )
+
         self._data_server = serve_worker_data_grpc(
             payload_store=self.payload_store,
             host=self.fetch_host,
@@ -78,13 +85,14 @@ class DataWorker:
         self._thread.start()
 
         LOGGER.info(
-            "worker started worker_id=%s fetch_addr=%s:%s",
-            self.worker_id,
-            self.fetch_host,
-            self.fetch_port,
+            f"Worker started "
+            f"worker_id={self.worker_id} "
+            f"fetch_address={self.fetch_host}:{self.fetch_port}"
         )
 
     def stop(self) -> None:
+        LOGGER.info(f"Stopping worker worker_id={self.worker_id}")
+
         self._stop_event.set()
 
         if self._thread is not None:
@@ -95,7 +103,7 @@ class DataWorker:
 
         self.coordinator_client.close()
 
-        LOGGER.info("worker stopped worker_id=%s", self.worker_id)
+        LOGGER.info(f"Worker stopped worker_id={self.worker_id}")
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -116,7 +124,31 @@ class DataWorker:
                 batch = task.batch
                 task_id = task.task_id
 
+                LOGGER.info(
+                    f"Picked materialization task "
+                    f"worker_id={self.worker_id} "
+                    f"task_id={task_id} "
+                    f"job_id={task.job_id} "
+                    f"batch_id={batch.batch_id} "
+                    f"dataset_id={batch.dataset_id} "
+                    f"epoch={batch.epoch} "
+                    f"batch_index={batch.batch_index} "
+                    f"storage_class={task.storage_class}"
+                )
+
+                materialize_start = time.perf_counter()
                 materialized = self.materializer.materialize(batch)
+                materialize_time_sec = time.perf_counter() - materialize_start
+
+                LOGGER.info(
+                    f"Materialized batch "
+                    f"worker_id={self.worker_id} "
+                    f"task_id={task_id} "
+                    f"batch_id={batch.batch_id} "
+                    f"payload_bytes={len(materialized.payload)} "
+                    f"payload_format={materialized.payload_format} "
+                    f"duration_sec={materialize_time_sec:.4f}"
+                )
 
                 if task.storage_class not in (
                     batchflow_pb2.STORAGE_CLASS_REUSABLE,
@@ -138,8 +170,19 @@ class DataWorker:
                     ttl_seconds=ttl_seconds,
                 )
 
+                LOGGER.info(
+                    f"Stored batch payload "
+                    f"worker_id={self.worker_id} "
+                    f"task_id={task_id} "
+                    f"batch_id={batch.batch_id} "
+                    f"fetch_key={fetch_key} "
+                    f"storage_class={task.storage_class} "
+                    f"payload_bytes={len(materialized.payload)} "
+                    f"expires_at_ms={expires_at_ms}"
+                )
+
                 self.coordinator_client.complete_materialize_batch_task(
-                    task_id=task.task_id,
+                    task_id=task_id,
                     worker_id=self.worker_id,
                     location=f"grpc://{self.fetch_host}:{self.fetch_port}",
                     size_bytes=len(materialized.payload),
@@ -150,16 +193,25 @@ class DataWorker:
                         "fetch_port": str(self.fetch_port),
                         "fetch_key": fetch_key,
                         "payload_format": materialized.payload_format,
+                        "materialize_time_sec": f"{materialize_time_sec:.6f}",
                     },
+                )
+
+                LOGGER.info(
+                    f"Completed materialization task "
+                    f"worker_id={self.worker_id} "
+                    f"task_id={task_id} "
+                    f"batch_id={batch.batch_id}"
                 )
 
                 self.payload_store.cleanup_expired()
 
             except Exception as exc:
                 LOGGER.exception(
-                    "worker_id=%s failed in loop: %s",
-                    self.worker_id,
-                    exc,
+                    f"Worker loop failed "
+                    f"worker_id={self.worker_id} "
+                    f"task_id={task_id or ''} "
+                    f"error={exc}"
                 )
 
                 if task_id is not None:
@@ -169,10 +221,12 @@ class DataWorker:
                             worker_id=self.worker_id,
                             reason=str(exc),
                         )
-                    except Exception:
+                    except Exception as report_exc:
                         LOGGER.exception(
-                            "worker_id=%s failed to report task failure",
-                            self.worker_id,
+                            f"Failed to report materialization task failure "
+                            f"worker_id={self.worker_id} "
+                            f"task_id={task_id} "
+                            f"error={report_exc}"
                         )
 
                 time.sleep(self.poll_interval_seconds)
