@@ -53,11 +53,11 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument("--default-lookahead", type=int, default=16)
-    parser.add_argument("--num-dataset-samples", type=int, default=256)
-    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--num-dataset-samples", type=int, default=10)
+    parser.add_argument("--batch-size", type=int, default=5)
     parser.add_argument("--shuffle-dataset", action="store_true", default=False)
 
-    parser.add_argument("--max-batches", type=int, default=10)
+    parser.add_argument("--max-batches", type=int, default=50)
 
     parser.add_argument("--candidate-window-size", type=int, default=8)
     parser.add_argument("--reuse-threshold", type=float, default=1.0)
@@ -383,6 +383,9 @@ def main() -> None:
                 max_batches=args.max_batches,
                 run_id=run_id,
             )
+        
+        #sort mettic rows by timestamp
+        metrics_rows.sort(key=lambda row: row["timestamp_unix"])
 
         write_csv(results_root / "metrics.csv", metrics_rows)
         write_csv(results_root / "summary.csv", summary_rows)

@@ -137,7 +137,7 @@ def main() -> None:
         result = client.run(max_batches=args.max_batches)
 
         write_csv(
-            results_root / "synthetic_metrics.csv",
+            results_root / "metrics.csv",
             result.metrics,
         )
 
