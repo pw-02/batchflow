@@ -1,0 +1,30 @@
+boto3
+grpcio
+grpcio-tools
+pytest
+torch==2.6.0
+pillow
+psutil
+nvidia-ml-py
+torchvision==0.21.0
+tqdm
+# pynvml
+# awscli
+# hydra-core
+# numpy
+# redis
+# torch
+# lightning
+# zmq
+# tornado
+# lz4
+# psutil
+# torchmultimodal-nightly
+# transformers
+# dacite
+# pandas
+# timm
+# heapdict
+# ruamel_yaml==0.17.21
+# opencv-python==4.6.0.66
+# torchtext
