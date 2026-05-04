@@ -1,299 +1,141 @@
 # BatchFlow
 
-BatchFlow is a distributed data-loading and batch orchestration system for machine learning training pipelines.  
-It decouples data preparation from training, enabling scalable, on-demand batch generation, reuse of data across jobs, and efficient delivery of batches to training processes (referred to as *trainers*).
+BatchFlow is a distributed data-loading and batch orchestration system for machine learning training pipelines.
+
+It decouples data preparation from training so batches can be planned, materialized, reused, and delivered to training jobs on demand.
 
 ---
 
-## 🏗️ Deployment Modes (Overview)
+## 🏗️ Deployment Modes
 
-BatchFlow supports multiple deployment configurations depending on your setup.
+### Colocated / Single-Node
 
-### Collocated (Single-Node)
+Coordinator, workers, and training jobs run on the same machine.
 
-- Coordinator, workers, and trainers run on the same machine  
-- Used in:
-  - Quick Start examples  
-  - Local experiments  
+This is the main mode used by the quick start examples below. The synthetic examples run entirely in memory and do not require S3 or any external dataset. The PyTorch S3 example requires access to an S3 bucket containing a dataset.
 
-This is the simplest setup and requires no additional infrastructure when using the local synthetic dataset. For real workloads, access to a dataset in Amazon S3 is required. See `datasets/prepare_datasets.md` for instructions on preparing and uploading datasets (ImageNet, Open Images, COCO).
+See `datasets/prepare_datasets.md` for instructions on preparing and uploading datasets (ImageNet, Open Images, COCO) to S3.
 
----
+### Disaggregated / Multi-Node
 
-### Disaggregated (Multi-Node)
+Coordinator, workers, and training jobs can run on different machines.
 
-- Coordinator, workers, and trainers run on different machines  
-- Workers can be scaled independently  
-- Trainers connect to a remote coordinator  
----
-
-> 📌 **Note:**  
-> The examples below use the **collocated (single-node)** setup for simplicity.
-
-<!-- > This README focuses on local (collocated) execution.  
-> Distributed deployment configurations will be documented in a future section. -->
----
-
-## 🚀 Quick Start
-
-The examples below run BatchFlow end-to-end on a single machine, including:
-
-- a **coordinator**
-- one or more **workers**
-- one or more **trainers**
-
-These are intended to quickly validate your setup and syntheticnstrate the system.
+This is intended for larger deployments where workers can be scaled independently from the training jobs.
 
 ---
 
-### 1. Run with Local synthetic Dataset
+## Quick Start
 
-    python batchflow/dev/run_pytorch_training_synthetic_local.py
+The examples below run BatchFlow and assioated jobs end-to-end on a single machine.
 
-**What this does:**
+### 1. Run Synthetic Jobs
 
-- Uses a synthetic dataset (`memory://synthetic`)  
-- Starts:
-  - 1 coordinator  
-  - 2 workers  
-  - 1 trainer  
-- Runs a small end-to-end PyTorch training loop  
+    python -m batchflow.dev.run_local_multi_synthetic_jobs
 
----
+This starts a local coordinator and one or more workers, registers an in-memory synthetic dataset, and runs lightweight synthetic jobs against it.
 
-### 2. Run with S3 Dataset
+To run a single job:
 
-    python batchflow/dev/run_pytorch_training_synthetic_s3.py \
-      --prefix-uri s3://your-bucket/path
+    python -m batchflow.dev.run_local_multi_synthetic_jobs \
+      --num-jobs 1
 
-**What this does:**
+To run multiple jobs with more workers:
 
-- Builds a dataset manifest from the specified S3 prefix  
-- Workers fetch, decode, and process images in parallel  
-- Batches are materialized and served to the trainer  
-
-> 📦 **Dataset setup:**  
-> See `datasets/prepare_datasets.md` for instructions on preparing and uploading datasets (ImageNet, Open Images, COCO) to S3.
-
----
-
-### 3. Run Multiple Trainers
-
-    python batchflow/dev/run_pytorch_training_synthetic_local.py \
-      --num-trainers 2 \
+    python -m batchflow.dev.run_local_multi_synthetic_jobs \
+      --num-jobs 4 \
       --num-workers 2
 
-**What this does:**
-
-- Launches multiple training jobs concurrently  
-- Workers process and share batches across trainers  
-- syntheticnstrates batch reuse and scheduler behavior under contention  
 ---
 
-### 4. Outputs
+### 2. Run PyTorch Training Jobs with an S3 Dataset
 
-Quick start synthetics write per-trainer CSV metrics to `synthetic_results/`.
+    python -m batchflow.dev.run_pytorch_training_job_s3 \
+      --prefix-uri s3://your-bucket/path \
+      --dataset-id your-dataset
 
-For example:
+This starts a local coordinator and one or more workers, registers an S3 image-folder dataset, and runs one or more PyTorch training jobs using the BatchFlow `IterableDataset` integration.
 
-    synthetic_results/
-      synthetic_dataset_metrics_<run_id>/trainer-0
----
+To run multiple training jobs with more workers:
 
-## 🧪 Running Experiments
-
-For real workloads, use the experiment runner.
+    python -m batchflow.dev.run_pytorch_training_job_s3 \
+      --prefix-uri s3://cifar10-bf \
+      --dataset-id cifar10 \
+      --num-jobs 2 \
+      --num-workers 2
 
 ---
 
-## 📦 Experiment Structure
-
-Each experiment is defined by two components:
-
-- **System** — which backend to use  
-  - `batchflow` (distributed pipeline)  
-  - `pytorch` (baseline DataLoader)  
-
-- **Workload** — what to run  
-  - dataset, model, and training configuration  
-  - data-loading behavior (e.g., workers, prefetching)  
-
----
-
-## ▶️ Running a Multi-Job Experiment
-
-### 1. Start BatchFlow
-
-BatchFlow must be running before launching experiments.
+<!-- ### 3. Start Only the BatchFlow Services
 
     python -m batchflow.deployment.launch_batchflow
 
-By default, this uses the configuration in `batchflow/config/config.yaml`.
+This starts the coordinator and workers from the default config:
+
+    batchflow/config/config.yaml
+
+Use this when you want to keep BatchFlow running separately and connect clients or training jobs to it.
+
+--- -->
+
+### 3. Outputs
+
+Quick start scripts write results under `results/`.
+
+Synthetic jobs:
+
+    results/synthetic_runs/local_synthetic_jobs_<run_id>/
+    ├── metrics.csv
+    ├── summary.csv
+    └── runtime/
+
+PyTorch S3 training:
+
+    results/pytorch_s3_runs/pytorch_s3_training_<run_id>/
+    ├── metrics_training-job-0.csv
+    └── runtime/
 
 ---
+## 🧪 Running BatchFlow as a Service
 
-### 2. Configure BatchFlow (optional)
+The quick start commands are self-contained: they start the coordinator, start workers, run a small workload, and then shut everything down.
 
-BatchFlow is configured via `batchflow/config/config.yaml`.
+For longer-running experiments, start BatchFlow as a service first. Then, run experiments separately and configure them to use that service.
+### 1. Start BatchFlow
 
----
+    python -m batchflow.deployment.launch_batchflow
 
-#### Minimal Example
+By default, this uses:
 
-    deployment:
-      mode: local
+    batchflow/config/config.yaml
 
-      coordinator:
-        host: 127.0.0.1
-        port: 50051
+### 2. Run an Experiment
 
-      worker_nodes:
-        - name: local
-          host: 127.0.0.1
-          worker_count: 2
-          worker_port_start: 6000
-          cache_dir: ./tmp/batchflow_cache
+Experiments are configured with Hydra. Each run selects a system and a workload:
 
----
+    experiments/config/system/
+    ├── batchflow.yaml
+    └── pytorch.yaml
 
-#### Key Components
+    experiments/config/workload/
+    ├── imagenet_1j_resnet18.yaml
+    └── imagenet_4j_mixed.yaml
 
-**Coordinator**
-- `host`, `port` — the central service that trainers connect to  
-- Responsible for scheduling and coordinating batch delivery  
-
-**Workers**
-- `worker_count` — number of worker processes (parallel data loaders)  
-- `cache_dir` — local directory where processed batches are stored  
-- `worker_port_start` — starting port for worker fetch servers (used internally to serve batches to trainers)  
-
-Workers are responsible for:
-- reading data (e.g. from S3)  
-- decoding and transforming samples  
-- materializing batches and serving them to trainers  
-
----
-
-#### Running with Custom Config
-
-Override configuration via CLI:
-
-    python -m batchflow.deployment.launch_batchflow \
-      deployment.worker_nodes[0].worker_count=4 \
-      deployment.coordinator.port=60051
-
----
-
-### 3. Run the workload
-
-#### BatchFlow (recommended)
+RRun a BatchFlow experiment:
 
     python -m experiments.run_experiment \
       system=batchflow \
-      workload=multi_job_imagenet_4_models
+      workload=imagenet_4j_mixed
 
-This runs multiple training jobs concurrently against BatchFlow, simulating a multi-tenant training environment.
-
-**What to observe:**
-
-- batch reuse across jobs  
-- scheduler behavior under contention  
-- overall data throughput vs baseline  
-
----
-
-#### (Optional) PyTorch baseline
+Run the PyTorch baseline:
 
     python -m experiments.run_experiment \
       system=pytorch \
-      workload=multi_job_imagenet_4_models
+      workload=imagenet_4j_mixed
 
----
+### 3. Outputs
 
-## ⚙️ Example Workload
-
-    name: multi_job_imagenet_4_models
-    results_dir: results
-
-    job_defaults:
-      dataset_name: imagenet1k-sdl
-      dataset_version: v1
-      dataset_uri: s3://imagenet1k-sdl
-      split: train
-      region_name: us-west-2
-      batch_size: 128
-      num_steps: 200
-      warmup_steps: 10
-      learning_rate: 0.001
-      shuffle: true
-      drop_last: false
-      device: auto
-      use_amp: null
-
-    jobs:
-      - name: resnet18
-        model_name: resnet18
-        transform_name: imagenet_train
-        seed: 123
-
-      - name: mobilenet_v3_small
-        model_name: mobilenet_v3_small
-        transform_name: imagenet_train
-        seed: 124
-
-      - name: resnet50
-        model_name: resnet50
-        transform_name: imagenet_train
-        seed: 125
-
-      - name: vgg16
-        model_name: vgg16
-        transform_name: imagenet_train
-        seed: 126
-
-All jobs run **concurrently**, simulating a multi-tenant training environment.
-
----
-
-## 📊 Outputs
-
-Results are written to:
+Experiment results are written under:
 
     exp_results/<workload_name>/<run_id>/
 
-Each run includes:
-
-- per-step metrics (`*.csv`)  
-- aggregated summaries  
-- resolved configuration (`config.yaml`)  
-
----
-
-## 🔄 Overriding Configuration
-
-    python -m experiments.run_experiment \
-      system=batchflow \
-      workload=multi_job_imagenet_4_models \
-      workload.pytorch.num_workers=0 \
-      workload.batchflow_client.prefetch_batches=8
-
----
-
-## 📈 Expected Behavior
-
-Under multi-job workloads, BatchFlow is designed to:
-
-- improve data throughput compared to PyTorch DataLoader  
-- reduce redundant data loading via batch reuse  
-- maintain higher utilization under contention  
-
----
-
-## 🧠 Notes
-
-- BatchFlow must be running before experiments  
-- PyTorch runs do not require external services  
-- Workloads define experiment behavior  
-- Systems define execution backends  
-
----
+Each run includes metrics, summaries, and the resolved configuration.
