@@ -10,7 +10,7 @@ from batchflow.common.core import (
     CacheEntry,
     CacheStatus,
     Dataset,
-    DeliveryMode,
+    BatchHandleStatus,
     Job,
     JobProgress,
     JobStatus,
@@ -56,9 +56,13 @@ class MaterializeBatchTaskState:
 class JobMetrics:
     get_next_batch_calls: int = 0
     pending_batch_requests: int = 0
-    cache_hits: int = 0
-    worker_hits: int = 0
+    ready_responses: int = 0
     pending_responses: int = 0
+    failed_responses: int = 0
+    cache_hits: int = 0
+    cache_misses: int = 0
+    cache_in_flight: int = 0
+    cache_failures: int = 0
     materializations: int = 0
     last_commit_at_ms: int | None = None
 
@@ -181,7 +185,11 @@ class CoordinatorStore:
             metrics.get_next_batch_calls += 1
             metrics.pending_batch_requests += 1
 
-    def note_batch_handle_served(self, job_id: str, mode: DeliveryMode) -> None:
+    def note_batch_handle_served(
+        self,
+        job_id: str,
+        handle: BatchHandle,
+    ) -> None:
         with self._lock:
             metrics = self.get_job_metrics(job_id)
             metrics.pending_batch_requests = max(
@@ -189,12 +197,23 @@ class CoordinatorStore:
                 metrics.pending_batch_requests - 1,
             )
 
-            if mode == DeliveryMode.CACHE:
-                metrics.cache_hits += 1
-            elif mode == DeliveryMode.WORKER:
-                metrics.worker_hits += 1
-            elif mode == DeliveryMode.PENDING:
+            if handle.status == BatchHandleStatus.READY:
+                metrics.ready_responses += 1
+            elif handle.status == BatchHandleStatus.PENDING:
                 metrics.pending_responses += 1
+            elif handle.status == BatchHandleStatus.FAILED:
+                metrics.failed_responses += 1
+
+            cache_result = str(handle.metadata.get("cache_result", ""))
+
+            if cache_result == "hit":
+                metrics.cache_hits += 1
+            elif cache_result == "miss":
+                metrics.cache_misses += 1
+            elif cache_result == "in_flight":
+                metrics.cache_in_flight += 1
+            elif cache_result == "failed":
+                metrics.cache_failures += 1
 
     def note_materialization_completed(self, job_id: str) -> None:
         with self._lock:

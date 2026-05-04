@@ -33,20 +33,19 @@ enum StorageClass {
   STORAGE_CLASS_TRANSIENT = 2;
 }
 
-enum DeliveryMode {
-  DELIVERY_MODE_UNSPECIFIED = 0;
-  DELIVERY_MODE_CACHE = 1;
-  DELIVERY_MODE_WORKER = 2;
-  DELIVERY_MODE_PENDING = 3;
-  DELIVERY_MODE_FAILED = 4;
-}
-
 enum JobStatus {
   JOB_STATUS_UNSPECIFIED = 0;
   JOB_STATUS_ACTIVE = 1;
   JOB_STATUS_COMPLETED = 2;
   JOB_STATUS_CANCELLED = 3;
   JOB_STATUS_FAILED = 4;
+}
+
+enum BatchHandleStatus {
+  BATCH_HANDLE_STATUS_UNSPECIFIED = 0;
+  BATCH_HANDLE_STATUS_PENDING = 1;
+  BATCH_HANDLE_STATUS_READY = 2;
+  BATCH_HANDLE_STATUS_FAILED = 3;
 }
 
 message Sample {
@@ -69,6 +68,9 @@ message Dataset {
 
   string transform_name = 7;
   repeated KeyValue metadata = 8;
+
+  string payload_format = 9;
+  string dataset_format = 10;
 }
 
 message RegisterDatasetRequest {
@@ -110,10 +112,19 @@ message GetNextBatchRequest {
 message BatchHandle {
   string batch_id = 1;
   string cache_key = 2;
-  DeliveryMode delivery_mode = 3;
-  string location = 4;
-  int64 expires_at_ms = 5;
-  repeated KeyValue metadata = 6;
+  BatchHandleStatus status = 3;
+
+  string fetch_host = 4;
+  int32 fetch_port = 5;
+  string fetch_key = 6;
+
+  string payload_format = 7;
+  string dataset_format = 8;
+
+  string location = 9;
+  int64 expires_at_ms = 10;
+
+  repeated KeyValue metadata = 11;
 }
 
 message GetNextBatchResponse {
@@ -183,7 +194,6 @@ message Batch {
   repeated KeyValue metadata = 9;
 }
 
-
 message MaterializeBatchTask {
   string task_id = 1;
   Batch batch = 2;
@@ -193,7 +203,11 @@ message MaterializeBatchTask {
   int64 created_at_ms = 6;
   int64 not_before_ms = 7;
   repeated KeyValue metadata = 8;
+
+  string payload_format = 9;
+  string dataset_format = 10;
 }
+
 message PollMaterializeBatchTaskRequest {
   string worker_id = 1;
 }

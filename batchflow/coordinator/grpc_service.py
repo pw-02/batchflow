@@ -79,13 +79,16 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
                 runtime_feedback=runtime_feedback,
             )
 
+            metadata = result.metadata or {}
+            done = bool(metadata.get("done", False))
+
             return batchflow_pb2.GetNextBatchResponse(
                 batch_handle=batch_handle_to_proto(result.batch_handle),
                 epoch=result.epoch,
                 batch_index=result.batch_index or 0,
                 has_batch_index=result.batch_index is not None,
-                done=bool(result.metadata.get("done", False)) if result.metadata else False,
-                metadata=dict_to_kv_list(result.metadata or {}),
+                done=done,
+                metadata=dict_to_kv_list(metadata),
             )
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))

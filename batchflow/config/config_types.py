@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import socket
 from dataclasses import dataclass, field
 from typing import TypeVar
 
@@ -9,15 +8,19 @@ from omegaconf import DictConfig, OmegaConf
 
 T = TypeVar("T")
 
+
 @dataclass
 class SchedulerConfig:
     candidate_window_size: int = 8
 
-    job_urgency_weight: float = 8.0 #which job?
-    batch_proximity_weight: float = 4.0 #which batch within that job?
+    # Which job should be prioritized?
+    job_urgency_weight: float = 8.0
+
+    # Which batch within that job should be prioritized?
+    batch_proximity_weight: float = 4.0
+
     reuse_weight: float = 3.0
     materialization_cost_weight: float = 1.0
-    # batch_size_penalty_weight: float = 1.0
     ready_cache_bonus: float = 100.0
 
     reuse_threshold: float = 1.5
@@ -43,15 +46,19 @@ class CoordinatorConfig:
 
 @dataclass
 class DatasetConfig:
-    dataset_id: str
-    prefix_uri: str
-    split: str
-    transform_name: str
-    num_samples: int = 0 #used for synthetic manifest generation, not required for real datasets
+    dataset_id: str = "synthetic-dataset"
+    prefix_uri: str = "memory://synthetic"
+    split: str = "train"
+    transform_name: str | None = None
+
+    # Used for synthetic dataset generation. Not required for real datasets.
+    num_samples: int = 0
+
     batch_size: int = 64
     drop_last: bool = False
     shuffle: bool = True
     seed: int = 123
+
 
 @dataclass
 class WorkerConfig:
@@ -60,6 +67,7 @@ class WorkerConfig:
     hostname: str = "127.0.0.1"
     fetch_host: str = "127.0.0.1"
     fetch_port: int = 0
+
     poll_interval_seconds: float = 0.02
     heartbeat_interval_seconds: float = 2.0
     s3_fetch_threads: int = 4
@@ -75,16 +83,16 @@ class WorkerHostConfig:
     worker_port_start: int = 60061
     cache_dir: str = "worker_cache"
     worker_config: WorkerConfig = field(default_factory=WorkerConfig)
+
     def worker_port(self, worker_index: int) -> int:
         return self.worker_port_start + worker_index
+
 
 @dataclass
 class DeploymentConfig:
     mode: str = "co-located"
-
     coordinator: CoordinatorConfig = field(default_factory=CoordinatorConfig)
     worker_hosts: list[WorkerHostConfig] = field(default_factory=list)
-    # dataset: DatasetConfig = field(default_factory=DatasetConfig)
 
     startup_timeout_seconds: float = 30.0
     shutdown_timeout_seconds: float = 10.0
@@ -100,12 +108,12 @@ def merge_dataclass(cls: type[T], cfg: DictConfig | dict) -> T:
     )
 
 
-
 def parse_deployment_config(cfg: DictConfig) -> DeploymentConfig:
-    return merge_dataclass(DeploymentConfig, cfg)
+    return merge_dataclass(DeploymentConfig, cfg.deployment)
+
 
 def parse_dataset_config(cfg: DictConfig) -> DatasetConfig:
-    return merge_dataclass(DatasetConfig, cfg)
+    return merge_dataclass(DatasetConfig, cfg.dataset)
 
 
 def make_worker_config(

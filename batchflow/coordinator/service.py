@@ -7,10 +7,10 @@ from typing import Any
 
 from batchflow.common.core import (
     BatchHandle,
+    BatchHandleStatus,
     CacheEntry,
     CacheStatus,
     Dataset,
-    DeliveryMode,
     Job,
     JobStatus,
     MaterializeBatchTaskStatus,
@@ -138,15 +138,22 @@ class CoordinatorService:
         job = self.store.get_job(job_id)
         self.store.note_get_next_batch_call(job_id)
 
+        dataset = self.store.get_dataset(job.dataset_id)
+
         if job.status != JobStatus.ACTIVE:
+            handle = BatchHandle(
+                batch_id="",
+                cache_key="",
+                status=BatchHandleStatus.FAILED,
+                payload_format=dataset.payload_format,
+                dataset_format=dataset.dataset_format,
+                metadata={
+                    "reason": f"job is not active: {job.status.value}",
+                },
+            )
+
             return GetNextBatchResult(
-                batch_handle=BatchHandle(
-                    batch_id="",
-                    cache_key="",
-                    delivery_mode=DeliveryMode.FAILED,
-                    location="",
-                    metadata={"reason": f"job is not active: {job.status.value}"},
-                ),
+                batch_handle=handle,
                 epoch=job.progress.epoch,
                 batch_index=None,
                 metadata={"done": True},
@@ -167,22 +174,26 @@ class CoordinatorService:
             )
 
         if batch is None:
+            handle = BatchHandle(
+                batch_id="",
+                cache_key="",
+                status=BatchHandleStatus.FAILED,
+                payload_format=dataset.payload_format,
+                dataset_format=dataset.dataset_format,
+                metadata={
+                    "reason": "no planned batch available",
+                },
+            )
+
             return GetNextBatchResult(
-                batch_handle=BatchHandle(
-                    batch_id="",
-                    cache_key="",
-                    delivery_mode=DeliveryMode.FAILED,
-                    location="",
-                    metadata={"reason": "no planned batch available"},
-                ),
+                batch_handle=handle,
                 epoch=job.progress.epoch,
                 batch_index=None,
                 metadata={"done": True},
             )
 
         handle = self.scheduler.resolve_batch_handle(batch, self.store)
-        self.store.note_batch_handle_served(job_id, handle.delivery_mode)
-
+        self.store.note_batch_handle_served(job_id, handle)
         self._wake_event.set()
 
         return GetNextBatchResult(
@@ -215,7 +226,6 @@ class CoordinatorService:
         )
 
         dataset = self.store.get_dataset(job.dataset_id)
-
         total_batches = dataset.batches_per_epoch
 
         if job.progress.next_batch_index >= total_batches:
@@ -327,6 +337,7 @@ class CoordinatorService:
         handle = self.scheduler.build_ready_handle(
             batch=batch,
             entry=entry,
+            store=self.store,
         )
 
         task_state = self.store.complete_task(

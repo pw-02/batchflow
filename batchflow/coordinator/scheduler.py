@@ -5,9 +5,9 @@ from dataclasses import replace
 from batchflow.common.core import (
     Batch,
     BatchHandle,
+    BatchHandleStatus,
     CacheEntry,
     CacheStatus,
-    DeliveryMode,
     Job,
     MaterializeBatchTask,
     MaterializeBatchTaskStatus,
@@ -15,6 +15,7 @@ from batchflow.common.core import (
     make_id,
     now_ms,
 )
+from batchflow.common.payload_formats import PayloadFormat
 from batchflow.config.config_types import SchedulerConfig
 from batchflow.coordinator.store import CoordinatorStore, MaterializeBatchTaskState
 
@@ -23,6 +24,14 @@ CACHE_RESULT_HIT = "hit"
 CACHE_RESULT_IN_FLIGHT = "in_flight"
 CACHE_RESULT_MISS = "miss"
 CACHE_RESULT_FAILED = "failed"
+
+_HANDLE_FIELD_METADATA_KEYS = {
+    "fetch_host",
+    "fetch_port",
+    "fetch_key",
+    "payload_format",
+    "dataset_format",
+}
 
 
 class BatchflowScheduler:
@@ -139,7 +148,6 @@ class BatchflowScheduler:
         if handle is not None:
             return self._with_cache_result(
                 handle,
-                delivery_mode=DeliveryMode.CACHE,
                 cache_result=CACHE_RESULT_HIT,
             )
 
@@ -150,14 +158,12 @@ class BatchflowScheduler:
                 MaterializeBatchTaskStatus.PENDING,
                 MaterializeBatchTaskStatus.RUNNING,
             ):
-                return BatchHandle(
-                    batch_id=batch.batch_id,
-                    cache_key=batch.cache_key,
-                    delivery_mode=DeliveryMode.PENDING,
-                    location="",
+                return self._pending_handle(
+                    batch,
+                    store=store,
+                    cache_result=CACHE_RESULT_IN_FLIGHT,
                     metadata={
                         "task_id": task_state.task.task_id,
-                        "cache_result": CACHE_RESULT_IN_FLIGHT,
                     },
                 )
 
@@ -165,46 +171,38 @@ class BatchflowScheduler:
                 MaterializeBatchTaskStatus.FAILED,
                 MaterializeBatchTaskStatus.CANCELLED,
             ):
-                return BatchHandle(
-                    batch_id=batch.batch_id,
-                    cache_key=batch.cache_key,
-                    delivery_mode=DeliveryMode.FAILED,
-                    location="",
+                return self._failed_handle(
+                    batch,
+                    store=store,
+                    cache_result=CACHE_RESULT_FAILED,
+                    reason=(
+                        task_state.failure_reason
+                        or f"task status={task_state.status.value}"
+                    ),
                     metadata={
                         "task_id": task_state.task.task_id,
-                        "cache_result": CACHE_RESULT_FAILED,
-                        "reason": task_state.failure_reason
-                        or f"task status={task_state.status.value}",
                     },
                 )
 
         entry = store.get_cache_entry(batch.cache_key)
 
         if entry is not None and entry.status == CacheStatus.FAILED:
-            return BatchHandle(
-                batch_id=batch.batch_id,
-                cache_key=batch.cache_key,
-                delivery_mode=DeliveryMode.FAILED,
-                location="",
-                metadata={
-                    "cache_result": CACHE_RESULT_FAILED,
-                    "reason": str(
-                        entry.metadata.get(
-                            "failure_reason",
-                            "cache entry failed",
-                        )
-                    ),
-                },
+            return self._failed_handle(
+                batch,
+                store=store,
+                cache_result=CACHE_RESULT_FAILED,
+                reason=str(
+                    entry.metadata.get(
+                        "failure_reason",
+                        "cache entry failed",
+                    )
+                ),
             )
 
-        return BatchHandle(
-            batch_id=batch.batch_id,
-            cache_key=batch.cache_key,
-            delivery_mode=DeliveryMode.PENDING,
-            location="",
-            metadata={
-                "cache_result": CACHE_RESULT_MISS,
-            },
+        return self._pending_handle(
+            batch,
+            store=store,
+            cache_result=CACHE_RESULT_MISS,
         )
 
     def should_materialize(
@@ -245,6 +243,7 @@ class BatchflowScheduler:
     ) -> MaterializeBatchTask:
         priority = self.score_batch(batch, job=job, store=store)
         storage_class = self.choose_storage_class(batch, store)
+        dataset = store.get_dataset(batch.dataset_id)
 
         return MaterializeBatchTask(
             task_id=make_id("task"),
@@ -252,6 +251,8 @@ class BatchflowScheduler:
             job_id=job.job_id,
             priority=priority,
             storage_class=storage_class,
+            payload_format=dataset.payload_format,
+            dataset_format=dataset.dataset_format,
             created_at_ms=now_ms(),
             metadata={},
         )
@@ -305,30 +306,97 @@ class BatchflowScheduler:
         *,
         batch: Batch,
         entry: CacheEntry,
+        store: CoordinatorStore,
     ) -> BatchHandle:
+        dataset = store.get_dataset(batch.dataset_id)
+
         metadata = {
+            "cache_result": CACHE_RESULT_HIT,
             "worker_id": entry.worker_id or "",
             "storage_class": entry.storage_class.value,
-            # This handle is now available in the coordinator cache index.
-            # Per-request cache_result is still set in resolve_batch_handle().
-            "cache_result": CACHE_RESULT_HIT,
         }
-        metadata.update({str(k): str(v) for k, v in entry.metadata.items()})
+
+        metadata.update(
+            {
+                str(key): str(value)
+                for key, value in entry.metadata.items()
+                if key not in _HANDLE_FIELD_METADATA_KEYS
+            }
+        )
+
+        payload_format = _payload_format_from_entry(
+            entry,
+            default=dataset.payload_format,
+        )
 
         return BatchHandle(
             batch_id=batch.batch_id,
             cache_key=entry.cache_key,
-            delivery_mode=DeliveryMode.CACHE,
+            status=BatchHandleStatus.READY,
+            fetch_host=str(entry.metadata.get("fetch_host", "")),
+            fetch_port=_int_metadata(entry.metadata, "fetch_port", default=0),
+            fetch_key=str(entry.metadata.get("fetch_key", batch.batch_id)),
+            payload_format=payload_format,
+            dataset_format=dataset.dataset_format,
             location=entry.location or "",
             expires_at_ms=entry.expires_at_ms,
             metadata=metadata,
+        )
+
+    def _pending_handle(
+        self,
+        batch: Batch,
+        *,
+        store: CoordinatorStore,
+        cache_result: str,
+        metadata: dict[str, str] | None = None,
+    ) -> BatchHandle:
+        dataset = store.get_dataset(batch.dataset_id)
+
+        handle_metadata = {
+            "cache_result": cache_result,
+        }
+        handle_metadata.update(metadata or {})
+
+        return BatchHandle(
+            batch_id=batch.batch_id,
+            cache_key=batch.cache_key,
+            status=BatchHandleStatus.PENDING,
+            payload_format=dataset.payload_format,
+            dataset_format=dataset.dataset_format,
+            metadata=handle_metadata,
+        )
+
+    def _failed_handle(
+        self,
+        batch: Batch,
+        *,
+        store: CoordinatorStore,
+        cache_result: str,
+        reason: str,
+        metadata: dict[str, str] | None = None,
+    ) -> BatchHandle:
+        dataset = store.get_dataset(batch.dataset_id)
+
+        handle_metadata = {
+            "cache_result": cache_result,
+            "reason": reason,
+        }
+        handle_metadata.update(metadata or {})
+
+        return BatchHandle(
+            batch_id=batch.batch_id,
+            cache_key=batch.cache_key,
+            status=BatchHandleStatus.FAILED,
+            payload_format=dataset.payload_format,
+            dataset_format=dataset.dataset_format,
+            metadata=handle_metadata,
         )
 
     def _with_cache_result(
         self,
         handle: BatchHandle,
         *,
-        delivery_mode: DeliveryMode,
         cache_result: str,
     ) -> BatchHandle:
         metadata = dict(handle.metadata or {})
@@ -336,6 +404,35 @@ class BatchflowScheduler:
 
         return replace(
             handle,
-            delivery_mode=delivery_mode,
             metadata=metadata,
         )
+
+
+def _payload_format_from_entry(
+    entry: CacheEntry,
+    *,
+    default: PayloadFormat,
+) -> PayloadFormat:
+    raw_value = entry.metadata.get("payload_format")
+
+    if raw_value is None or raw_value == "":
+        return default
+
+    if isinstance(raw_value, PayloadFormat):
+        return raw_value
+
+    return PayloadFormat(str(raw_value))
+
+
+def _int_metadata(
+    metadata: dict[str, object],
+    key: str,
+    *,
+    default: int,
+) -> int:
+    value = metadata.get(key)
+
+    if value is None or value == "":
+        return default
+
+    return int(value)

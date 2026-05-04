@@ -1,5 +1,6 @@
 """
 Synthetic batch client for local development.
+
 This client expects synthetic payloads encoded as PayloadFormat.JSON_RECORDS.
 It is intentionally not a PyTorch client.
 """
@@ -22,12 +23,6 @@ from batchflow.proto import batchflow_pb2
 
 
 LOGGER = logging.getLogger("batchflow.dev.synthetic_batch_client")
-
-
-READY_DELIVERY_MODES = (
-    batchflow_pb2.DELIVERY_MODE_CACHE,
-    batchflow_pb2.DELIVERY_MODE_WORKER,
-)
 
 
 @dataclass
@@ -86,10 +81,10 @@ class SyntheticBatchClient:
         self.job_id = resp.job_id
 
         LOGGER.info(
-            f"Synthetic batch client started "
-            f"job_id={resp.job_id} "
-            f"epoch={resp.epoch} "
-            f"next_batch_index={resp.next_batch_index}"
+            "Synthetic batch client started job_id=%s epoch=%s next_batch_index=%s",
+            resp.job_id,
+            resp.epoch,
+            resp.next_batch_index,
         )
 
     def stop(
@@ -156,11 +151,14 @@ class SyntheticBatchClient:
                 coordinator_cache_result = handle_metadata.get("cache_result", "")
 
                 if resp.done:
-                    LOGGER.info(f"Synthetic batch client finished job_id={self.job_id}")
+                    LOGGER.info(
+                        "Synthetic batch client finished job_id=%s",
+                        self.job_id,
+                    )
                     completed_normally = True
                     break
 
-                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
+                if handle.status == batchflow_pb2.BATCH_HANDLE_STATUS_PENDING:
                     pending_polls_before_batch += 1
 
                     if coordinator_cache_result == "miss":
@@ -171,15 +169,15 @@ class SyntheticBatchClient:
                     time.sleep(self.request_poll_interval_seconds)
                     continue
 
-                if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
+                if handle.status == batchflow_pb2.BATCH_HANDLE_STATUS_FAILED:
                     failed_polls_before_batch += 1
                     raise RuntimeError(
                         f"Coordinator returned failed batch handle: {handle}"
                     )
 
-                if handle.delivery_mode not in READY_DELIVERY_MODES:
+                if handle.status != batchflow_pb2.BATCH_HANDLE_STATUS_READY:
                     raise RuntimeError(
-                        f"Unexpected delivery mode={handle.delivery_mode}"
+                        f"Unexpected batch handle status={handle.status}"
                     )
 
                 batch_received_at = time.perf_counter()
@@ -187,7 +185,7 @@ class SyntheticBatchClient:
 
                 epoch = int(resp.epoch)
                 batch_index = resp.batch_index if resp.has_batch_index else -1
-                delivery_mode = _delivery_mode_name(handle.delivery_mode)
+                handle_status = _handle_status_name(handle.status)
 
                 fetched = self._fetch_batch_via_worker(handle)
 
@@ -241,9 +239,10 @@ class SyntheticBatchClient:
                         "batch_id": handle.batch_id,
                         "epoch": epoch,
                         "batch_index": batch_index,
-                        "delivery_mode": delivery_mode,
+                        "handle_status": handle_status,
                         "coordinator_cache_result": coordinator_cache_result,
                         "client_cache_result": client_cache_result,
+                        "dataset_format": handle.dataset_format,
                         "payload_format": fetched.payload_format,
                         "pending_polls_before_batch": pending_polls_before_batch,
                         "miss_polls_before_batch": miss_polls_before_batch,
@@ -274,8 +273,9 @@ class SyntheticBatchClient:
 
                 if max_batches is not None and batches_completed >= max_batches:
                     LOGGER.info(
-                        f"Synthetic batch client reached max_batches={max_batches} "
-                        f"job_id={self.job_id}"
+                        "Synthetic batch client reached max_batches=%s job_id=%s",
+                        max_batches,
+                        self.job_id,
                     )
                     completed_normally = True
                     break
@@ -317,29 +317,30 @@ class SyntheticBatchClient:
         self,
         handle: batchflow_pb2.BatchHandle,
     ) -> FetchedBatch:
-        metadata = _metadata_to_dict(handle.metadata)
+        if handle.status != batchflow_pb2.BATCH_HANDLE_STATUS_READY:
+            raise RuntimeError(f"batch handle is not ready: status={handle.status}")
 
-        host = metadata.get("fetch_host")
-        port = metadata.get("fetch_port")
-        key = metadata.get("fetch_key")
-        payload_format = metadata.get("payload_format", "")
-
-        if not host or not port or not key:
-            raise RuntimeError(f"Missing worker fetch metadata in handle: {metadata}")
-
-        if payload_format != PayloadFormat.JSON_RECORDS.value:
+        if handle.payload_format != PayloadFormat.JSON_RECORDS.value:
             raise RuntimeError(
                 f"SyntheticBatchClient expected payload_format="
-                f"{PayloadFormat.JSON_RECORDS.value}, got {payload_format!r}. "
+                f"{PayloadFormat.JSON_RECORDS.value}, got {handle.payload_format!r}. "
                 f"Use the PyTorch client for torch_batch payloads."
+            )
+
+        if not handle.fetch_host or handle.fetch_port <= 0 or not handle.fetch_key:
+            raise RuntimeError(
+                f"Missing fetch info in batch handle: "
+                f"fetch_host={handle.fetch_host!r} "
+                f"fetch_port={handle.fetch_port!r} "
+                f"fetch_key={handle.fetch_key!r}"
             )
 
         fetch_start = time.perf_counter()
 
         payload = self.worker_fetch_client.fetch_batch(
-            host=host,
-            port=int(port),
-            key=key,
+            host=handle.fetch_host,
+            port=int(handle.fetch_port),
+            key=handle.fetch_key,
             timeout_seconds=self.fetch_timeout_seconds,
         )
 
@@ -363,7 +364,7 @@ class SyntheticBatchClient:
             samples=samples,
             payload_bytes=len(payload),
             fetch_time_sec=fetch_time_sec,
-            payload_format=payload_format,
+            payload_format=handle.payload_format,
         )
 
 
@@ -371,12 +372,11 @@ def _metadata_to_dict(items) -> dict[str, str]:
     return {item.key: item.value for item in items}
 
 
-def _delivery_mode_name(value: int) -> str:
+def _handle_status_name(value: int) -> str:
     mapping = {
-        batchflow_pb2.DELIVERY_MODE_CACHE: "cache",
-        batchflow_pb2.DELIVERY_MODE_WORKER: "worker",
-        batchflow_pb2.DELIVERY_MODE_PENDING: "pending",
-        batchflow_pb2.DELIVERY_MODE_FAILED: "failed",
+        batchflow_pb2.BATCH_HANDLE_STATUS_PENDING: "pending",
+        batchflow_pb2.BATCH_HANDLE_STATUS_READY: "ready",
+        batchflow_pb2.BATCH_HANDLE_STATUS_FAILED: "failed",
     }
 
     return mapping.get(value, f"unknown({value})")
@@ -389,8 +389,8 @@ if __name__ == "__main__":
     result = client.run(max_batches=10)
 
     LOGGER.info(
-        f"Synthetic batch client result "
-        f"job_id={result.job_id} "
-        f"batches={result.batches_completed} "
-        f"samples={result.samples_completed}"
+        "Synthetic batch client result job_id=%s batches=%s samples=%s",
+        result.job_id,
+        result.batches_completed,
+        result.samples_completed,
     )

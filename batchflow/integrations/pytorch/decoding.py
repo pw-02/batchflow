@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import io
-import json
 from typing import Any
 
 import torch
+
+from batchflow.common.payload_formats import PayloadFormat
 
 
 def decode_payload(
@@ -12,99 +13,30 @@ def decode_payload(
     *,
     payload_format: str,
 ) -> dict[str, Any]:
-    if payload_format == "torch_image_batch_v1":
-        buffer = io.BytesIO(payload)
-        decoded = torch.load(buffer, map_location="cpu")
+    try:
+        fmt = PayloadFormat(payload_format)
+    except ValueError as exc:
+        raise ValueError(f"unknown payload_format={payload_format!r}") from exc
 
-        if not isinstance(decoded, dict):
-            raise TypeError(
-                f"expected torch payload to decode to dict, "
-                f"got {type(decoded).__name__}"
-            )
-
-        return decoded
-
-    if payload_format in {
-        "json_rows_v1",
-        "json_synthetic_batch_v1",
-        "existing_payload",
-    }:
-        rows = json.loads(payload.decode("utf-8"))
-
-        if not isinstance(rows, list):
-            raise TypeError(
-                f"expected JSON payload to decode to list, "
-                f"got {type(rows).__name__}"
-            )
-
-        return tensorize_rows(rows)
-
-    raise ValueError(f"unknown payload_format={payload_format}")
-
-
-def tensorize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    if not rows:
-        return {
-            "batch_size": 0,
-            "sample_id": [],
-        }
-
-    first = rows[0]
-
-    if "image" in first:
-        images = torch.tensor(
-            [row["image"] for row in rows],
-            dtype=torch.float32,
-        ) / 255.0
-
-        if images.ndim == 4:
-            images = images.permute(0, 3, 1, 2).contiguous()
-
-        labels = torch.tensor(
-            [int(row.get("label", 0)) for row in rows],
-            dtype=torch.long,
+    if fmt != PayloadFormat.TORCH_BATCH:
+        raise ValueError(
+            f"PyTorch integration expected payload_format="
+            f"{PayloadFormat.TORCH_BATCH.value!r}, got {payload_format!r}"
         )
 
-        return {
-            "image": images,
-            "label": labels,
-            "sample_id": [str(row.get("sample_id", "")) for row in rows],
-            "class_name": [str(row.get("class_name", "")) for row in rows],
-            "source_uri": [str(row.get("source_uri", "")) for row in rows],
-            "batch_size": int(images.shape[0]),
-        }
+    return decode_torch_batch(payload)
 
-    if "x" in first:
-        x = torch.tensor(
-            [int(row.get("x", 0)) for row in rows],
-            dtype=torch.long,
+
+def decode_torch_batch(payload: bytes) -> dict[str, Any]:
+    buffer = io.BytesIO(payload)
+    decoded = torch.load(buffer, map_location="cpu")
+
+    if not isinstance(decoded, dict):
+        raise TypeError(
+            f"expected torch batch payload to decode to dict, "
+            f"got {type(decoded).__name__}"
         )
-
-        output: dict[str, Any] = {
-            "x": x,
-            "sample_id": [str(row.get("sample_id", "")) for row in rows],
-            "batch_size": int(x.shape[0]),
-        }
-
-        if "x2" in first:
-            output["x2"] = torch.tensor(
-                [int(row.get("x2", 0)) for row in rows],
-                dtype=torch.long,
-            )
-
-        if "label" in first:
-            output["label"] = torch.tensor(
-                [int(row.get("label", 0)) for row in rows],
-                dtype=torch.long,
-            )
-
-        return output
-
-    return {
-        "rows": rows,
-        "sample_id": [str(row.get("sample_id", "")) for row in rows],
-        "batch_size": len(rows),
-    }
+    return decoded
 
 
 def pin_memory_batch(obj: Any) -> Any:

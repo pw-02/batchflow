@@ -22,7 +22,7 @@ from batchflow.config.config_types import (
 )
 from batchflow.coordinator.dataset_builder import (
     build_s3_imagefolder_dataset,
-    build_synthetic_dataset,
+    build_synthetic_json_dataset,
 )
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.service import CoordinatorService
@@ -35,12 +35,14 @@ LOGGER = logging.getLogger("batchflow.launch")
 def _log_level(level: str | int) -> int:
     if isinstance(level, int):
         return level
+
     return getattr(logging, level.upper(), logging.INFO)
 
 
 def _is_synthetic_memory_uri(prefix_uri: str) -> bool:
-    return prefix_uri == "memory://synthetic" or prefix_uri.startswith(
-        "memory://synthetic/"
+    return (
+        prefix_uri == "memory://synthetic"
+        or prefix_uri.startswith("memory://synthetic/")
     )
 
 
@@ -112,7 +114,7 @@ class ManagedProcessHandle:
     process: mp.Process
 
     def stop(self) -> None:
-        LOGGER.info(f"Stopping worker {self.name}")
+        LOGGER.info("Stopping worker %s", self.name)
 
         if self.process.is_alive():
             self.process.terminate()
@@ -120,12 +122,14 @@ class ManagedProcessHandle:
         self.process.join(timeout=5.0)
 
         if self.process.is_alive():
-            LOGGER.warning(f"Worker did not stop cleanly, killing {self.name}")
+            LOGGER.warning("Worker did not stop cleanly, killing %s", self.name)
             self.process.kill()
             self.process.join(timeout=5.0)
 
         LOGGER.info(
-            f"Worker stopped name={self.name} exitcode={self.process.exitcode}"
+            "Worker stopped name=%s exitcode=%s",
+            self.name,
+            self.process.exitcode,
         )
 
 
@@ -134,14 +138,14 @@ def build_registered_dataset_from_config(
 ) -> Dataset:
     prefix_uri = str(dataset_config.prefix_uri)
 
-    LOGGER.info(f"Preparing dataset {dataset_config.dataset_id}")
-    LOGGER.info(f"  source:     {prefix_uri}")
-    LOGGER.info(f"  split:      {dataset_config.split}")
-    LOGGER.info(f"  transform:  {dataset_config.transform_name}")
-    LOGGER.info(f"  batch size: {dataset_config.batch_size}")
-    LOGGER.info(f"  drop last:  {dataset_config.drop_last}")
-    LOGGER.info(f"  shuffle:    {dataset_config.shuffle}")
-    LOGGER.info(f"  seed:       {dataset_config.seed}")
+    LOGGER.info("Preparing dataset %s", dataset_config.dataset_id)
+    LOGGER.info("  source:     %s", prefix_uri)
+    LOGGER.info("  split:      %s", dataset_config.split)
+    LOGGER.info("  transform:  %s", dataset_config.transform_name)
+    LOGGER.info("  batch size: %s", dataset_config.batch_size)
+    LOGGER.info("  drop last:  %s", dataset_config.drop_last)
+    LOGGER.info("  shuffle:    %s", dataset_config.shuffle)
+    LOGGER.info("  seed:       %s", dataset_config.seed)
 
     if prefix_uri.startswith("s3://"):
         return build_s3_imagefolder_dataset(
@@ -157,7 +161,7 @@ def build_registered_dataset_from_config(
         )
 
     if _is_synthetic_memory_uri(prefix_uri):
-        return build_synthetic_dataset(
+        return build_synthetic_json_dataset(
             dataset_id=str(dataset_config.dataset_id),
             prefix_uri=prefix_uri,
             num_samples=dataset_config.num_samples,
@@ -176,10 +180,11 @@ def start_coordinator(
     dataset_config: DatasetConfig,
 ) -> LocalCoordinatorHandle:
     LOGGER.info("Starting coordinator")
-    LOGGER.info(f"  address:          {coordinator_config.addr}")
-    LOGGER.info(f"  grpc max workers: {coordinator_config.grpc_max_workers}")
+    LOGGER.info("  address:          %s", coordinator_config.addr)
+    LOGGER.info("  grpc max workers: %s", coordinator_config.grpc_max_workers)
     LOGGER.info(
-        f"  scheduler:        {coordinator_config.scheduler.scheduling_strategy}"
+        "  scheduler:        %s",
+        coordinator_config.scheduler.scheduling_strategy,
     )
 
     coordinator_service = CoordinatorService(config=coordinator_config)
@@ -188,9 +193,13 @@ def start_coordinator(
     coordinator_service.register_dataset(dataset)
 
     LOGGER.info(
-        f"Dataset ready id={dataset.dataset_id} "
-        f"samples={dataset.sample_count} "
-        f"batch_size={dataset.batch_size}"
+        "Dataset ready id=%s samples=%s batch_size=%s "
+        "dataset_format=%s payload_format=%s",
+        dataset.dataset_id,
+        dataset.sample_count,
+        dataset.batch_size,
+        dataset.dataset_format,
+        dataset.payload_format.value,
     )
 
     server = serve_grpc(
@@ -222,11 +231,13 @@ def worker_process_entry(
     logger = logging.getLogger("batchflow.worker_process")
 
     logger.info("Starting worker process")
-    logger.info(f"  worker_id:   {worker_config.worker_id}")
-    logger.info(f"  coordinator: {worker_config.coordinator_address}")
-    logger.info(f"  hostname:    {worker_config.hostname}")
+    logger.info("  worker_id:   %s", worker_config.worker_id)
+    logger.info("  coordinator: %s", worker_config.coordinator_address)
+    logger.info("  hostname:    %s", worker_config.hostname)
     logger.info(
-        f"  fetch_addr:  {worker_config.fetch_host}:{worker_config.fetch_port}"
+        "  fetch_addr:  %s:%s",
+        worker_config.fetch_host,
+        worker_config.fetch_port,
     )
 
     worker = DataWorker(
@@ -245,15 +256,18 @@ def worker_process_entry(
     try:
         worker.start()
 
-        logger.info(f"Worker ready worker_id={worker_config.worker_id}")
+        logger.info("Worker ready worker_id=%s", worker_config.worker_id)
 
         while True:
             time.sleep(3600)
 
     finally:
-        logger.info(f"Worker shutting down worker_id={worker_config.worker_id}")
+        logger.info("Worker shutting down worker_id=%s", worker_config.worker_id)
         worker.stop()
-        logger.info(f"Worker shutdown complete worker_id={worker_config.worker_id}")
+        logger.info(
+            "Worker shutdown complete worker_id=%s",
+            worker_config.worker_id,
+        )
 
 
 def launch_local_worker_process(
@@ -299,12 +313,12 @@ def launch_colocated_batchflow(
     time.sleep(1.0)
 
     worker_count = sum(host.worker_count for host in deployment_config.worker_hosts)
-    LOGGER.info(f"Starting {worker_count} worker(s)")
+    LOGGER.info("Starting %s worker(s)", worker_count)
 
     for worker_host in deployment_config.worker_hosts:
-        LOGGER.info(f"Worker host {worker_host.id}")
-        LOGGER.info(f"  hostname:    {worker_host.hostname}")
-        LOGGER.info(f"  num workers: {worker_host.worker_count}")
+        LOGGER.info("Worker host %s", worker_host.id)
+        LOGGER.info("  hostname:    %s", worker_host.hostname)
+        LOGGER.info("  num workers: %s", worker_host.worker_count)
 
         for worker_index in range(worker_host.worker_count):
             worker_config = WorkerConfig(
@@ -313,8 +327,12 @@ def launch_colocated_batchflow(
                 hostname=worker_host.hostname,
                 fetch_host=worker_host.hostname,
                 fetch_port=worker_host.worker_port(worker_index),
-                poll_interval_seconds=worker_host.worker_config.poll_interval_seconds,
-                heartbeat_interval_seconds=worker_host.worker_config.heartbeat_interval_seconds,
+                poll_interval_seconds=(
+                    worker_host.worker_config.poll_interval_seconds
+                ),
+                heartbeat_interval_seconds=(
+                    worker_host.worker_config.heartbeat_interval_seconds
+                ),
                 s3_fetch_threads=worker_host.worker_config.s3_fetch_threads,
                 decode_threads=worker_host.worker_config.decode_threads,
                 transient_ttl=worker_host.worker_config.transient_ttl,
@@ -337,6 +355,64 @@ def stop_all(handles: list[RuntimeHandle]) -> None:
         try:
             handle.stop()
         except Exception:
-            LOGGER.exception(f"Failed to stop runtime handle {handle}")
+            LOGGER.exception("Failed to stop runtime handle %s", handle)
 
     LOGGER.info("BatchFlow stopped")
+
+def _install_signal_handlers(handles: list[RuntimeHandle]) -> None:
+    def _handle_signal(signum, frame) -> None:
+        LOGGER.info("Received signal=%s, stopping BatchFlow", signum)
+        stop_all(handles)
+        raise SystemExit(128 + int(signum))
+
+    signal.signal(signal.SIGINT, _handle_signal)
+    signal.signal(signal.SIGTERM, _handle_signal)
+
+
+@hydra.main(
+    version_base=None,
+    config_path="../config",
+    config_name="config",
+)
+def main(cfg: DictConfig) -> None:
+    run_dir_value = (
+        cfg.get("run_dir", None)
+        or cfg.get("runtime_dir", None)
+        or "logs/batchflow"
+    )
+
+    log_level = cfg.get("logging", {}).get("level", "INFO")
+
+    run_dir = setup_logging(
+        base_dir=run_dir_value,
+        level=log_level,
+    )
+
+    LOGGER.info("Loaded config:\n%s", OmegaConf.to_yaml(cfg, resolve=True))
+
+    deployment_config = parse_deployment_config(cfg)
+    dataset_config = parse_dataset_config(cfg)
+
+    handles: list[RuntimeHandle] = []
+
+    try:
+        handles = launch_colocated_batchflow(
+            deployment_config=deployment_config,
+            dataset_config=dataset_config,
+            run_dir=run_dir,
+            log_level=log_level,
+        )
+
+        _install_signal_handlers(handles)
+
+        LOGGER.info("BatchFlow deployment running")
+
+        while True:
+            time.sleep(3600)
+
+    finally:
+        stop_all(handles)
+
+
+if __name__ == "__main__":
+    main()

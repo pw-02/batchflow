@@ -8,6 +8,9 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any, Iterable
 
+from batchflow.common.payload_formats import PayloadFormat
+from batchflow.common.enums import StrEnum
+
 
 def now_ms() -> int:
     return int(time.time() * 1000)
@@ -42,11 +45,6 @@ class MaterializeBatchTaskStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
-class DeliveryMode(str, Enum):
-    CACHE = "cache"
-    WORKER = "worker"
-    PENDING = "pending"
-    FAILED = "failed"
 
 
 class JobStatus(str, Enum):
@@ -83,6 +81,8 @@ class Dataset:
     dataset_id: str
     samples: list[Sample]
     batch_size: int
+    payload_format: PayloadFormat
+    dataset_format: str
 
     drop_last: bool = False
     shuffle: bool = True
@@ -94,7 +94,7 @@ class Dataset:
     @property
     def sample_count(self) -> int:
         return len(self.samples)
-    
+
     @property
     def batches_per_epoch(self) -> int:
         if self.batch_size <= 0:
@@ -104,7 +104,7 @@ class Dataset:
             return self.sample_count // self.batch_size
 
         return (self.sample_count + self.batch_size - 1) // self.batch_size
-
+    
 
 @dataclass(frozen=True)
 class Batch:
@@ -114,7 +114,8 @@ class Batch:
     batch_index: int
     batch_size: int
     samples: list[Sample]
-    planned_at_ms: int
+
+    planned_at_ms: int = 0
     transform_name: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -132,8 +133,11 @@ class MaterializeBatchTask:
     job_id: str
     priority: float
     storage_class: StorageClass
+    payload_format: PayloadFormat
+    dataset_format: str
     created_at_ms: int
     not_before_ms: int = 0
+
     metadata: dict[str, Any] = field(default_factory=dict)
 
 @dataclass
@@ -219,12 +223,57 @@ class Job:
             metadata=metadata or {},
         )
 
-
+class BatchHandleStatus(StrEnum):
+    PENDING = "pending"
+    READY = "ready"
+    FAILED = "failed"
+    
 @dataclass(frozen=True)
 class BatchHandle:
     batch_id: str
     cache_key: str
-    delivery_mode: DeliveryMode
-    location: str
+    status: BatchHandleStatus
+
+    # Required when status == READY.
+    fetch_host: str = ""
+    fetch_port: int = 0
+    fetch_key: str = ""
+    payload_format: PayloadFormat | None = None
+    dataset_format: str = ""
+
+    location: str = ""
     expires_at_ms: int | None = None
+
+    # Optional/debug/runtime details only.
     metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def is_ready(self) -> bool:
+        return self.status == BatchHandleStatus.READY
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status == BatchHandleStatus.PENDING
+
+    @property
+    def is_failed(self) -> bool:
+        return self.status == BatchHandleStatus.FAILED
+
+    def require_ready_fetch_info(self) -> None:
+        if not self.is_ready:
+            raise ValueError(f"batch handle is not ready: status={self.status}")
+
+        if not self.fetch_host:
+            raise ValueError(f"ready batch handle missing fetch_host: batch_id={self.batch_id}")
+
+        if self.fetch_port <= 0:
+            raise ValueError(f"ready batch handle missing/invalid fetch_port: batch_id={self.batch_id}")
+
+        if not self.fetch_key:
+            raise ValueError(f"ready batch handle missing fetch_key: batch_id={self.batch_id}")
+
+        if self.payload_format is None:
+            raise ValueError(f"ready batch handle missing payload_format: batch_id={self.batch_id}")
+
+        if not self.dataset_format:
+            raise ValueError(f"ready batch handle missing dataset_format: batch_id={self.batch_id}")

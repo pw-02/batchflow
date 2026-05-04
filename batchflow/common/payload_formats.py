@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from enum import StrEnum
-
+from batchflow.common.enums import StrEnum
 
 class PayloadFormat(StrEnum):
     TORCH_BATCH = "torch_batch"

@@ -28,10 +28,10 @@ class WorkerDataService(batchflow_pb2_grpc.WorkerDataServiceServicer):
             raise RuntimeError("unreachable after context.abort")
 
         LOGGER.debug(
-            f"Fetched batch payload "
-            f"key={request.key} "
-            f"payload_format={entry.payload_format} "
-            f"payload_bytes={entry.size_bytes}"
+            "Fetched batch payload key=%s payload_format=%s payload_bytes=%s",
+            request.key,
+            entry.payload_format,
+            entry.size_bytes,
         )
 
         return batchflow_pb2.FetchBatchResponse(

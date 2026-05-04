@@ -102,8 +102,8 @@ class BatchCoordinator:
 
         groups: list[list[Sample]] = []
 
-        for i in range(0, len(samples), batch_size):
-            group = samples[i : i + batch_size]
+        for index in range(0, len(samples), batch_size):
+            group = samples[index : index + batch_size]
 
             if len(group) < batch_size and drop_last:
                 break

@@ -63,10 +63,11 @@ class DataWorker:
 
     def start(self) -> None:
         LOGGER.info(
-            f"Starting worker "
-            f"worker_id={self.worker_id} "
-            f"coordinator_address={self.coordinator_address} "
-            f"fetch_address={self.fetch_host}:{self.fetch_port}"
+            "Starting worker worker_id=%s coordinator_address=%s fetch_address=%s:%s",
+            self.worker_id,
+            self.coordinator_address,
+            self.fetch_host,
+            self.fetch_port,
         )
 
         self._data_server = serve_worker_data_grpc(
@@ -94,13 +95,14 @@ class DataWorker:
         self._thread.start()
 
         LOGGER.info(
-            f"Worker started "
-            f"worker_id={self.worker_id} "
-            f"fetch_address={self.fetch_host}:{self.fetch_port}"
+            "Worker started worker_id=%s fetch_address=%s:%s",
+            self.worker_id,
+            self.fetch_host,
+            self.fetch_port,
         )
 
     def stop(self) -> None:
-        LOGGER.info(f"Stopping worker worker_id={self.worker_id}")
+        LOGGER.info("Stopping worker worker_id=%s", self.worker_id)
 
         self._stop_event.set()
 
@@ -113,11 +115,12 @@ class DataWorker:
         self.coordinator_client.close()
 
         LOGGER.info(
-            f"Worker stopped "
-            f"worker_id={self.worker_id} "
-            f"completed_tasks={self._completed_task_count} "
-            f"materialized_tasks={self._materialized_task_count} "
-            f"reused_tasks={self._reused_task_count}"
+            "Worker stopped worker_id=%s completed_tasks=%s "
+            "materialized_tasks=%s reused_tasks=%s",
+            self.worker_id,
+            self._completed_task_count,
+            self._materialized_task_count,
+            self._reused_task_count,
         )
 
     def _run_loop(self) -> None:
@@ -147,16 +150,31 @@ class DataWorker:
                 ):
                     raise ValueError(f"unknown storage_class={task.storage_class}")
 
+                if not task.payload_format:
+                    raise ValueError(
+                        f"materialize task missing payload_format task_id={task_id}"
+                    )
+
+                if not task.dataset_format:
+                    raise ValueError(
+                        f"materialize task missing dataset_format task_id={task_id}"
+                    )
+
                 LOGGER.debug(
-                    f"Picked materialization task "
-                    f"worker_id={self.worker_id} "
-                    f"task_id={task_id} "
-                    f"job_id={task.job_id} "
-                    f"batch_id={batch.batch_id} "
-                    f"dataset_id={batch.dataset_id} "
-                    f"epoch={batch.epoch} "
-                    f"batch_index={batch.batch_index} "
-                    f"storage_class={task.storage_class}"
+                    "Picked materialization task worker_id=%s task_id=%s "
+                    "job_id=%s batch_id=%s dataset_id=%s epoch=%s "
+                    "batch_index=%s storage_class=%s payload_format=%s "
+                    "dataset_format=%s",
+                    self.worker_id,
+                    task_id,
+                    task.job_id,
+                    batch.batch_id,
+                    batch.dataset_id,
+                    batch.epoch,
+                    batch.batch_index,
+                    task.storage_class,
+                    task.payload_format,
+                    task.dataset_format,
                 )
 
                 existing_entry = self.payload_store.get(key=fetch_key)
@@ -184,12 +202,17 @@ class DataWorker:
                         action="reused",
                         payload_bytes=existing_entry.size_bytes,
                         storage_class=task.storage_class,
+                        payload_format=existing_entry.payload_format,
                     )
 
                     continue
 
                 materialize_start = time.perf_counter()
-                materialized = self.materializer.materialize(batch)
+                materialized = self.materializer.materialize(
+                    batch,
+                    payload_format=task.payload_format,
+                    dataset_format=task.dataset_format,
+                )
                 materialize_time_sec = time.perf_counter() - materialize_start
 
                 ttl_seconds = (
@@ -206,16 +229,18 @@ class DataWorker:
                 )
 
                 LOGGER.debug(
-                    f"Stored batch payload "
-                    f"worker_id={self.worker_id} "
-                    f"task_id={task_id} "
-                    f"batch_id={batch.batch_id} "
-                    f"fetch_key={fetch_key} "
-                    f"storage_class={task.storage_class} "
-                    f"payload_bytes={len(materialized.payload)} "
-                    f"payload_format={materialized.payload_format} "
-                    f"materialize_time_sec={materialize_time_sec:.6f} "
-                    f"evict_after_ms={evict_after_ms}"
+                    "Stored batch payload worker_id=%s task_id=%s batch_id=%s "
+                    "fetch_key=%s storage_class=%s payload_bytes=%s "
+                    "payload_format=%s materialize_time_sec=%.6f evict_after_ms=%s",
+                    self.worker_id,
+                    task_id,
+                    batch.batch_id,
+                    fetch_key,
+                    task.storage_class,
+                    len(materialized.payload),
+                    materialized.payload_format,
+                    materialize_time_sec,
+                    evict_after_ms,
                 )
 
                 self.coordinator_client.complete_materialize_batch_task(
@@ -241,15 +266,16 @@ class DataWorker:
                     action="materialized",
                     payload_bytes=len(materialized.payload),
                     storage_class=task.storage_class,
+                    payload_format=materialized.payload_format,
                     duration_sec=materialize_time_sec,
                 )
 
             except Exception as exc:
                 LOGGER.exception(
-                    f"Worker loop failed "
-                    f"worker_id={self.worker_id} "
-                    f"task_id={task_id or ''} "
-                    f"error={exc}"
+                    "Worker loop failed worker_id=%s task_id=%s error=%s",
+                    self.worker_id,
+                    task_id or "",
+                    exc,
                 )
 
                 if task_id is not None:
@@ -261,10 +287,11 @@ class DataWorker:
                         )
                     except Exception as report_exc:
                         LOGGER.exception(
-                            f"Failed to report materialization task failure "
-                            f"worker_id={self.worker_id} "
-                            f"task_id={task_id} "
-                            f"error={report_exc}"
+                            "Failed to report materialization task failure "
+                            "worker_id=%s task_id=%s error=%s",
+                            self.worker_id,
+                            task_id,
+                            report_exc,
                         )
 
                 time.sleep(self.poll_interval_seconds)
@@ -276,6 +303,7 @@ class DataWorker:
         action: str,
         payload_bytes: int,
         storage_class: int,
+        payload_format: str,
         duration_sec: float | None = None,
     ) -> None:
         self._completed_task_count += 1
@@ -295,16 +323,20 @@ class DataWorker:
         )
 
         LOGGER.info(
-            f"Worker progress "
-            f"worker_id={self.worker_id} "
-            f"completed_tasks={self._completed_task_count} "
-            f"materialized_tasks={self._materialized_task_count} "
-            f"reused_tasks={self._reused_task_count} "
-            f"last_action={action} "
-            f"last_batch_id={batch_id} "
-            f"last_storage_class={storage_class} "
-            f"last_payload_bytes={payload_bytes}"
-            f"{duration_part}"
+            "Worker progress worker_id=%s completed_tasks=%s "
+            "materialized_tasks=%s reused_tasks=%s last_action=%s "
+            "last_batch_id=%s last_storage_class=%s last_payload_bytes=%s "
+            "last_payload_format=%s%s",
+            self.worker_id,
+            self._completed_task_count,
+            self._materialized_task_count,
+            self._reused_task_count,
+            action,
+            batch_id,
+            storage_class,
+            payload_bytes,
+            payload_format,
+            duration_part,
         )
 
     def _should_log_task_progress(self) -> bool:
@@ -314,24 +346,27 @@ class DataWorker:
         return self._completed_task_count % self.log_every_n_tasks == 0
 
     def _maybe_heartbeat(self) -> None:
-        now = time.time()
+        current_time = time.time()
 
-        if now - self._last_heartbeat >= self.heartbeat_interval_seconds:
+        if current_time - self._last_heartbeat >= self.heartbeat_interval_seconds:
             self.coordinator_client.heartbeat_worker(self.worker_id)
-            self._last_heartbeat = now
+            self._last_heartbeat = current_time
 
     def _maybe_cleanup_payload_store(self) -> None:
-        now = time.time()
+        current_time = time.time()
 
-        if now - self._last_payload_cleanup < self.payload_cleanup_interval_seconds:
+        if (
+            current_time - self._last_payload_cleanup
+            < self.payload_cleanup_interval_seconds
+        ):
             return
 
         removed_count = self.payload_store.cleanup_expired()
-        self._last_payload_cleanup = now
+        self._last_payload_cleanup = current_time
 
         if removed_count > 0:
             LOGGER.info(
-                f"Cleaned expired payloads "
-                f"worker_id={self.worker_id} "
-                f"removed_count={removed_count}"
+                "Cleaned expired payloads worker_id=%s removed_count=%s",
+                self.worker_id,
+                removed_count,
             )

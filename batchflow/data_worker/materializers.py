@@ -36,24 +36,42 @@ class BatchMaterializer:
     def materialize(
         self,
         batch: batchflow_pb2.Batch,
+        *,
+        payload_format: str,
+        dataset_format: str,
     ) -> MaterializedPayload:
-        
+        requested_format = PayloadFormat(payload_format)
+
         if _is_s3_image_batch(batch):
+            if requested_format != PayloadFormat.TORCH_BATCH:
+                raise ValueError(
+                    f"S3 image batches only support payload_format="
+                    f"{PayloadFormat.TORCH_BATCH.value!r}, got {payload_format!r}"
+                )
+
             return MaterializedPayload(
                 payload=self._materialize_image_torch_batch(batch),
                 payload_format=PayloadFormat.TORCH_BATCH.value,
             )
 
         if _is_memory_synthetic_batch(batch):
-            return MaterializedPayload(
-                payload=self._materialize_synthetic_json_records(batch),
-                payload_format=PayloadFormat.JSON_RECORDS.value,
-            )
+            if requested_format == PayloadFormat.JSON_RECORDS:
+                return MaterializedPayload(
+                    payload=self._materialize_synthetic_json_records(batch),
+                    payload_format=PayloadFormat.JSON_RECORDS.value,
+                )
+
+            if requested_format == PayloadFormat.TORCH_BATCH:
+                raise NotImplementedError(
+                    "synthetic torch materialization is not implemented yet"
+                )
 
         sample_uris = [sample.source_uri for sample in batch.samples[:3]]
 
         raise NotImplementedError(
-            "unsupported batch type; expected S3 image batch or memory synthetic batch. "
+            "unsupported batch type or payload format; "
+            f"dataset_format={dataset_format!r} "
+            f"payload_format={payload_format!r} "
             f"sample_uris={sample_uris}"
         )
 
@@ -233,7 +251,6 @@ class BatchMaterializer:
                     "batch_index": int(batch.batch_index),
                     "epoch": int(batch.epoch),
                     "transform_name": batch.transform_name,
-                    "payload_format": PayloadFormat.JSON_RECORDS.value,
                 }
             )
 
@@ -252,14 +269,14 @@ def _torch_serialize_with_timing(
 
 
 def _is_s3_image_batch(batch: batchflow_pb2.Batch) -> bool:
-    return all(
+    return bool(batch.samples) and all(
         str(sample.source_uri).startswith("s3://")
         for sample in batch.samples
     )
 
 
 def _is_memory_synthetic_batch(batch: batchflow_pb2.Batch) -> bool:
-    return all(
+    return bool(batch.samples) and all(
         str(sample.source_uri).startswith("memory://synthetic")
         for sample in batch.samples
     )
