@@ -59,6 +59,10 @@ class DatasetConfig:
     shuffle: bool = True
     seed: int = 123
 
+    # Synthetic torch only.
+    input_shape: tuple[int, ...] = (3, 32, 32)
+    num_classes: int = 10
+
 
 @dataclass
 class WorkerConfig:

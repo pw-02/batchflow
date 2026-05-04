@@ -240,21 +240,20 @@ def batch_to_proto(batch: Batch) -> batchflow_pb2.Batch:
         metadata=dict_to_kv_list(batch.metadata),
     )
 
-
-def batch_from_proto(pb: batchflow_pb2.Batch) -> Batch:
+def batch_from_proto(proto: batchflow_pb2.Batch) -> Batch:
     return Batch(
-        batch_id=pb.batch_id,
-        dataset_id=pb.dataset_id,
-        epoch=int(pb.epoch),
-        batch_index=int(pb.batch_index),
-        batch_size=int(pb.batch_size),
+        batch_id=proto.batch_id,
+        dataset_id=proto.dataset_id,
+        epoch=int(proto.epoch),
+        batch_index=int(proto.batch_index),
+        batch_size=int(proto.batch_size),
         samples=[
             sample_from_proto(sample)
-            for sample in pb.samples
+            for sample in proto.samples
         ],
-        planned_at_ms=int(pb.planned_at_ms),
-        transform_name=pb.transform_name or None,
-        metadata=kv_list_to_dict(pb.metadata),
+        planned_at_ms=int(proto.planned_at_ms),
+        transform_name=proto.transform_name or None,
+        metadata=kv_list_to_dict(proto.metadata),
     )
 
 

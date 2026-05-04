@@ -62,8 +62,9 @@ class BatchMaterializer:
                 )
 
             if requested_format == PayloadFormat.TORCH_BATCH:
-                raise NotImplementedError(
-                    "synthetic torch materialization is not implemented yet"
+                return MaterializedPayload(
+                    payload=self._materialize_synthetic_torch_batch(batch),
+                    payload_format=PayloadFormat.TORCH_BATCH.value,
                 )
 
         sample_uris = [sample.source_uri for sample in batch.samples[:3]]
@@ -191,15 +192,76 @@ class BatchMaterializer:
         final_payload, _ = _torch_serialize_with_timing(batch_payload)
         return final_payload
 
+    def _materialize_synthetic_torch_batch(
+        self,
+        batch: batchflow_pb2.Batch,
+    ) -> bytes:
+        input_shape = _synthetic_torch_input_shape(batch)
+        num_classes = _synthetic_torch_num_classes(batch)
+
+        sample_ids: list[str] = []
+        source_uris: list[str] = []
+        sample_indices: list[int] = []
+
+        for sample in batch.samples:
+            sample_ids.append(sample.sample_id)
+            source_uris.append(sample.source_uri)
+            sample_indices.append(_synthetic_sample_index(sample.source_uri))
+
+        build_start = time.perf_counter()
+
+        inputs = torch.stack(
+            [
+                _make_synthetic_input_tensor(
+                    sample_index=sample_index,
+                    input_shape=input_shape,
+                )
+                for sample_index in sample_indices
+            ],
+            dim=0,
+        )
+
+        labels = torch.tensor(
+            [sample_index % num_classes for sample_index in sample_indices],
+            dtype=torch.long,
+        )
+
+        worker_build_time_sec = time.perf_counter() - build_start
+
+        batch_payload = {
+            "x": inputs,
+            "label": labels,
+            "sample_id": sample_ids,
+            "source_uri": source_uris,
+            "sample_index": torch.tensor(sample_indices, dtype=torch.long),
+            "worker_build_time_sec": float(worker_build_time_sec),
+            "worker_serialize_time_sec": 0.0,
+            "batch_size": len(sample_indices),
+            "batch_id": batch.batch_id,
+            "dataset_id": batch.dataset_id,
+            "batch_index": int(batch.batch_index),
+            "epoch": int(batch.epoch),
+            "transform_name": batch.transform_name,
+            "payload_format": PayloadFormat.TORCH_BATCH.value,
+            "input_shape": list(input_shape),
+            "num_classes": int(num_classes),
+        }
+
+        payload, worker_serialize_time_sec = _torch_serialize_with_timing(
+            batch_payload,
+        )
+
+        batch_payload["worker_serialize_time_sec"] = float(worker_serialize_time_sec)
+
+        final_payload, _ = _torch_serialize_with_timing(batch_payload)
+        return final_payload
+
     def _fetch_samples(
         self,
         samples,
     ) -> list[tuple[batchflow_pb2.Sample, bytes, float]]:
         if self.s3_fetch_threads <= 1:
-            return [
-                self._fetch_one_sample(sample)
-                for sample in samples
-            ]
+            return [self._fetch_one_sample(sample) for sample in samples]
 
         with ThreadPoolExecutor(max_workers=self.s3_fetch_threads) as executor:
             return list(executor.map(self._fetch_one_sample, samples))
@@ -287,3 +349,74 @@ def _synthetic_sample_index(source_uri: str) -> int:
         return int(source_uri.rsplit("/", 1)[-1].split("-")[-1])
     except ValueError as exc:
         raise ValueError(f"invalid synthetic sample URI: {source_uri}") from exc
+
+
+def _make_synthetic_input_tensor(
+    *,
+    sample_index: int,
+    input_shape: tuple[int, ...],
+) -> torch.Tensor:
+    numel = 1
+
+    for dim in input_shape:
+        numel *= dim
+
+    base = torch.arange(numel, dtype=torch.float32).reshape(input_shape)
+    return base.add(float(sample_index)).div(float(max(1, numel)))
+
+
+def _synthetic_torch_input_shape(batch: batchflow_pb2.Batch) -> tuple[int, ...]:
+    value = _required_batch_metadata_value(batch, "input_shape")
+
+    try:
+        loaded = json.loads(value)
+    except json.JSONDecodeError:
+        loaded = [part.strip() for part in value.split(",") if part.strip()]
+
+    input_shape = tuple(int(dim) for dim in loaded)
+
+    if not input_shape:
+        raise ValueError("synthetic torch input_shape must be non-empty")
+
+    if any(dim <= 0 for dim in input_shape):
+        raise ValueError(
+            f"synthetic torch input_shape dimensions must be > 0: {input_shape}"
+        )
+
+    return input_shape
+
+
+def _synthetic_torch_num_classes(batch: batchflow_pb2.Batch) -> int:
+    value = _required_batch_metadata_value(batch, "num_classes")
+    num_classes = int(value)
+
+    if num_classes <= 0:
+        raise ValueError(f"synthetic torch num_classes must be > 0, got {num_classes}")
+
+    return num_classes
+
+
+def _required_batch_metadata_value(
+    batch: batchflow_pb2.Batch,
+    key: str,
+) -> str:
+    if not hasattr(batch, "metadata"):
+        raise ValueError(
+            f"batch proto does not expose metadata; required key={key!r}"
+        )
+
+    for item in batch.metadata:
+        if item.key == key:
+            if item.value == "":
+                raise ValueError(f"batch metadata key={key!r} is empty")
+            return item.value
+
+    available_keys = [
+        item.key
+        for item in batch.metadata
+    ]
+
+    raise ValueError(
+        f"missing required batch metadata key={key!r}; "
+        f"available_keys={available_keys}"
+    )

@@ -23,6 +23,7 @@ from batchflow.config.config_types import (
 from batchflow.coordinator.dataset_builder import (
     build_s3_imagefolder_dataset,
     build_synthetic_json_dataset,
+    build_synthetic_torch_dataset,
 )
 from batchflow.coordinator.grpc_service import serve_grpc
 from batchflow.coordinator.service import CoordinatorService
@@ -184,6 +185,7 @@ class ManagedProcessHandle:
 
 def build_registered_dataset_from_config(
     dataset_config: DatasetConfig,
+    force_rebuild = False
 ) -> Dataset:
     prefix_uri = str(dataset_config.prefix_uri)
 
@@ -206,7 +208,7 @@ def build_registered_dataset_from_config(
             drop_last=dataset_config.drop_last,
             shuffle=dataset_config.shuffle,
             seed=dataset_config.seed,
-            force_rebuild=False,
+            force_rebuild=force_rebuild,
         )
 
     if _is_synthetic_memory_uri(prefix_uri):
@@ -215,6 +217,20 @@ def build_registered_dataset_from_config(
             prefix_uri=prefix_uri,
             num_samples=dataset_config.num_samples,
             batch_size=dataset_config.batch_size,
+            transform_name=dataset_config.transform_name,
+            drop_last=dataset_config.drop_last,
+            shuffle=dataset_config.shuffle,
+            seed=dataset_config.seed,
+        )
+    
+    if _is_synthetic_torch_memory_uri(prefix_uri):
+        return build_synthetic_torch_dataset(
+            dataset_id=str(dataset_config.dataset_id),
+            prefix_uri=prefix_uri,
+            num_samples=dataset_config.num_samples,
+            batch_size=dataset_config.batch_size,
+            input_shape=tuple(dataset_config.input_shape),
+            num_classes=dataset_config.num_classes,
             transform_name=dataset_config.transform_name,
             drop_last=dataset_config.drop_last,
             shuffle=dataset_config.shuffle,
@@ -421,6 +437,11 @@ def _install_signal_handlers(handles: list[RuntimeHandle]) -> None:
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
 
+def _is_synthetic_torch_memory_uri(prefix_uri: str) -> bool:
+    return (
+        prefix_uri == "memory://synthetic-torch"
+        or prefix_uri.startswith("memory://synthetic-torch/")
+    )
 
 @hydra.main(
     version_base=None,

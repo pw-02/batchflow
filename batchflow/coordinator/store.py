@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from batchflow.common.core import (
     Batch,
     BatchHandle,
+    BatchHandleStatus,
     CacheEntry,
     CacheStatus,
     Dataset,
-    BatchHandleStatus,
     Job,
     JobProgress,
     JobStatus,
@@ -72,6 +72,7 @@ class JobMetrics:
     avg_coordinator_wait_total_time_sec: float = 0.0
     avg_coordinator_pending_polls: float = 0.0
     last_runtime_metrics_update_ms: int = 0
+
 
 class CoordinatorStore:
     def __init__(self) -> None:
@@ -171,6 +172,39 @@ class CoordinatorStore:
         with self._lock:
             job = self.get_job(job_id)
             job.progress = progress
+            return job
+
+    def issue_batch_to_job(
+        self,
+        *,
+        job_id: str,
+        batch_id: str,
+        epoch: int,
+        batch_index: int,
+    ) -> Job:
+        """
+        Mark a READY batch as issued to a job.
+
+        This advances next_batch_index when GetNextBatch returns a READY handle.
+        CommitBatch should only confirm consumption, not advance next_batch_index.
+        """
+        with self._lock:
+            job = self.get_job(job_id)
+
+            if job.status != JobStatus.ACTIVE:
+                return job
+
+            if job.progress.epoch != epoch:
+                return job
+
+            if job.progress.next_batch_index != batch_index:
+                return job
+
+            job.progress = replace(
+                job.progress,
+                next_batch_index=batch_index + 1,
+            )
+
             return job
 
     def get_job_metrics(self, job_id: str) -> JobMetrics:
@@ -313,11 +347,19 @@ class CoordinatorStore:
         batch_id: str,
         batch_index: int,
     ) -> Job:
+        """
+        Confirm that a previously issued batch was consumed.
+
+        This intentionally does not advance next_batch_index. Batches are advanced
+        when a READY handle is issued by GetNextBatch.
+        """
         with self._lock:
             job = self.get_job(job_id)
-            job.progress = job.progress.advance(
-                batch_id=batch_id,
-                batch_index=batch_index,
+
+            job.progress = replace(
+                job.progress,
+                last_batch_id=batch_id,
+                last_batch_index=batch_index,
             )
 
             metrics = self.get_job_metrics(job_id)

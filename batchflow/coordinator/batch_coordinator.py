@@ -112,7 +112,7 @@ class BatchCoordinator:
                 groups.append(group)
 
         return groups
-
+    
     def _make_batch(
         self,
         *,
@@ -134,6 +134,7 @@ class BatchCoordinator:
             samples=samples,
             planned_at_ms=now_ms(),
             transform_name=dataset.transform_name,
+            metadata=dict(dataset.metadata),
         )
 
     def _epoch_plan_id(self, dataset_id: str, epoch: int) -> str:

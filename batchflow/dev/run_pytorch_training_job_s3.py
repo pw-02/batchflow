@@ -133,7 +133,7 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--num-jobs", type=int, default=1)
     parser.add_argument("--max-steps", type=int, default=50)
-    parser.add_argument("--warmup-steps", type=int, default=2)
+    parser.add_argument("--warmup-steps", type=int, default=0)
     parser.add_argument("--lookahead-batches", type=int, default=16)
 
     parser.add_argument("--max-ready-batches", type=int, default=4)

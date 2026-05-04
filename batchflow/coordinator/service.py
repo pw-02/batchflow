@@ -194,6 +194,26 @@ class CoordinatorService:
 
         handle = self.scheduler.resolve_batch_handle(batch, self.store)
         self.store.note_batch_handle_served(job_id, handle)
+
+        if handle.is_ready:
+            job = self.store.issue_batch_to_job(
+                job_id=job_id,
+                batch_id=batch.batch_id,
+                epoch=batch.epoch,
+                batch_index=batch.batch_index,
+            )
+
+            dataset = self.store.get_dataset(job.dataset_id)
+
+            if job.progress.next_batch_index >= dataset.batches_per_epoch:
+                job = self.store.update_job_progress(
+                    job.job_id,
+                    job.progress.advance_to_next_epoch(),
+                )
+                self.store.set_planned_window(job.job_id, [])
+
+            self._refresh_planned_window_if_needed(job.job_id, force=True)
+
         self._wake_event.set()
 
         return GetNextBatchResult(
@@ -213,10 +233,10 @@ class CoordinatorService:
     ) -> Job:
         job = self.store.get_job(job_id)
 
-        if epoch != job.progress.epoch:
+        if epoch > job.progress.epoch:
             raise ValueError(
-                f"commit epoch mismatch: job_id={job_id} "
-                f"expected={job.progress.epoch} got={epoch}"
+                f"commit epoch is ahead of job progress: job_id={job_id} "
+                f"current={job.progress.epoch} got={epoch}"
             )
 
         job = self.store.commit_batch(
@@ -225,17 +245,6 @@ class CoordinatorService:
             batch_index=batch_index,
         )
 
-        dataset = self.store.get_dataset(job.dataset_id)
-        total_batches = dataset.batches_per_epoch
-
-        if job.progress.next_batch_index >= total_batches:
-            job = self.store.update_job_progress(
-                job.job_id,
-                job.progress.advance_to_next_epoch(),
-            )
-            self.store.set_planned_window(job.job_id, [])
-
-        self._refresh_planned_window_if_needed(job.job_id, force=True)
         self._wake_event.set()
 
         return job

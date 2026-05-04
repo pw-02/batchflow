@@ -43,25 +43,24 @@ def build_synthetic_json_dataset(
         extra_metadata={},
     )
 
-
 def build_synthetic_torch_dataset(
     *,
     dataset_id: str = "synthetic-torch-dataset",
     num_samples: int = 100,
-    prefix_uri: str = "memory://synthetic",
+    prefix_uri: str = "memory://synthetic-torch",
     batch_size: int,
-    feature_shape: tuple[int, ...] = (128,),
+    input_shape: tuple[int, ...] = (3, 32, 32),
     num_classes: int = 10,
     transform_name: str | None = None,
     drop_last: bool = False,
     shuffle: bool = True,
     seed: int = 0,
 ) -> Dataset:
-    if not feature_shape:
-        raise ValueError("feature_shape must be non-empty")
+    if not input_shape:
+        raise ValueError("input_shape must be non-empty")
 
-    if any(dim <= 0 for dim in feature_shape):
-        raise ValueError(f"feature_shape dimensions must be > 0, got {feature_shape}")
+    if any(dim <= 0 for dim in input_shape):
+        raise ValueError(f"input_shape dimensions must be > 0, got {input_shape}")
 
     if num_classes <= 0:
         raise ValueError(f"num_classes must be > 0, got {num_classes}")
@@ -78,11 +77,10 @@ def build_synthetic_torch_dataset(
         dataset_format="synthetic_torch",
         payload_format=PayloadFormat.TORCH_BATCH,
         extra_metadata={
-            "feature_shape": list(feature_shape),
-            "num_classes": num_classes,
+            "input_shape": list(input_shape),
+            "num_classes": int(num_classes),
         },
     )
-
 
 def _build_synthetic_dataset(
     *,
