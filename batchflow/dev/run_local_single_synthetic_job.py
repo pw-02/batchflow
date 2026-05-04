@@ -20,7 +20,7 @@ from batchflow.deployment.launch_batchflow import (
     stop_all,
     setup_logging
 )
-from batchflow.dev.synthetic_batch_client import SyntheticBatchClient
+from batchflow.dev.synthetic_json_client import SyntheticJSONClient
 
 
 LOGGER = logging.getLogger("batchflow.dev.run_local_synthetic_job")
@@ -132,7 +132,7 @@ def main() -> None:
 
         time.sleep(1.0)
 
-        client = SyntheticBatchClient(
+        client = SyntheticJSONClient(
             coordinator_address=deployment_config.coordinator.addr,
             dataset_id=dataset_config.dataset_id,
             lookahead_batches=args.lookahead_batches,

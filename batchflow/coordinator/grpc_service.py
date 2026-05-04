@@ -56,6 +56,44 @@ class CoordinatorServiceServicer(batchflow_pb2_grpc.CoordinatorServiceServicer):
         except Exception as exc:
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
 
+    
+    def GetNextBatch(self, request, context):
+        try:
+            runtime_feedback = None
+
+            if request.HasField("runtime_feedback"):
+                feedback = request.runtime_feedback
+                runtime_feedback = TrainerRuntimeFeedback(
+                    data_bottleneck_percent=float(feedback.data_bottleneck_percent),
+                    avg_data_time_sec=float(feedback.avg_data_time_sec),
+                    avg_compute_time_sec=float(feedback.avg_compute_time_sec),
+                    avg_coordinator_wait_total_time_sec=float(
+                        feedback.avg_coordinator_wait_total_time_sec
+                    ),
+                    avg_coordinator_pending_polls=float(
+                        feedback.avg_coordinator_pending_polls
+                    ),
+                )
+
+            result = self.coordinator_service.get_next_batch(
+                job_id=request.job_id,
+                runtime_feedback=runtime_feedback,
+            )
+
+            metadata = result.metadata or {}
+            done = bool(metadata.get("done", False))
+
+            return batchflow_pb2.GetNextBatchResponse(
+                batch_handle=batch_handle_to_proto(result.batch_handle),
+                epoch=result.epoch,
+                batch_index=result.batch_index or 0,
+                has_batch_index=result.batch_index is not None,
+                done=done,
+                metadata=dict_to_kv_list(metadata),
+            )
+        except Exception as exc:
+            context.abort(grpc.StatusCode.INTERNAL, str(exc))
+            
     def GetNextBatch(self, request, context):
         try:
             runtime_feedback = None

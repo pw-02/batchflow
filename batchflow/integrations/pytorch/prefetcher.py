@@ -12,19 +12,13 @@ from batchflow.clients.coordinator_client import CoordinatorGrpcClient
 from batchflow.clients.worker_client import WorkerFetchClient
 from batchflow.integrations.pytorch.config import (
     BatchFlowTorchConfig,
-    ThreadSafeTrainerRuntimeFeedback,
+    TrainerRuntimeMetricsBuffer,
 )
 from batchflow.integrations.pytorch.decoding import decode_payload, pin_memory_batch
 from batchflow.proto import batchflow_pb2
 
 
 LOGGER = logging.getLogger("batchflow.integrations.pytorch.prefetcher")
-
-
-READY_DELIVERY_MODES = (
-    batchflow_pb2.DELIVERY_MODE_CACHE,
-    batchflow_pb2.DELIVERY_MODE_WORKER,
-)
 
 
 @dataclass
@@ -55,8 +49,9 @@ class FetchTask:
     fetch_port: int
     fetch_key: str
     payload_format: str
+    dataset_format: str
 
-    delivery_mode: str
+    handle_status: str
     cache_result: str
     client_cache_result: str
 
@@ -83,19 +78,23 @@ class MultiThreadBatchFlowPrefetcher:
         self,
         config: BatchFlowTorchConfig,
         *,
-        runtime_feedback: ThreadSafeTrainerRuntimeFeedback | None = None,
+        runtime_metrics: TrainerRuntimeMetricsBuffer | None = None,
     ) -> None:
+        config.validate()
+
         self.config = config
-        self.runtime_feedback = runtime_feedback
+        self.runtime_metrics = runtime_metrics
+
+        queue_size = max(1, config.max_ready_batches)
 
         self.ready_queue: queue.Queue[BatchItem | ErrorItem | EndItem] = queue.Queue(
-            maxsize=max(1, config.prefetch_batches)
+            maxsize=queue_size,
         )
         self.task_queue: queue.Queue[FetchTask | None] = queue.Queue(
-            maxsize=max(1, config.prefetch_batches)
+            maxsize=queue_size,
         )
         self.fetched_queue: queue.Queue[FetchedTaskResult | ErrorItem | None] = (
-            queue.Queue(maxsize=max(1, config.prefetch_batches))
+            queue.Queue(maxsize=queue_size)
         )
 
         self._stop_event = threading.Event()
@@ -141,7 +140,9 @@ class MultiThreadBatchFlowPrefetcher:
 
     def shutdown(self) -> None:
         self.stop()
-        self.close_job()
+
+        if self.config.finish_job_on_close:
+            self.close_job()
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -177,7 +178,7 @@ class MultiThreadBatchFlowPrefetcher:
                     status=status,
                 )
         except Exception:
-            LOGGER.exception(f"Failed to finish BatchFlow job job_id={self._job_id}")
+            LOGGER.exception("Failed to finish BatchFlow job job_id=%s", self._job_id)
         finally:
             if self._coordinator_client is not None:
                 self._coordinator_client.close()
@@ -191,7 +192,7 @@ class MultiThreadBatchFlowPrefetcher:
     def maxsize(self) -> int:
         return self.ready_queue.maxsize
 
-    def update_runtime_feedback(
+    def update_runtime_metrics(
         self,
         *,
         data_bottleneck_percent: float,
@@ -200,10 +201,10 @@ class MultiThreadBatchFlowPrefetcher:
         avg_coordinator_wait_total_time_sec: float,
         avg_coordinator_pending_polls: float,
     ) -> None:
-        if self.runtime_feedback is None:
+        if self.runtime_metrics is None:
             return
 
-        self.runtime_feedback.update(
+        self.runtime_metrics.update(
             data_bottleneck_percent=data_bottleneck_percent,
             avg_data_time_sec=avg_data_time_sec,
             avg_compute_time_sec=avg_compute_time_sec,
@@ -231,19 +232,17 @@ class MultiThreadBatchFlowPrefetcher:
             self._job_id = start_response.job_id
 
             LOGGER.info(
-                f"Started BatchFlow torch prefetch job "
-                f"job_id={start_response.job_id} "
-                f"dataset_id={self.config.dataset_id} "
-                f"lookahead_batches={self.config.lookahead_batches} "
-                f"prefetch_batches={self.config.prefetch_batches} "
-                f"fetch_workers={len(self._fetch_threads)}"
+                "Started BatchFlow torch prefetch job job_id=%s dataset_id=%s "
+                "lookahead_batches=%s max_ready_batches=%s fetch_workers=%s",
+                start_response.job_id,
+                self.config.dataset_id,
+                self.config.lookahead_batches,
+                self.config.max_ready_batches,
+                len(self._fetch_threads),
             )
 
             while not self._stop_event.is_set():
-                if (
-                    self.config.max_batches is not None
-                    and self._scheduled_batches >= self.config.max_batches
-                ):
+                if self._scheduled_batches >= self.config.max_batches:
                     self._coordinator_done = True
                     self._completed_normally = True
                     self._maybe_send_end()
@@ -286,15 +285,15 @@ class MultiThreadBatchFlowPrefetcher:
         while not self._stop_event.is_set():
             rpc_start = time.perf_counter()
 
-            feedback_snapshot = (
-                self.runtime_feedback.snapshot()
-                if self.runtime_feedback is not None
+            metrics_snapshot = (
+                self.runtime_metrics.snapshot()
+                if self.runtime_metrics is not None
                 else None
             )
 
             response = coordinator_client.get_next_batch(
                 self._job_id,
-                runtime_feedback=feedback_snapshot,
+                runtime_feedback=metrics_snapshot,
                 timeout_seconds=self.config.coordinator_timeout_seconds,
             )
 
@@ -307,7 +306,7 @@ class MultiThreadBatchFlowPrefetcher:
             metadata = _metadata_to_dict(handle.metadata)
             cache_result = metadata.get("cache_result", "")
 
-            if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
+            if handle.status == batchflow_pb2.BATCH_HANDLE_STATUS_PENDING:
                 pending_polls += 1
 
                 if cache_result == "miss":
@@ -316,14 +315,17 @@ class MultiThreadBatchFlowPrefetcher:
                     in_flight_polls += 1
 
                 if (
-                    self.config.warn_on_pending_every_n_polls > 0
-                    and pending_polls % self.config.warn_on_pending_every_n_polls == 0
+                    self.config.log_pending_batch_every_n_polls > 0
+                    and pending_polls
+                    % self.config.log_pending_batch_every_n_polls
+                    == 0
                 ):
                     LOGGER.info(
-                        f"Waiting for BatchFlow batch "
-                        f"job_id={self._job_id} "
-                        f"pending_polls={pending_polls} "
-                        f"cache_result={cache_result}"
+                        "Waiting for BatchFlow batch job_id=%s "
+                        "pending_polls=%s cache_result=%s",
+                        self._job_id,
+                        pending_polls,
+                        cache_result,
                     )
 
                 sleep_start = time.perf_counter()
@@ -331,21 +333,27 @@ class MultiThreadBatchFlowPrefetcher:
                 coordinator_sleep_time_sec += time.perf_counter() - sleep_start
                 continue
 
-            if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_FAILED:
+            if handle.status == batchflow_pb2.BATCH_HANDLE_STATUS_FAILED:
                 raise RuntimeError(f"Coordinator returned failed batch handle: {handle}")
 
-            if handle.delivery_mode not in READY_DELIVERY_MODES:
+            if handle.status != batchflow_pb2.BATCH_HANDLE_STATUS_READY:
                 raise RuntimeError(
-                    f"Unexpected BatchFlow delivery mode={handle.delivery_mode}"
+                    f"Unexpected BatchFlow handle status={handle.status}"
                 )
 
-            fetch_host = metadata.get("fetch_host")
-            fetch_port = metadata.get("fetch_port")
-            fetch_key = metadata.get("fetch_key")
-            payload_format = metadata.get("payload_format", "json_rows_v1")
+            if not handle.fetch_host or handle.fetch_port <= 0 or not handle.fetch_key:
+                raise RuntimeError(
+                    f"Missing worker fetch info in handle: "
+                    f"fetch_host={handle.fetch_host!r} "
+                    f"fetch_port={handle.fetch_port!r} "
+                    f"fetch_key={handle.fetch_key!r}"
+                )
 
-            if not fetch_host or not fetch_port or not fetch_key:
-                raise RuntimeError(f"Missing worker fetch metadata: {metadata}")
+            if not handle.payload_format:
+                raise RuntimeError(f"Missing payload_format in handle: {handle}")
+
+            if not handle.dataset_format:
+                raise RuntimeError(f"Missing dataset_format in handle: {handle}")
 
             coordinator_wait_total_time_sec = (
                 time.perf_counter() - coordinator_wait_start
@@ -364,16 +372,15 @@ class MultiThreadBatchFlowPrefetcher:
                     if response.has_batch_index
                     else -1
                 ),
-                fetch_host=fetch_host,
-                fetch_port=int(fetch_port),
-                fetch_key=fetch_key,
-                payload_format=payload_format,
-                delivery_mode=_delivery_mode_name(handle.delivery_mode),
+                fetch_host=handle.fetch_host,
+                fetch_port=int(handle.fetch_port),
+                fetch_key=handle.fetch_key,
+                payload_format=handle.payload_format,
+                dataset_format=handle.dataset_format,
+                handle_status=_handle_status_name(handle.status),
                 cache_result=cache_result,
                 client_cache_result=client_cache_result,
-                coordinator_wait_total_time_sec=(
-                    float(coordinator_wait_total_time_sec)
-                ),
+                coordinator_wait_total_time_sec=float(coordinator_wait_total_time_sec),
                 coordinator_rpc_time_sec=float(coordinator_rpc_time_sec),
                 coordinator_sleep_time_sec=float(coordinator_sleep_time_sec),
                 coordinator_pending_polls=int(pending_polls),
@@ -521,7 +528,9 @@ class MultiThreadBatchFlowPrefetcher:
         batch["epoch"] = task.epoch
         batch["batch_index"] = task.batch_index
 
-        batch["delivery_mode"] = task.delivery_mode
+        batch["handle_status"] = task.handle_status
+        batch["dataset_format"] = task.dataset_format
+        batch["payload_format"] = task.payload_format
         batch["cache_result"] = task.cache_result
         batch["client_cache_result"] = task.client_cache_result
 
@@ -547,15 +556,18 @@ class MultiThreadBatchFlowPrefetcher:
         self._produced_batches += 1
 
         if (
-            self.config.debug_log_every_n_batches > 0
-            and self._produced_batches % self.config.debug_log_every_n_batches == 0
+            self.config.log_every_n_batches > 0
+            and self._produced_batches % self.config.log_every_n_batches == 0
         ):
             self._log_status(result)
 
     def _log_status(self, result: FetchedTaskResult | None = None) -> None:
+        if self.config.log_interval_seconds <= 0:
+            return
+
         now = time.time()
 
-        if now - self._last_status_log_time < self.config.debug_log_interval_seconds:
+        if now - self._last_status_log_time < self.config.log_interval_seconds:
             return
 
         extra = ""
@@ -569,13 +581,17 @@ class MultiThreadBatchFlowPrefetcher:
             )
 
         LOGGER.info(
-            f"BatchFlow torch prefetch status "
-            f"scheduled={self._scheduled_batches} "
-            f"committed={self._committed_batches} "
-            f"ready_queue={self.ready_queue.qsize()}/{self.ready_queue.maxsize} "
-            f"task_queue={self.task_queue.qsize()}/{self.task_queue.maxsize} "
-            f"fetched_queue={self.fetched_queue.qsize()}/{self.fetched_queue.maxsize}"
-            f"{extra}"
+            "BatchFlow torch prefetch status scheduled=%s committed=%s "
+            "ready_queue=%s/%s task_queue=%s/%s fetched_queue=%s/%s%s",
+            self._scheduled_batches,
+            self._committed_batches,
+            self.ready_queue.qsize(),
+            self.ready_queue.maxsize,
+            self.task_queue.qsize(),
+            self.task_queue.maxsize,
+            self.fetched_queue.qsize(),
+            self.fetched_queue.maxsize,
+            extra,
         )
 
         self._last_status_log_time = now
@@ -640,12 +656,11 @@ def _metadata_to_dict(items) -> dict[str, str]:
     return {item.key: item.value for item in items}
 
 
-def _delivery_mode_name(value: int) -> str:
+def _handle_status_name(value: int) -> str:
     mapping = {
-        batchflow_pb2.DELIVERY_MODE_CACHE: "cache",
-        batchflow_pb2.DELIVERY_MODE_WORKER: "worker",
-        batchflow_pb2.DELIVERY_MODE_PENDING: "pending",
-        batchflow_pb2.DELIVERY_MODE_FAILED: "failed",
+        batchflow_pb2.BATCH_HANDLE_STATUS_PENDING: "pending",
+        batchflow_pb2.BATCH_HANDLE_STATUS_READY: "ready",
+        batchflow_pb2.BATCH_HANDLE_STATUS_FAILED: "failed",
     }
 
     return mapping.get(value, f"unknown({value})")

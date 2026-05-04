@@ -1,8 +1,7 @@
 from batchflow.integrations.pytorch.config import (
     BatchFlowTorchConfig,
-    TrainerRuntimeFeedbackState,
-    ThreadSafeTrainerRuntimeFeedback,
-)
+    TrainerRuntimeMetrics,
+    TrainerRuntimeMetricsBuffer)
 from batchflow.integrations.pytorch.iterable_dataset import (
     BatchFlowIterableDataset,
     BatchFlowIterator,
@@ -10,8 +9,8 @@ from batchflow.integrations.pytorch.iterable_dataset import (
 
 __all__ = [
     "BatchFlowTorchConfig",
-    "TrainerRuntimeFeedbackState",
-    "ThreadSafeTrainerRuntimeFeedback",
+    "TrainerRuntimeMetrics",
+    "TrainerRuntimeMetricsBuffer",
     "BatchFlowIterableDataset",
     "BatchFlowIterator",
 ]

@@ -38,24 +38,27 @@ def decode_torch_batch(payload: bytes) -> dict[str, Any]:
         )
     return decoded
 
-
 def pin_memory_batch(obj: Any) -> Any:
     if not torch.cuda.is_available():
         return obj
 
+    return _pin_memory_batch(obj)
+
+
+def _pin_memory_batch(obj: Any) -> Any:
     if torch.is_tensor(obj):
-        return obj.pin_memory()
+        try:
+            return obj.pin_memory()
+        except RuntimeError:
+            return obj
 
     if isinstance(obj, dict):
-        return {
-            key: pin_memory_batch(value)
-            for key, value in obj.items()
-        }
+        return {key: _pin_memory_batch(value) for key, value in obj.items()}
 
     if isinstance(obj, list):
-        return [pin_memory_batch(value) for value in obj]
+        return [_pin_memory_batch(value) for value in obj]
 
     if isinstance(obj, tuple):
-        return tuple(pin_memory_batch(value) for value in obj)
+        return tuple(_pin_memory_batch(value) for value in obj)
 
     return obj

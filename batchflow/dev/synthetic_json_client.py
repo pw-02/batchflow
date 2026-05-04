@@ -22,7 +22,7 @@ from batchflow.common.payload_formats import PayloadFormat
 from batchflow.proto import batchflow_pb2
 
 
-LOGGER = logging.getLogger("batchflow.dev.synthetic_batch_client")
+LOGGER = logging.getLogger("batchflow.dev.synthetic_json_client")
 
 
 @dataclass
@@ -34,14 +34,14 @@ class FetchedBatch:
 
 
 @dataclass
-class SyntheticBatchClientResult:
+class SyntheticJSONClientResult:
     job_id: str
     batches_completed: int
     samples_completed: int
     metrics: list[dict[str, Any]] = field(default_factory=list)
 
 
-class SyntheticBatchClient:
+class SyntheticJSONClient:
     def __init__(
         self,
         *,
@@ -109,7 +109,7 @@ class SyntheticBatchClient:
         self,
         *,
         max_batches: int | None = None,
-    ) -> SyntheticBatchClientResult:
+    ) -> SyntheticJSONClientResult:
         self.start()
 
         completed_normally = False
@@ -273,7 +273,7 @@ class SyntheticBatchClient:
 
                 if max_batches is not None and batches_completed >= max_batches:
                     LOGGER.info(
-                        "Synthetic batch client reached max_batches=%s job_id=%s",
+                        "Synthetic JSON client reached max_batches=%s job_id=%s",
                         max_batches,
                         self.job_id,
                     )
@@ -286,7 +286,7 @@ class SyntheticBatchClient:
                 failed_polls_before_batch = 0
                 wait_for_ready_start = time.perf_counter()
 
-            return SyntheticBatchClientResult(
+            return SyntheticJSONClientResult(
                 job_id=self.job_id,
                 batches_completed=batches_completed,
                 samples_completed=samples_completed,
@@ -300,13 +300,13 @@ class SyntheticBatchClient:
             if completed_normally:
                 self.stop(
                     finish_job=True,
-                    reason="synthetic batch client completed job",
+                    reason="synthetic JSON client completed job",
                     status=batchflow_pb2.JOB_STATUS_COMPLETED,
                 )
             else:
                 self.stop(
                     finish_job=True,
-                    reason="synthetic batch client interrupted",
+                    reason="synthetic JSON client interrupted",
                     status=batchflow_pb2.JOB_STATUS_CANCELLED,
                 )
 
@@ -322,7 +322,7 @@ class SyntheticBatchClient:
 
         if handle.payload_format != PayloadFormat.JSON_RECORDS.value:
             raise RuntimeError(
-                f"SyntheticBatchClient expected payload_format="
+                f"SyntheticJSONClient expected payload_format="
                 f"{PayloadFormat.JSON_RECORDS.value}, got {handle.payload_format!r}. "
                 f"Use the PyTorch client for torch_batch payloads."
             )
@@ -385,11 +385,11 @@ def _handle_status_name(value: int) -> str:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
 
-    client = SyntheticBatchClient()
+    client = SyntheticJSONClient()
     result = client.run(max_batches=10)
 
     LOGGER.info(
-        "Synthetic batch client result job_id=%s batches=%s samples=%s",
+        "Synthetic JSON client result job_id=%s batches=%s samples=%s",
         result.job_id,
         result.batches_completed,
         result.samples_completed,
