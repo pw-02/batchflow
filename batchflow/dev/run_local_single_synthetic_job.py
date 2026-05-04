@@ -35,11 +35,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--num-workers", type=int, default=1)
     parser.add_argument("--worker-start-port", type=int, default=60061)
 
-    parser.add_argument("--default-lookahead", type=int, default=5)
+    parser.add_argument("--lookahead-batches", type=int, default=5)
     parser.add_argument("--num-dataset-samples", type=int, default=10)
     parser.add_argument("--shuffle-dataset", action="store_true", default=False)
-    parser.add_argument("--batch-size", type=int, default=5)
+    parser.add_argument("--batch-size", type=int, default=10)
     parser.add_argument("--max-batches", type=int, default=50)
+
+    parser.add_argument("--request-poll-interval-seconds", type=float, default=0.2)
+    parser.add_argument("--commit-delay-seconds", type=float, default=0.01)
+    parser.add_argument("--fetch-timeout-seconds", type=float, default=30.0)
 
     parser.add_argument("--candidate-window-size", type=int, default=8)
     parser.add_argument("--reuse-threshold", type=float, default=10.0)
@@ -85,8 +89,8 @@ def main() -> None:
         coordinator=CoordinatorConfig(
             host=args.host,
             port=args.coordinator_port,
-            grpc_max_workers=1,
-            default_lookahead=args.default_lookahead,
+            grpc_max_workers=max(4, args.num_workers + 1),
+            default_lookahead=args.lookahead_batches,
             scheduler=SchedulerConfig(
                 candidate_window_size=args.candidate_window_size,
                 reuse_threshold=args.reuse_threshold,
@@ -131,16 +135,21 @@ def main() -> None:
         client = SyntheticBatchClient(
             coordinator_address=deployment_config.coordinator.addr,
             dataset_id=dataset_config.dataset_id,
-            lookahead_batches=args.default_lookahead,
+            lookahead_batches=args.lookahead_batches,
+            request_poll_interval_seconds=args.request_poll_interval_seconds,
+            commit_delay_seconds=args.commit_delay_seconds,
+            fetch_timeout_seconds=args.fetch_timeout_seconds,
         )
 
         result = client.run(max_batches=args.max_batches)
 
-        write_csv(
-            results_root / "metrics.csv",
-            result.metrics,
-        )
+        metrics_rows = result.metrics
+        metrics_rows.sort(key=lambda row: row["timestamp_unix"])
 
+        metrics_path = results_root / "metrics.csv"
+        write_csv(metrics_path, metrics_rows)
+
+        LOGGER.info("metrics_path=%s", metrics_path.resolve())
         LOGGER.info(
             "Synthetic job finished job_id=%s batches=%s samples=%s",
             result.job_id,

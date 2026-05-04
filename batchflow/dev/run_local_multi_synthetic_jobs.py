@@ -55,14 +55,18 @@ def parse_args() -> argparse.Namespace:
         "--client-start-stagger-seconds",
         type=float,
         default=20.0,
+        help="Delay between starting consecutive clients.",
     )
 
-    parser.add_argument("--default-lookahead", type=int, default=16)
+    parser.add_argument("--lookahead-batches", type=int, default=16)
     parser.add_argument("--num-dataset-samples", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=5)
     parser.add_argument("--shuffle-dataset", action="store_true", default=False)
-
     parser.add_argument("--max-batches", type=int, default=50)
+
+    parser.add_argument("--request-poll-interval-seconds", type=float, default=0.2)
+    parser.add_argument("--commit-delay-seconds", type=float, default=0.01)
+    parser.add_argument("--fetch-timeout-seconds", type=float, default=30.0)
 
     parser.add_argument("--candidate-window-size", type=int, default=8)
     parser.add_argument("--reuse-threshold", type=float, default=1.0)
@@ -92,18 +96,17 @@ def run_client_job(
     coordinator_address: str,
     dataset_id: str,
     lookahead_batches: int,
-    max_batches: int | None,
+    max_batches: int,
     run_id: str,
     start_delay_seconds: float,
-
+    request_poll_interval_seconds: float,
+    commit_delay_seconds: float,
+    fetch_timeout_seconds: float | None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    
-
     client_name = f"synthetic-client-{client_index}"
     job_id = f"synthetic-job-{client_index}"
 
     logger = logging.getLogger(f"batchflow.dev.{client_name}")
-
 
     if start_delay_seconds > 0:
         logger.info(
@@ -114,14 +117,16 @@ def run_client_job(
         time.sleep(start_delay_seconds)
 
     start_time = time.perf_counter()
-    status = "ok"
-    error = ""
+
     try:
         client = SyntheticBatchClient(
             coordinator_address=coordinator_address,
             dataset_id=dataset_id,
             job_id=job_id,
             lookahead_batches=lookahead_batches,
+            request_poll_interval_seconds=request_poll_interval_seconds,
+            commit_delay_seconds=commit_delay_seconds,
+            fetch_timeout_seconds=fetch_timeout_seconds,
         )
 
         logger.info("Starting client=%s job_id=%s", client_name, job_id)
@@ -144,18 +149,18 @@ def run_client_job(
             "run_id": run_id,
             "client_name": client_name,
             "job_id": result.job_id,
-            "status": status,
+            "status": "ok",
             "duration_sec": duration_sec,
             "batches_completed": result.batches_completed,
             "samples_completed": result.samples_completed,
-            "error": error,
+            "error": "",
+            "start_delay_seconds": start_delay_seconds,
         }
 
         return metrics_rows, summary_row
 
     except Exception as exc:
         duration_sec = time.perf_counter() - start_time
-        status = "failed"
         error = repr(exc)
 
         logger.exception("Client failed client=%s job_id=%s", client_name, job_id)
@@ -165,11 +170,12 @@ def run_client_job(
             "run_id": run_id,
             "client_name": client_name,
             "job_id": job_id,
-            "status": status,
+            "status": "failed",
             "duration_sec": duration_sec,
             "batches_completed": 0,
             "samples_completed": 0,
             "error": error,
+            "start_delay_seconds": start_delay_seconds,
         }
 
 
@@ -179,9 +185,12 @@ def run_client_thread_entry(
     coordinator_address: str,
     dataset_id: str,
     lookahead_batches: int,
-    max_batches: int | None,
+    max_batches: int,
     run_id: str,
     start_delay_seconds: float,
+    request_poll_interval_seconds: float,
+    commit_delay_seconds: float,
+    fetch_timeout_seconds: float | None,
     result_queue: Queue,
 ) -> None:
     result_queue.put(
@@ -193,6 +202,9 @@ def run_client_thread_entry(
             max_batches=max_batches,
             run_id=run_id,
             start_delay_seconds=start_delay_seconds,
+            request_poll_interval_seconds=request_poll_interval_seconds,
+            commit_delay_seconds=commit_delay_seconds,
+            fetch_timeout_seconds=fetch_timeout_seconds,
         )
     )
 
@@ -203,9 +215,12 @@ def run_client_process_entry(
     coordinator_address: str,
     dataset_id: str,
     lookahead_batches: int,
-    max_batches: int | None,
+    max_batches: int,
     run_id: str,
     start_delay_seconds: float,
+    request_poll_interval_seconds: float,
+    commit_delay_seconds: float,
+    fetch_timeout_seconds: float | None,
     result_queue: mp.Queue,
 ) -> None:
     logging.basicConfig(
@@ -222,6 +237,9 @@ def run_client_process_entry(
             max_batches=max_batches,
             run_id=run_id,
             start_delay_seconds=start_delay_seconds,
+            request_poll_interval_seconds=request_poll_interval_seconds,
+            commit_delay_seconds=commit_delay_seconds,
+            fetch_timeout_seconds=fetch_timeout_seconds,
         )
     )
 
@@ -232,9 +250,12 @@ def run_clients_as_threads(
     coordinator_address: str,
     dataset_id: str,
     lookahead_batches: int,
-    max_batches: int | None,
+    max_batches: int,
     run_id: str,
-    client_start_stagger_seconds: float = 0.0,
+    client_start_stagger_seconds: float,
+    request_poll_interval_seconds: float,
+    commit_delay_seconds: float,
+    fetch_timeout_seconds: float | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     result_queue: Queue = Queue()
     threads: list[threading.Thread] = []
@@ -252,6 +273,9 @@ def run_clients_as_threads(
                 "max_batches": max_batches,
                 "run_id": run_id,
                 "start_delay_seconds": start_delay,
+                "request_poll_interval_seconds": request_poll_interval_seconds,
+                "commit_delay_seconds": commit_delay_seconds,
+                "fetch_timeout_seconds": fetch_timeout_seconds,
                 "result_queue": result_queue,
             },
             name=f"synthetic-client-{client_index}",
@@ -282,13 +306,17 @@ def run_clients_as_processes(
     coordinator_address: str,
     dataset_id: str,
     lookahead_batches: int,
-    max_batches: int | None,
+    max_batches: int,
     run_id: str,
-    client_start_stagger_seconds: float = 0.0,
+    client_start_stagger_seconds: float,
+    request_poll_interval_seconds: float,
+    commit_delay_seconds: float,
+    fetch_timeout_seconds: float | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     ctx = mp.get_context("spawn")
     result_queue = ctx.Queue()
     processes: list[mp.Process] = []
+
     for client_index in range(num_clients):
         start_delay = client_index * client_start_stagger_seconds
 
@@ -302,6 +330,9 @@ def run_clients_as_processes(
                 "max_batches": max_batches,
                 "run_id": run_id,
                 "start_delay_seconds": start_delay,
+                "request_poll_interval_seconds": request_poll_interval_seconds,
+                "commit_delay_seconds": commit_delay_seconds,
+                "fetch_timeout_seconds": fetch_timeout_seconds,
                 "result_queue": result_queue,
             },
             name=f"synthetic-client-{client_index}",
@@ -345,13 +376,14 @@ def main() -> None:
     LOGGER.info("results_dir=%s", results_root.resolve())
     LOGGER.info("runtime_dir=%s", runtime_dir.resolve())
     LOGGER.info("client_mode=%s", args.client_mode)
+    LOGGER.info("client_start_stagger_seconds=%s", args.client_start_stagger_seconds)
 
     deployment_config = DeploymentConfig(
         coordinator=CoordinatorConfig(
             host=args.host,
             port=args.coordinator_port,
-            grpc_max_workers=max(4, args.num_clients),
-            default_lookahead=args.default_lookahead,
+            grpc_max_workers=max(4, args.num_clients + args.num_workers),
+            default_lookahead=args.lookahead_batches,
             scheduler=SchedulerConfig(
                 candidate_window_size=args.candidate_window_size,
                 reuse_threshold=args.reuse_threshold,
@@ -393,35 +425,41 @@ def main() -> None:
 
         time.sleep(1.0)
 
+        common_client_kwargs = {
+            "num_clients": args.num_clients,
+            "coordinator_address": deployment_config.coordinator.addr,
+            "dataset_id": dataset_config.dataset_id,
+            "lookahead_batches": args.lookahead_batches,
+            "max_batches": args.max_batches,
+            "run_id": run_id,
+            "client_start_stagger_seconds": args.client_start_stagger_seconds,
+            "request_poll_interval_seconds": args.request_poll_interval_seconds,
+            "commit_delay_seconds": args.commit_delay_seconds,
+            "fetch_timeout_seconds": args.fetch_timeout_seconds,
+        }
+
         if args.client_mode == "threads":
             metrics_rows, summary_rows = run_clients_as_threads(
-                num_clients=args.num_clients,
-                coordinator_address=deployment_config.coordinator.addr,
-                dataset_id=dataset_config.dataset_id,
-                lookahead_batches=args.default_lookahead,
-                max_batches=args.max_batches,
-                run_id=run_id,
-                client_start_stagger_seconds=args.client_start_stagger_seconds,
+                **common_client_kwargs,
             )
         else:
             metrics_rows, summary_rows = run_clients_as_processes(
-                num_clients=args.num_clients,
-                coordinator_address=deployment_config.coordinator.addr,
-                dataset_id=dataset_config.dataset_id,
-                lookahead_batches=args.default_lookahead,
-                max_batches=args.max_batches,
-                run_id=run_id,
-                client_start_stagger_seconds=args.client_start_stagger_seconds,
+                **common_client_kwargs,
             )
-        
-        #sort mettic rows by timestamp
-        metrics_rows.sort(key=lambda row: row["timestamp_unix"])
 
-        write_csv(results_root / "metrics.csv", metrics_rows)
-        write_csv(results_root / "summary.csv", summary_rows)
+        metrics_rows.sort(key=lambda row: row["timestamp_unix"])
+        summary_rows.sort(key=lambda row: row["client_name"])
+
+        metrics_path = results_root / "metrics.csv"
+        summary_path = results_root / "summary.csv"
+
+        write_csv(metrics_path, metrics_rows)
+        write_csv(summary_path, summary_rows)
 
         failed = [row for row in summary_rows if row["status"] != "ok"]
 
+        LOGGER.info("metrics_path=%s", metrics_path.resolve())
+        LOGGER.info("summary_path=%s", summary_path.resolve())
         LOGGER.info(
             "Synthetic jobs finished clients=%s failed=%s metrics_rows=%s",
             len(summary_rows),

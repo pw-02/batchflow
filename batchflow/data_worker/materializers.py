@@ -5,11 +5,12 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import torch
 from PIL import Image
 
+from batchflow.common.payload_formats import PayloadFormat
 from batchflow.common.s3io import read_s3_bytes
 from batchflow.common.transforms import build_image_transform
 from batchflow.proto import batchflow_pb2
@@ -36,16 +37,17 @@ class BatchMaterializer:
         self,
         batch: batchflow_pb2.Batch,
     ) -> MaterializedPayload:
+        
         if _is_s3_image_batch(batch):
             return MaterializedPayload(
-                payload=self._materialize_image_batch_binary(batch),
-                payload_format="torch_image_batch_v1",
+                payload=self._materialize_image_torch_batch(batch),
+                payload_format=PayloadFormat.TORCH_BATCH.value,
             )
 
         if _is_memory_synthetic_batch(batch):
             return MaterializedPayload(
-                payload=self._materialize_synthetic_json_batch(batch),
-                payload_format="json_synthetic_batch_v1",
+                payload=self._materialize_synthetic_json_records(batch),
+                payload_format=PayloadFormat.JSON_RECORDS.value,
             )
 
         sample_uris = [sample.source_uri for sample in batch.samples[:3]]
@@ -69,9 +71,9 @@ class BatchMaterializer:
         self,
         item: tuple[int, batchflow_pb2.Sample, bytes, float],
         *,
-        transform,
+        transform: Callable[[Image.Image], torch.Tensor],
     ) -> tuple[int, dict[str, Any]]:
-        idx, sample, raw, worker_io_time_sec = item
+        index, sample, raw, worker_io_time_sec = item
 
         decode_start = time.perf_counter()
         image = Image.open(io.BytesIO(raw)).convert("RGB")
@@ -81,7 +83,7 @@ class BatchMaterializer:
         image_tensor = transform(image)
         worker_transform_time_sec = time.perf_counter() - transform_start
 
-        return idx, {
+        return index, {
             "image_tensor": image_tensor,
             "label": int(sample.label) if sample.has_label else -1,
             "sample_id": sample.sample_id,
@@ -92,47 +94,23 @@ class BatchMaterializer:
             "worker_transform_time_sec": worker_transform_time_sec,
         }
 
-    def _materialize_image_batch_binary(
+    def _materialize_image_torch_batch(
         self,
         batch: batchflow_pb2.Batch,
     ) -> bytes:
         transform = build_image_transform(batch.transform_name or None)
 
-        if self.s3_fetch_threads <= 1:
-            fetched = [
-                self._fetch_one_sample(sample)
-                for sample in batch.samples
-            ]
-        else:
-            with ThreadPoolExecutor(max_workers=self.s3_fetch_threads) as executor:
-                fetched = list(
-                    executor.map(self._fetch_one_sample, batch.samples)
-                )
+        fetched = self._fetch_samples(batch.samples)
 
         indexed_fetched = [
-            (idx, sample, raw, worker_io_time_sec)
-            for idx, (sample, raw, worker_io_time_sec) in enumerate(fetched)
+            (index, sample, raw, worker_io_time_sec)
+            for index, (sample, raw, worker_io_time_sec) in enumerate(fetched)
         ]
 
-        if self.decode_threads <= 1:
-            decoded_transformed = [
-                self._decode_transform_one_sample(
-                    item,
-                    transform=transform,
-                )
-                for item in indexed_fetched
-            ]
-        else:
-            with ThreadPoolExecutor(max_workers=self.decode_threads) as executor:
-                decoded_transformed = list(
-                    executor.map(
-                        lambda item: self._decode_transform_one_sample(
-                            item,
-                            transform=transform,
-                        ),
-                        indexed_fetched,
-                    )
-                )
+        decoded_transformed = self._decode_transform_samples(
+            indexed_fetched,
+            transform=transform,
+        )
 
         decoded_transformed.sort(key=lambda item: item[0])
 
@@ -183,30 +161,67 @@ class BatchMaterializer:
             "batch_index": int(batch.batch_index),
             "epoch": int(batch.epoch),
             "transform_name": batch.transform_name,
+            "payload_format": PayloadFormat.TORCH_BATCH.value,
         }
 
-        serialize_start = time.perf_counter()
-        buf = io.BytesIO()
-        torch.save(batch_payload, buf)
-        worker_serialize_time_sec = time.perf_counter() - serialize_start
+        payload, worker_serialize_time_sec = _torch_serialize_with_timing(
+            batch_payload,
+        )
 
         batch_payload["worker_serialize_time_sec"] = float(worker_serialize_time_sec)
 
-        buf = io.BytesIO()
-        torch.save(batch_payload, buf)
+        final_payload, _ = _torch_serialize_with_timing(batch_payload)
+        return final_payload
 
-        return buf.getvalue()
+    def _fetch_samples(
+        self,
+        samples,
+    ) -> list[tuple[batchflow_pb2.Sample, bytes, float]]:
+        if self.s3_fetch_threads <= 1:
+            return [
+                self._fetch_one_sample(sample)
+                for sample in samples
+            ]
 
-    def _materialize_synthetic_json_batch(
+        with ThreadPoolExecutor(max_workers=self.s3_fetch_threads) as executor:
+            return list(executor.map(self._fetch_one_sample, samples))
+
+    def _decode_transform_samples(
+        self,
+        indexed_fetched: list[tuple[int, batchflow_pb2.Sample, bytes, float]],
+        *,
+        transform: Callable[[Image.Image], torch.Tensor],
+    ) -> list[tuple[int, dict[str, Any]]]:
+        if self.decode_threads <= 1:
+            return [
+                self._decode_transform_one_sample(
+                    item,
+                    transform=transform,
+                )
+                for item in indexed_fetched
+            ]
+
+        with ThreadPoolExecutor(max_workers=self.decode_threads) as executor:
+            return list(
+                executor.map(
+                    lambda item: self._decode_transform_one_sample(
+                        item,
+                        transform=transform,
+                    ),
+                    indexed_fetched,
+                )
+            )
+
+    def _materialize_synthetic_json_records(
         self,
         batch: batchflow_pb2.Batch,
     ) -> bytes:
-        rows: list[dict[str, Any]] = []
+        records: list[dict[str, Any]] = []
 
         for sample in batch.samples:
             x = _synthetic_sample_index(sample.source_uri)
 
-            rows.append(
+            records.append(
                 {
                     "sample_id": sample.sample_id,
                     "source_uri": sample.source_uri,
@@ -218,10 +233,22 @@ class BatchMaterializer:
                     "batch_index": int(batch.batch_index),
                     "epoch": int(batch.epoch),
                     "transform_name": batch.transform_name,
+                    "payload_format": PayloadFormat.JSON_RECORDS.value,
                 }
             )
 
-        return json.dumps(rows, separators=(",", ":")).encode("utf-8")
+        return json.dumps(records, separators=(",", ":")).encode("utf-8")
+
+
+def _torch_serialize_with_timing(
+    batch_payload: dict[str, Any],
+) -> tuple[bytes, float]:
+    serialize_start = time.perf_counter()
+    buffer = io.BytesIO()
+    torch.save(batch_payload, buffer)
+    serialize_time_sec = time.perf_counter() - serialize_start
+
+    return buffer.getvalue(), serialize_time_sec
 
 
 def _is_s3_image_batch(batch: batchflow_pb2.Batch) -> bool:

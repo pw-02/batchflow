@@ -1,5 +1,7 @@
 """
 Synthetic batch client for local development.
+This client expects synthetic payloads encoded as PayloadFormat.JSON_RECORDS.
+It is intentionally not a PyTorch client.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from tqdm import tqdm
 
 from batchflow.clients.coordinator_client import CoordinatorGrpcClient
 from batchflow.clients.worker_client import WorkerFetchClient
+from batchflow.common.payload_formats import PayloadFormat
 from batchflow.proto import batchflow_pb2
 
 
@@ -32,6 +35,7 @@ class FetchedBatch:
     samples: list[dict[str, Any]]
     payload_bytes: int
     fetch_time_sec: float
+    payload_format: str
 
 
 @dataclass
@@ -52,6 +56,7 @@ class SyntheticBatchClient:
         lookahead_batches: int = 16,
         request_poll_interval_seconds: float = 0.2,
         commit_delay_seconds: float = 0.01,
+        fetch_timeout_seconds: float | None = 30.0,
         show_progress: bool = True,
     ) -> None:
         self.coordinator_address = coordinator_address
@@ -60,6 +65,7 @@ class SyntheticBatchClient:
         self.lookahead_batches = lookahead_batches
         self.request_poll_interval_seconds = request_poll_interval_seconds
         self.commit_delay_seconds = commit_delay_seconds
+        self.fetch_timeout_seconds = fetch_timeout_seconds
         self.show_progress = show_progress
 
         self.coordinator_client = CoordinatorGrpcClient(coordinator_address)
@@ -147,7 +153,7 @@ class SyntheticBatchClient:
 
                 handle = resp.batch_handle
                 handle_metadata = _metadata_to_dict(handle.metadata)
-                cache_result = handle_metadata.get("cache_result", "")
+                coordinator_cache_result = handle_metadata.get("cache_result", "")
 
                 if resp.done:
                     LOGGER.info(f"Synthetic batch client finished job_id={self.job_id}")
@@ -157,9 +163,9 @@ class SyntheticBatchClient:
                 if handle.delivery_mode == batchflow_pb2.DELIVERY_MODE_PENDING:
                     pending_polls_before_batch += 1
 
-                    if cache_result == "miss":
+                    if coordinator_cache_result == "miss":
                         miss_polls_before_batch += 1
-                    elif cache_result == "in_flight":
+                    elif coordinator_cache_result == "in_flight":
                         in_flight_polls_before_batch += 1
 
                     time.sleep(self.request_poll_interval_seconds)
@@ -235,9 +241,10 @@ class SyntheticBatchClient:
                         "batch_id": handle.batch_id,
                         "epoch": epoch,
                         "batch_index": batch_index,
-                        # "delivery_mode": delivery_mode,
-                        # "cache_result": cache_result,
-                        "cache_result": client_cache_result,
+                        "delivery_mode": delivery_mode,
+                        "coordinator_cache_result": coordinator_cache_result,
+                        "client_cache_result": client_cache_result,
+                        "payload_format": fetched.payload_format,
                         "pending_polls_before_batch": pending_polls_before_batch,
                         "miss_polls_before_batch": miss_polls_before_batch,
                         "in_flight_polls_before_batch": in_flight_polls_before_batch,
@@ -315,9 +322,17 @@ class SyntheticBatchClient:
         host = metadata.get("fetch_host")
         port = metadata.get("fetch_port")
         key = metadata.get("fetch_key")
+        payload_format = metadata.get("payload_format", "")
 
         if not host or not port or not key:
             raise RuntimeError(f"Missing worker fetch metadata in handle: {metadata}")
+
+        if payload_format != PayloadFormat.JSON_RECORDS.value:
+            raise RuntimeError(
+                f"SyntheticBatchClient expected payload_format="
+                f"{PayloadFormat.JSON_RECORDS.value}, got {payload_format!r}. "
+                f"Use the PyTorch client for torch_batch payloads."
+            )
 
         fetch_start = time.perf_counter()
 
@@ -325,7 +340,7 @@ class SyntheticBatchClient:
             host=host,
             port=int(port),
             key=key,
-            timeout_seconds=30.0,
+            timeout_seconds=self.fetch_timeout_seconds,
         )
 
         fetch_time_sec = time.perf_counter() - fetch_start
@@ -337,10 +352,18 @@ class SyntheticBatchClient:
                 f"Expected synthetic payload to decode to list, got {type(samples)}"
             )
 
+        for index, sample in enumerate(samples):
+            if not isinstance(sample, dict):
+                raise RuntimeError(
+                    f"Expected synthetic sample {index} to be dict, "
+                    f"got {type(sample)}"
+                )
+
         return FetchedBatch(
             samples=samples,
             payload_bytes=len(payload),
             fetch_time_sec=fetch_time_sec,
+            payload_format=payload_format,
         )
 
 

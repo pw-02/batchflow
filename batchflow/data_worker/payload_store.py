@@ -9,6 +9,7 @@ from batchflow.common.core import now_ms
 @dataclass
 class StoredPayload:
     payload: bytes
+    payload_format: str
     created_at_ms: int
     last_accessed_at_ms: int
     evict_after_ms: int = 0
@@ -24,6 +25,7 @@ class InMemoryPayloadStore:
 
     Important:
     - key identifies the payload bytes.
+    - payload_format identifies how those bytes should be decoded.
     - evict_after_ms means "eligible for cleanup after this time",
       not "invalid after this time".
     """
@@ -37,6 +39,7 @@ class InMemoryPayloadStore:
         *,
         key: str,
         payload: bytes,
+        payload_format: str,
         ttl_seconds: float | None = None,
     ) -> int:
         current_time_ms = now_ms()
@@ -48,6 +51,7 @@ class InMemoryPayloadStore:
         with self._lock:
             self._payloads[key] = StoredPayload(
                 payload=payload,
+                payload_format=payload_format,
                 created_at_ms=current_time_ms,
                 last_accessed_at_ms=current_time_ms,
                 evict_after_ms=evict_after_ms,

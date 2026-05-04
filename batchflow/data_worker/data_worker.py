@@ -173,7 +173,7 @@ class DataWorker:
                             "fetch_host": self.fetch_host,
                             "fetch_port": str(self.fetch_port),
                             "fetch_key": fetch_key,
-                            "payload_format": "existing_payload",
+                            "payload_format": existing_entry.payload_format,
                             "reused_local_payload": "true",
                             "evict_after_ms": str(existing_entry.evict_after_ms),
                         },
@@ -201,6 +201,7 @@ class DataWorker:
                 evict_after_ms = self.payload_store.put(
                     key=fetch_key,
                     payload=materialized.payload,
+                    payload_format=materialized.payload_format,
                     ttl_seconds=ttl_seconds,
                 )
 
