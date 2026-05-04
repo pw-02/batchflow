@@ -36,7 +36,25 @@ def _log_level(level: str | int) -> int:
     if isinstance(level, int):
         return level
 
-    return getattr(logging, level.upper(), logging.INFO)
+    return getattr(logging, str(level).upper(), logging.INFO)
+
+
+def _reenable_batchflow_loggers(log_level: int) -> None:
+    logging.disable(logging.NOTSET)
+
+    for name, logger_obj in logging.Logger.manager.loggerDict.items():
+        if not name.startswith("batchflow"):
+            continue
+
+        if isinstance(logger_obj, logging.Logger):
+            logger_obj.disabled = False
+            logger_obj.setLevel(log_level)
+            logger_obj.propagate = True
+
+    batchflow_logger = logging.getLogger("batchflow")
+    batchflow_logger.disabled = False
+    batchflow_logger.setLevel(log_level)
+    batchflow_logger.propagate = True
 
 
 def _is_synthetic_memory_uri(prefix_uri: str) -> bool:
@@ -56,15 +74,28 @@ def setup_logging(
     log_file = run_dir / "batchflow.log"
     log_level = _log_level(level)
 
-    logging.basicConfig(
-        level=log_level,
-        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-        handlers=[
-            logging.StreamHandler(),
-            logging.FileHandler(log_file, mode="w", encoding="utf-8"),
-        ],
-        force=True,
+    root_logger = logging.getLogger()
+    root_logger.handlers.clear()
+    root_logger.setLevel(log_level)
+
+    formatter = logging.Formatter(
+        "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
     )
+
+    stream_handler = logging.StreamHandler()
+    stream_handler.setLevel(log_level)
+    stream_handler.setFormatter(formatter)
+
+    file_handler = logging.FileHandler(log_file, mode="w", encoding="utf-8")
+    file_handler.setLevel(log_level)
+    file_handler.setFormatter(formatter)
+
+    root_logger.addHandler(stream_handler)
+    root_logger.addHandler(file_handler)
+
+    _reenable_batchflow_loggers(log_level)
+
+    LOGGER.info("Logging initialized log_file=%s level=%s", log_file, level)
 
     return run_dir
 
@@ -80,14 +111,32 @@ def setup_worker_logging(
     log_file = run_dir / f"worker-{worker_id}.log"
     log_level = _log_level(level)
 
-    logging.basicConfig(
-        level=log_level,
-        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-        handlers=[
-            logging.StreamHandler(),
-            logging.FileHandler(log_file, mode="w", encoding="utf-8"),
-        ],
-        force=True,
+    root_logger = logging.getLogger()
+    root_logger.handlers.clear()
+    root_logger.setLevel(log_level)
+
+    formatter = logging.Formatter(
+        "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+    )
+
+    stream_handler = logging.StreamHandler()
+    stream_handler.setLevel(log_level)
+    stream_handler.setFormatter(formatter)
+
+    file_handler = logging.FileHandler(log_file, mode="w", encoding="utf-8")
+    file_handler.setLevel(log_level)
+    file_handler.setFormatter(formatter)
+
+    root_logger.addHandler(stream_handler)
+    root_logger.addHandler(file_handler)
+
+    _reenable_batchflow_loggers(log_level)
+
+    logging.getLogger("batchflow.worker_process").info(
+        "Worker logging initialized worker_id=%s log_file=%s level=%s",
+        worker_id,
+        log_file,
+        level,
     )
 
 
@@ -261,6 +310,9 @@ def worker_process_entry(
         while True:
             time.sleep(3600)
 
+    except KeyboardInterrupt:
+        logger.info("Worker received KeyboardInterrupt worker_id=%s", worker_config.worker_id)
+
     finally:
         logger.info("Worker shutting down worker_id=%s", worker_config.worker_id)
         worker.stop()
@@ -359,6 +411,7 @@ def stop_all(handles: list[RuntimeHandle]) -> None:
 
     LOGGER.info("BatchFlow stopped")
 
+
 def _install_signal_handlers(handles: list[RuntimeHandle]) -> None:
     def _handle_signal(signum, frame) -> None:
         LOGGER.info("Received signal=%s, stopping BatchFlow", signum)
@@ -381,14 +434,15 @@ def main(cfg: DictConfig) -> None:
         or "logs/batchflow"
     )
 
-    log_level = cfg.get("logging", {}).get("level", "INFO")
+    logging_cfg = cfg.get("logging", {})
+    log_level = logging_cfg.get("level", "INFO") if logging_cfg is not None else "INFO"
 
     run_dir = setup_logging(
         base_dir=run_dir_value,
         level=log_level,
     )
 
-    LOGGER.info("Loaded config:\n%s", OmegaConf.to_yaml(cfg, resolve=True))
+    # LOGGER.info("Loaded config:\n%s", OmegaConf.to_yaml(cfg, resolve=True))
 
     deployment_config = parse_deployment_config(cfg)
     dataset_config = parse_dataset_config(cfg)
@@ -405,14 +459,25 @@ def main(cfg: DictConfig) -> None:
 
         _install_signal_handlers(handles)
 
-        LOGGER.info("BatchFlow deployment running")
+        # LOGGER.info("BatchFlow deployment running. Press Ctrl+C to stop.")
 
         while True:
             time.sleep(3600)
+
+    except KeyboardInterrupt:
+        LOGGER.info("BatchFlow received KeyboardInterrupt")
+
+    except Exception:
+        LOGGER.exception("BatchFlow deployment failed")
+        raise
 
     finally:
         stop_all(handles)
 
 
 if __name__ == "__main__":
+
+
+
+    mp.freeze_support()
     main()

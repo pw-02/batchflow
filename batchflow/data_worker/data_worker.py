@@ -322,7 +322,7 @@ class DataWorker:
             else ""
         )
 
-        LOGGER.info(
+        LOGGER.debug(
             "Worker progress worker_id=%s completed_tasks=%s "
             "materialized_tasks=%s reused_tasks=%s last_action=%s "
             "last_batch_id=%s last_storage_class=%s last_payload_bytes=%s "

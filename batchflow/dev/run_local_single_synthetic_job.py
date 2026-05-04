@@ -18,6 +18,7 @@ from batchflow.config.config_types import (
 from batchflow.deployment.launch_batchflow import (
     launch_colocated_batchflow,
     stop_all,
+    setup_logging
 )
 from batchflow.dev.synthetic_batch_client import SyntheticBatchClient
 
@@ -66,13 +67,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
         writer.writeheader()
         writer.writerows(rows)
 
-
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
-    )
-
     args = parse_args()
     run_id = time.strftime("%Y%m%d_%H%M%S")
 
@@ -81,6 +76,11 @@ def main() -> None:
 
     results_root.mkdir(parents=True, exist_ok=True)
     runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    setup_logging(
+        base_dir=runtime_dir,
+        level="INFO",
+    )
 
     LOGGER.info("results_dir=%s", results_root.resolve())
     LOGGER.info("runtime_dir=%s", runtime_dir.resolve())

@@ -27,6 +27,7 @@ from batchflow.config.config_types import (
 )
 from batchflow.deployment.launch_batchflow import (
     launch_colocated_batchflow,
+    setup_logging,
     stop_all,
 )
 from batchflow.dev.synthetic_batch_client import SyntheticBatchClient
@@ -54,7 +55,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--client-start-stagger-seconds",
         type=float,
-        default=20.0,
+        default=0.0,
         help="Delay between starting consecutive clients.",
     )
 
@@ -74,6 +75,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--target-ready-batches", type=int, default=4)
 
     parser.add_argument("--results-dir", default="results/synthetic_runs")
+    parser.add_argument("--log-level", default="INFO")
 
     return parser.parse_args()
 
@@ -84,8 +86,8 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+    with path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0].keys()))
         writer.writeheader()
         writer.writerows(rows)
 
@@ -222,10 +224,12 @@ def run_client_process_entry(
     commit_delay_seconds: float,
     fetch_timeout_seconds: float | None,
     result_queue: mp.Queue,
+    log_level: str,
 ) -> None:
     logging.basicConfig(
-        level=logging.INFO,
+        level=getattr(logging, log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s [%(processName)s] [%(name)s] %(message)s",
+        force=True,
     )
 
     result_queue.put(
@@ -312,6 +316,7 @@ def run_clients_as_processes(
     request_poll_interval_seconds: float,
     commit_delay_seconds: float,
     fetch_timeout_seconds: float | None,
+    log_level: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     ctx = mp.get_context("spawn")
     result_queue = ctx.Queue()
@@ -334,6 +339,7 @@ def run_clients_as_processes(
                 "commit_delay_seconds": commit_delay_seconds,
                 "fetch_timeout_seconds": fetch_timeout_seconds,
                 "result_queue": result_queue,
+                "log_level": log_level,
             },
             name=f"synthetic-client-{client_index}",
             daemon=False,
@@ -359,12 +365,6 @@ def run_clients_as_processes(
 
 def main() -> None:
     args = parse_args()
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s [%(threadName)s] [%(name)s] %(message)s",
-    )
-
     run_id = time.strftime("%Y%m%d_%H%M%S")
 
     results_root = Path(args.results_dir) / f"local_multi_synthetic_jobs_{run_id}"
@@ -372,6 +372,11 @@ def main() -> None:
 
     results_root.mkdir(parents=True, exist_ok=True)
     runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    setup_logging(
+        base_dir=runtime_dir,
+        level=args.log_level,
+    )
 
     LOGGER.info("results_dir=%s", results_root.resolve())
     LOGGER.info("runtime_dir=%s", runtime_dir.resolve())
@@ -421,6 +426,7 @@ def main() -> None:
             deployment_config=deployment_config,
             dataset_config=dataset_config,
             run_dir=runtime_dir,
+            log_level=args.log_level,
         )
 
         time.sleep(1.0)
@@ -445,6 +451,7 @@ def main() -> None:
         else:
             metrics_rows, summary_rows = run_clients_as_processes(
                 **common_client_kwargs,
+                log_level=args.log_level,
             )
 
         metrics_rows.sort(key=lambda row: row["timestamp_unix"])
@@ -476,4 +483,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    mp.freeze_support()
     main()
