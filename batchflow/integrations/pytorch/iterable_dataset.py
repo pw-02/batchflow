@@ -169,10 +169,52 @@ class BatchFlowIterator:
 
         self._last_status_log_time = now
 
-
 class BatchFlowIterableDataset(IterableDataset):
-    def __init__(self, config: BatchFlowTorchConfig) -> None:
+    def __init__(
+        self,
+        config: BatchFlowTorchConfig | None = None,
+        *,
+        coordinator_address: str = "127.0.0.1:50051",
+        dataset_id: str = "synthetic-dataset",
+        max_batches: int = 100,
+        job_id: str = "",
+        lookahead_batches: int = 16,
+        request_poll_interval_seconds: float = 0.2,
+        fetch_timeout_seconds: float | None = 30.0,
+        coordinator_timeout_seconds: float | None = None,
+        max_ready_batches: int = 4,
+        parallel_fetch_workers: int = 4,
+        ready_queue_timeout_seconds: float = 0.5,
+        pin_memory: bool = True,
+        finish_job_on_close: bool = True,
+        log_interval_seconds: float = 2.0,
+        log_every_n_batches: int = 20,
+        log_trainer_waits: bool = True,
+        log_pending_batch_every_n_polls: int = 50,
+    ) -> None:
         super().__init__()
+
+        if config is None:
+            config = BatchFlowTorchConfig(
+                coordinator_address=coordinator_address,
+                dataset_id=dataset_id,
+                max_batches=max_batches,
+                job_id=job_id,
+                lookahead_batches=lookahead_batches,
+                request_poll_interval_seconds=request_poll_interval_seconds,
+                fetch_timeout_seconds=fetch_timeout_seconds,
+                coordinator_timeout_seconds=coordinator_timeout_seconds,
+                max_ready_batches=max_ready_batches,
+                parallel_fetch_workers=parallel_fetch_workers,
+                ready_queue_timeout_seconds=ready_queue_timeout_seconds,
+                pin_memory=pin_memory,
+                finish_job_on_close=finish_job_on_close,
+                log_interval_seconds=log_interval_seconds,
+                log_every_n_batches=log_every_n_batches,
+                log_trainer_waits=log_trainer_waits,
+                log_pending_batch_every_n_polls=log_pending_batch_every_n_polls,
+            )
+
         config.validate()
         self.config = config
 

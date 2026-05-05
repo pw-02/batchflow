@@ -10,15 +10,19 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader
 
-from experiments.baselines.pytorch_s3_dataset import S3ImageFolderDataset
+from experiments.torch_datasets.s3_image_folder import S3ImageFolderDataset
 from experiments.common.model_zoo import build_model
-from experiments.common.reporting import CsvStepWriter, steps_path_for_job
+from experiments.common.reporting import (
+    PerStepMetricsWriter,
+    per_step_metrics_path_for_job,
+)
 from experiments.config.types import JobConfig, PytorchSystemConfig
 from experiments.runners.runner_core import (
     resolve_device_and_amp,
     run_training_loop,
     set_seed,
 )
+
 
 LOGGER = logging.getLogger("experiments.runners.pytorch_runner")
 
@@ -29,12 +33,13 @@ def build_pytorch_dataloader(
     pytorch_config: PytorchSystemConfig,
     pin_memory: bool,
 ) -> DataLoader:
+    dataset_config = job_config.pytorch
+
     dataset = S3ImageFolderDataset(
-        dataset_id=job_config.dataset_name,
-        prefix_uri=job_config.dataset_uri,
-        split=job_config.split,
-        transform_name=job_config.transform_name,
-        simulated_processing_delay_ms=job_config.simulated_processing_delay_ms,
+        dataset_id=dataset_config.dataset_name,
+        prefix_uri=dataset_config.dataset_uri,
+        split=dataset_config.split,
+        transform_name=dataset_config.transform_name,
     )
 
     persistent_workers = (
@@ -44,9 +49,9 @@ def build_pytorch_dataloader(
 
     return DataLoader(
         dataset,
-        batch_size=job_config.batch_size,
-        shuffle=job_config.shuffle,
-        drop_last=job_config.drop_last,
+        batch_size=dataset_config.batch_size,
+        shuffle=dataset_config.shuffle,
+        drop_last=dataset_config.drop_last,
         num_workers=pytorch_config.num_workers,
         persistent_workers=persistent_workers,
         pin_memory=pin_memory,
@@ -57,7 +62,7 @@ def _run_pytorch_job(
     *,
     job_config: JobConfig,
     pytorch_config: PytorchSystemConfig,
-    steps_path: Path,
+    per_step_metrics_path: Path,
     pretrained: bool = False,
     show_progress: bool = False,
     flush_every_steps: int = 10,
@@ -94,8 +99,8 @@ def _run_pytorch_job(
     )
     criterion = nn.CrossEntropyLoss()
 
-    step_writer = CsvStepWriter(
-        path=steps_path,
+    metrics_writer = PerStepMetricsWriter(
+        path=per_step_metrics_path,
         flush_every_steps=flush_every_steps,
     )
 
@@ -113,10 +118,10 @@ def _run_pytorch_job(
             use_amp=use_amp,
             show_progress=show_progress,
             progress_desc=job_config.name,
-            on_step_end=step_writer.write_step,
+            on_step_end=metrics_writer.write_step,
         )
     finally:
-        step_writer.close()
+        metrics_writer.close()
 
 
 def _job_process_main(
@@ -124,7 +129,7 @@ def _job_process_main(
     result_queue: mp.Queue,
     job_config: JobConfig,
     pytorch_config: PytorchSystemConfig,
-    steps_path: Path,
+    per_step_metrics_path: Path,
     pretrained: bool,
     flush_every_steps: int,
 ) -> None:
@@ -132,7 +137,7 @@ def _job_process_main(
         _run_pytorch_job(
             job_config=job_config,
             pytorch_config=pytorch_config,
-            steps_path=steps_path,
+            per_step_metrics_path=per_step_metrics_path,
             pretrained=pretrained,
             show_progress=False,
             flush_every_steps=flush_every_steps,
@@ -228,7 +233,7 @@ def run_pytorch_jobs(
         _run_pytorch_job(
             job_config=job_config,
             pytorch_config=pytorch_config,
-            steps_path=steps_path_for_job(
+            per_step_metrics_path=per_step_metrics_path_for_job(
                 workload_dir=output_dir,
                 job_name=job_config.name,
             ),
@@ -243,7 +248,7 @@ def run_pytorch_jobs(
     processes: list[mp.Process] = []
 
     for job_config in job_configs:
-        steps_path = steps_path_for_job(
+        per_step_metrics_path = per_step_metrics_path_for_job(
             workload_dir=output_dir,
             job_name=job_config.name,
         )
@@ -254,7 +259,7 @@ def run_pytorch_jobs(
                 "result_queue": result_queue,
                 "job_config": job_config,
                 "pytorch_config": pytorch_config,
-                "steps_path": steps_path,
+                "per_step_metrics_path": per_step_metrics_path,
                 "pretrained": pretrained,
                 "flush_every_steps": flush_every_steps,
             },

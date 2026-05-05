@@ -1,0 +1,39 @@
+name: cifar10__4j__mixed__real
+results_dir: exp_results
+
+job_defaults:
+  num_steps: 100
+  warmup_steps: 5
+  learning_rate: 0.001
+  device: cpu
+  use_amp: null
+  simulated_compute_time_s: 0.0
+
+  batchflow:
+    dataset_id: cifar10
+
+  pytorch:
+    dataset_name: cifar10
+    dataset_uri: s3://cifar10-bf
+    split: train
+    transform_name: cifar10_train
+    batch_size: 64
+    shuffle: true
+    drop_last: false
+
+jobs:
+  - name: resnet18
+    model_name: resnet18
+    seed: 123
+
+  - name: mobilenet_v3_small
+    model_name: mobilenet_v3_small
+    seed: 124
+
+  - name: resnet50
+    model_name: resnet50
+    seed: 125
+
+  - name: vgg16
+    model_name: vgg16
+    seed: 126

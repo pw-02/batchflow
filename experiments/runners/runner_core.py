@@ -12,41 +12,35 @@ from tqdm import tqdm
 from batchflow.common.utils import ResourceMonitor, SmoothedMeter
 from experiments.common.model_zoo import prepare_model_images
 
-LOGGER = logging.getLogger("batchflow.experiments.runner_core")
+
+LOGGER = logging.getLogger("experiments.runners.runner_core")
 
 
 def resolve_device_and_amp(
-    execution_or_device: Any = "auto",
+    device: str = "auto",
     use_amp: bool | None = None,
 ) -> tuple[torch.device, bool]:
-    if hasattr(execution_or_device, "device") and hasattr(
-        execution_or_device,
-        "use_amp",
-    ):
-        device_str = execution_or_device.device
-        use_amp_value = execution_or_device.use_amp
+    if device == "auto":
+        resolved_device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     else:
-        device_str = execution_or_device
-        use_amp_value = use_amp
+        resolved_device = torch.device(str(device))
 
-    if device_str == "auto":
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if use_amp is None:
+        amp_enabled = resolved_device.type == "cuda"
     else:
-        device = torch.device(str(device_str))
+        amp_enabled = bool(use_amp) and resolved_device.type == "cuda"
 
-    if use_amp_value is None:
-        amp_enabled = device.type == "cuda"
-    else:
-        amp_enabled = bool(use_amp_value) and device.type == "cuda"
-
-    return device, amp_enabled
+    return resolved_device, amp_enabled
 
 
 def set_seed(seed: int | None) -> None:
-    if seed is not None:
-        torch.manual_seed(seed)
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(seed)
+    if seed is None:
+        return
+
+    torch.manual_seed(seed)
+
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
 
 def _maybe_cuda_sync(device: torch.device | None) -> None:
@@ -69,8 +63,10 @@ def _batch_scalar(
     if isinstance(value, torch.Tensor):
         if value.numel() == 0:
             return default
+
         if reduce_tensor:
             return float(value.sum().item())
+
         return float(value.item())
 
     try:
@@ -79,19 +75,53 @@ def _batch_scalar(
         return default
 
 
-def _extract_batch_metrics(batch: dict[str, Any]) -> dict[str, float]:
+def _extract_baseline_metrics(batch: dict[str, Any]) -> dict[str, float]:
     return {
         "baseline_io_time_sec": _batch_scalar(batch, "io_time_sec"),
         "baseline_decode_time_sec": _batch_scalar(batch, "decode_time_sec"),
         "baseline_transform_time_sec": _batch_scalar(batch, "transform_time_sec"),
-        "batchflow_worker_io_time_sec": _batch_scalar(batch, "worker_io_time_sec"),
-        "batchflow_worker_decode_time_sec": _batch_scalar(batch, "worker_decode_time_sec"),
-        "batchflow_worker_transform_time_sec": _batch_scalar(batch, "worker_transform_time_sec"),
-        "batchflow_worker_stack_time_sec": _batch_scalar(batch, "worker_stack_time_sec"),
-        "batchflow_worker_serialize_time_sec": _batch_scalar(batch, "worker_serialize_time_sec"),
-        "batchflow_fetch_time_sec": _batch_scalar(batch, "fetch_time_sec"),
-        "batchflow_coordinator_rpc_time_sec": _batch_scalar(batch, "coordinator_rpc_time_sec"),
-        "batchflow_coordinator_sleep_time_sec": _batch_scalar(batch, "coordinator_sleep_time_sec"),
+    }
+
+
+def _extract_batchflow_worker_metrics(batch: dict[str, Any]) -> dict[str, float]:
+    return {
+        "batchflow_worker_io_time_sec": _batch_scalar(
+            batch,
+            "worker_io_time_sec",
+        ),
+        "batchflow_worker_decode_time_sec": _batch_scalar(
+            batch,
+            "worker_decode_time_sec",
+        ),
+        "batchflow_worker_transform_time_sec": _batch_scalar(
+            batch,
+            "worker_transform_time_sec",
+        ),
+        "batchflow_worker_stack_time_sec": _batch_scalar(
+            batch,
+            "worker_stack_time_sec",
+        ),
+        "batchflow_worker_serialize_time_sec": _batch_scalar(
+            batch,
+            "worker_serialize_time_sec",
+        ),
+    }
+
+
+def _extract_batchflow_client_metrics(batch: dict[str, Any]) -> dict[str, float]:
+    return {
+        "batchflow_fetch_time_sec": _batch_scalar(
+            batch,
+            "fetch_time_sec",
+        ),
+        "batchflow_coordinator_rpc_time_sec": _batch_scalar(
+            batch,
+            "coordinator_rpc_time_sec",
+        ),
+        "batchflow_coordinator_sleep_time_sec": _batch_scalar(
+            batch,
+            "coordinator_sleep_time_sec",
+        ),
         "batchflow_coordinator_wait_total_time_sec": _batch_scalar(
             batch,
             "coordinator_wait_total_time_sec",
@@ -100,8 +130,14 @@ def _extract_batch_metrics(batch: dict[str, Any]) -> dict[str, float]:
             batch,
             "coordinator_pending_polls",
         ),
-        "trainer_decode_time_sec": _batch_scalar(batch, "trainer_decode_time_sec"),
-        "trainer_pin_time_sec": _batch_scalar(batch, "trainer_pin_time_sec"),
+        "trainer_decode_time_sec": _batch_scalar(
+            batch,
+            "trainer_decode_time_sec",
+        ),
+        "trainer_pin_time_sec": _batch_scalar(
+            batch,
+            "trainer_pin_time_sec",
+        ),
         "prefetch_queue_size_before_put": _batch_scalar(
             batch,
             "prefetch_queue_size_before_put",
@@ -117,15 +153,23 @@ def _extract_batch_metrics(batch: dict[str, Any]) -> dict[str, float]:
     }
 
 
-def _compute_bottleneck_percent(
+def _extract_batch_metrics(batch: dict[str, Any]) -> dict[str, float]:
+    return {
+        **_extract_baseline_metrics(batch),
+        **_extract_batchflow_worker_metrics(batch),
+        **_extract_batchflow_client_metrics(batch),
+    }
+
+
+def _compute_data_bottleneck_percent(
     *,
     data_time_sec: float,
     compute_time_sec: float,
 ) -> float:
-    return data_time_sec / max(data_time_sec + compute_time_sec, 1e-12)
+    return 100.0 * data_time_sec / max(data_time_sec + compute_time_sec, 1e-12)
 
 
-def _update_runtime_feedback(
+def _update_batchflow_runtime_feedback(
     *,
     batch_iter_obj: Any,
     data_time_meter: SmoothedMeter,
@@ -137,7 +181,7 @@ def _update_runtime_feedback(
     if not callable(update_feedback_fn):
         return
 
-    avg_data_bottleneck_percent = _compute_bottleneck_percent(
+    avg_data_bottleneck_percent = _compute_data_bottleneck_percent(
         data_time_sec=data_time_meter.avg,
         compute_time_sec=compute_time_meter.avg,
     )
@@ -155,10 +199,10 @@ def _update_runtime_feedback(
             ],
         )
     except Exception:
-        LOGGER.exception("failed to update batch iterator runtime feedback")
+        LOGGER.exception("failed to update BatchFlow runtime feedback")
 
 
-def _make_step_row(
+def _make_per_step_metrics_row(
     *,
     mode: str,
     step: int,
@@ -184,11 +228,11 @@ def _make_step_row(
     device: torch.device | None,
     amp_enabled: bool,
 ) -> dict[str, Any]:
-    current_data_bottleneck_percent = _compute_bottleneck_percent(
+    data_bottleneck_percent = _compute_data_bottleneck_percent(
         data_time_sec=data_time_sec,
         compute_time_sec=compute_time_sec,
     )
-    avg_data_bottleneck_percent = _compute_bottleneck_percent(
+    avg_data_bottleneck_percent = _compute_data_bottleneck_percent(
         data_time_sec=data_time_meter.avg,
         compute_time_sec=compute_time_meter.avg,
     )
@@ -211,7 +255,7 @@ def _make_step_row(
         "avg_data_time_sec": data_time_meter.avg,
         "avg_compute_time_sec": compute_time_meter.avg,
         "avg_step_time_sec": step_time_meter.avg,
-        "data_bottleneck_percent": current_data_bottleneck_percent,
+        "data_bottleneck_percent": data_bottleneck_percent,
         "avg_data_bottleneck_percent": avg_data_bottleneck_percent,
         "batch_index": int(batch.get("batch_index", -1)),
         "batch_id": str(batch.get("batch_id", "")),
@@ -222,6 +266,93 @@ def _make_step_row(
         "device": str(device) if device is not None else "cpu",
         "use_amp": int(amp_enabled),
     }
+
+
+def _prepare_batch_for_training(
+    batch: dict[str, Any],
+    *,
+    device: torch.device | None,
+) -> tuple[torch.Tensor, torch.Tensor, float]:
+    images = prepare_model_images(batch["image"])
+    labels = batch["label"].long()
+
+    h2d_start = time.perf_counter()
+
+    if device is not None:
+        non_blocking = device.type == "cuda"
+        images = images.to(device, non_blocking=non_blocking)
+        labels = labels.to(device, non_blocking=non_blocking)
+        _maybe_cuda_sync(device)
+
+    h2d_time_sec = time.perf_counter() - h2d_start
+
+    return images, labels, h2d_time_sec
+
+
+def _run_compute_step(
+    *,
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    criterion: nn.Module,
+    images: torch.Tensor,
+    labels: torch.Tensor,
+    scaler: torch.amp.GradScaler,
+    device: torch.device | None,
+    amp_enabled: bool,
+    simulated_compute_time_s: float,
+) -> tuple[float, float, float, float, float]:
+    compute_start = time.perf_counter()
+
+    if simulated_compute_time_s > 0:
+        time.sleep(simulated_compute_time_s)
+        compute_time_sec = time.perf_counter() - compute_start
+        return 0.0, compute_time_sec, 0.0, 0.0, 0.0
+
+    optimizer.zero_grad(set_to_none=True)
+
+    forward_start = time.perf_counter()
+
+    with torch.amp.autocast(
+        device_type=(device.type if device is not None else "cpu"),
+        enabled=amp_enabled,
+    ):
+        logits = model(images)
+        loss = criterion(logits, labels)
+
+    _maybe_cuda_sync(device)
+    forward_time_sec = time.perf_counter() - forward_start
+
+    backward_start = time.perf_counter()
+
+    if amp_enabled:
+        scaler.scale(loss).backward()
+    else:
+        loss.backward()
+
+    _maybe_cuda_sync(device)
+    backward_time_sec = time.perf_counter() - backward_start
+
+    optimizer_start = time.perf_counter()
+
+    if amp_enabled:
+        scaler.step(optimizer)
+        scaler.update()
+    else:
+        optimizer.step()
+
+    _maybe_cuda_sync(device)
+    optimizer_step_time_sec = time.perf_counter() - optimizer_start
+
+    loss_value = float(loss.item())
+    compute_time_sec = time.perf_counter() - compute_start
+
+    return (
+        loss_value,
+        compute_time_sec,
+        forward_time_sec,
+        backward_time_sec,
+        optimizer_step_time_sec,
+    )
 
 
 def run_training_loop(
@@ -275,6 +406,7 @@ def run_training_loop(
             step_start = time.perf_counter()
 
             data_start = time.perf_counter()
+
             try:
                 batch = next(batch_iter_obj)
             except StopIteration:
@@ -283,66 +415,28 @@ def run_training_loop(
             data_time_sec = time.perf_counter() - data_start
             batch_metrics = _extract_batch_metrics(batch)
 
-            images = prepare_model_images(batch["image"])
-            labels = batch["label"].long()
+            images, labels, h2d_time_sec = _prepare_batch_for_training(
+                batch,
+                device=device,
+            )
 
-            h2d_start = time.perf_counter()
-
-            if device is not None:
-                non_blocking = device.type == "cuda"
-                images = images.to(device, non_blocking=non_blocking)
-                labels = labels.to(device, non_blocking=non_blocking)
-                _maybe_cuda_sync(device)
-
-            h2d_time_sec = time.perf_counter() - h2d_start
-            compute_start = time.perf_counter()
-
-            forward_time_sec = 0.0
-            backward_time_sec = 0.0
-            optimizer_step_time_sec = 0.0
-
-            if simulated_compute_time_s > 0:
-                time.sleep(simulated_compute_time_s)
-                loss_value = 0.0
-                compute_time_sec = time.perf_counter() - compute_start
-            else:
-                optimizer.zero_grad(set_to_none=True)
-
-                forward_start = time.perf_counter()
-
-                with torch.amp.autocast(
-                    device_type=(device.type if device is not None else "cpu"),
-                    enabled=amp_enabled,
-                ):
-                    logits = model(images)
-                    loss = criterion(logits, labels)
-
-                _maybe_cuda_sync(device)
-                forward_time_sec = time.perf_counter() - forward_start
-
-                backward_start = time.perf_counter()
-
-                if amp_enabled:
-                    scaler.scale(loss).backward()
-                else:
-                    loss.backward()
-
-                _maybe_cuda_sync(device)
-                backward_time_sec = time.perf_counter() - backward_start
-
-                optimizer_start = time.perf_counter()
-
-                if amp_enabled:
-                    scaler.step(optimizer)
-                    scaler.update()
-                else:
-                    optimizer.step()
-
-                _maybe_cuda_sync(device)
-                optimizer_step_time_sec = time.perf_counter() - optimizer_start
-
-                loss_value = float(loss.item())
-                compute_time_sec = time.perf_counter() - compute_start
+            (
+                loss_value,
+                compute_time_sec,
+                forward_time_sec,
+                backward_time_sec,
+                optimizer_step_time_sec,
+            ) = _run_compute_step(
+                model=model,
+                optimizer=optimizer,
+                criterion=criterion,
+                images=images,
+                labels=labels,
+                scaler=scaler,
+                device=device,
+                amp_enabled=amp_enabled,
+                simulated_compute_time_s=simulated_compute_time_s,
+            )
 
             step_time_sec = time.perf_counter() - step_start
             batch_size = int(images.shape[0])
@@ -353,14 +447,14 @@ def run_training_loop(
             step_time_meter.update(step_time_sec)
             throughput_meter.update(samples_per_sec)
 
-            _update_runtime_feedback(
+            _update_batchflow_runtime_feedback(
                 batch_iter_obj=batch_iter_obj,
                 data_time_meter=data_time_meter,
                 compute_time_meter=compute_time_meter,
                 batch_metrics=batch_metrics,
             )
 
-            row = _make_step_row(
+            per_step_metrics = _make_per_step_metrics_row(
                 mode=mode,
                 step=step,
                 warmup_steps=warmup_steps,
@@ -387,14 +481,14 @@ def run_training_loop(
             )
 
             if on_step_end is not None:
-                on_step_end(row)
+                on_step_end(per_step_metrics)
 
             steps_completed += 1
 
             progress.update(1)
             progress.set_postfix(
                 step=step,
-                warmup=row["warmup"],
+                warmup=per_step_metrics["warmup"],
                 data_ms=f"{data_time_sec * 1000.0:.1f}",
                 compute_ms=f"{compute_time_sec * 1000.0:.1f}",
                 h2d_ms=f"{h2d_time_sec * 1000.0:.1f}",

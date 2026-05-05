@@ -1,0 +1,12 @@
+name: batchflow
+
+client:
+  coordinator_address: 127.0.0.1:50051
+  lookahead_batches: 4
+  max_ready_batches: 4
+  parallel_fetch_workers: 4
+  request_poll_interval_seconds: 0.05
+  fetch_timeout_seconds: 30.0
+  coordinator_timeout_seconds: 5.0
+  ready_queue_timeout_seconds: 0.5
+  pin_memory: true

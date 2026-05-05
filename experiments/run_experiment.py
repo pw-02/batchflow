@@ -11,8 +11,10 @@ from omegaconf import DictConfig, OmegaConf
 
 from experiments.common.reporting import ExperimentReporter
 from experiments.config.types import (
-    BatchflowClientConfig,
+    BatchFlowJobDatasetConfig,
+    BatchFlowTorchClientConfig,
     JobConfig,
+    PytorchJobDatasetConfig,
     PytorchSystemConfig,
 )
 from experiments.runners.batchflow_runner import run_batchflow_jobs
@@ -37,11 +39,13 @@ def _to_plain_dict(cfg: DictConfig | dict[str, Any] | None) -> dict[str, Any]:
     return dict(cfg)
 
 
-def _build_batchflow_client_config(cfg: DictConfig) -> BatchflowClientConfig:
+def _build_batchflow_torch_client_config(
+    cfg: DictConfig,
+) -> BatchFlowTorchClientConfig:
     system_client = _to_plain_dict(cfg.system.get("client"))
     workload_client = _to_plain_dict(cfg.workload.get("batchflow_client"))
 
-    return BatchflowClientConfig(
+    return BatchFlowTorchClientConfig(
         **{
             **system_client,
             **workload_client,
@@ -50,34 +54,59 @@ def _build_batchflow_client_config(cfg: DictConfig) -> BatchflowClientConfig:
 
 
 def _build_pytorch_config(cfg: DictConfig) -> PytorchSystemConfig:
-    workload_pytorch = _to_plain_dict(cfg.workload.get("pytorch"))
+    system_values = _to_plain_dict(cfg.system)
+    workload_values = _to_plain_dict(cfg.workload.get("pytorch"))
+
+    merged = {
+        **system_values,
+        **workload_values,
+    }
 
     return PytorchSystemConfig(
         name="pytorch",
-        **workload_pytorch,
+        num_workers=int(merged.get("num_workers", 0)),
+        persistent_workers=bool(merged.get("persistent_workers", False)),
+    )
+
+
+def _build_batchflow_dataset_config(
+    cfg: dict[str, Any],
+) -> BatchFlowJobDatasetConfig:
+    batchflow_cfg = dict(cfg.get("batchflow", {}))
+
+    return BatchFlowJobDatasetConfig(
+        dataset_id=str(batchflow_cfg["dataset_id"]),
+    )
+
+
+def _build_pytorch_dataset_config(
+    cfg: dict[str, Any],
+) -> PytorchJobDatasetConfig:
+    pytorch_cfg = dict(cfg.get("pytorch", {}))
+
+    return PytorchJobDatasetConfig(
+        dataset_name=str(pytorch_cfg["dataset_name"]),
+        dataset_uri=str(pytorch_cfg["dataset_uri"]),
+        split=str(pytorch_cfg.get("split", "train")),
+        transform_name=str(pytorch_cfg["transform_name"]),
+        batch_size=int(pytorch_cfg["batch_size"]),
+        shuffle=bool(pytorch_cfg.get("shuffle", True)),
+        drop_last=bool(pytorch_cfg.get("drop_last", False)),
     )
 
 
 def _build_job(cfg: dict[str, Any]) -> JobConfig:
     return JobConfig(
         name=str(cfg["name"]),
-        dataset_name=str(cfg["dataset_name"]),
-        dataset_uri=str(cfg["dataset_uri"]),
-        split=str(cfg["split"]),
         model_name=str(cfg["model_name"]),
-        transform_name=str(cfg["transform_name"]),
-        batch_size=int(cfg["batch_size"]),
         num_steps=int(cfg["num_steps"]),
         warmup_steps=int(cfg["warmup_steps"]),
         learning_rate=float(cfg["learning_rate"]),
         seed=int(cfg["seed"]),
-        shuffle=bool(cfg.get("shuffle", True)),
-        drop_last=bool(cfg.get("drop_last", False)),
+        batchflow=_build_batchflow_dataset_config(cfg),
+        pytorch=_build_pytorch_dataset_config(cfg),
         device=str(cfg.get("device", "auto")),
         use_amp=cfg.get("use_amp"),
-        simulated_processing_delay_ms=float(
-            cfg.get("simulated_processing_delay_ms", 0.0) or 0.0
-        ),
         simulated_compute_time_s=float(
             cfg.get("simulated_compute_time_s", 0.0) or 0.0
         ),
@@ -133,18 +162,20 @@ def main(cfg: DictConfig) -> None:
 
     if system_name == "pytorch":
         run_pytorch_jobs(
-        job_configs=job_configs,
-        pytorch_config=_build_pytorch_config(cfg),
-        output_dir=reporter.workload_dir,)
+            job_configs=job_configs,
+            pytorch_config=_build_pytorch_config(cfg),
+            output_dir=reporter.workload_dir,
+        )
 
         reporter.write_summaries_from_step_files(
             jobs=job_configs,
             mode="pytorch",
         )
+
     elif system_name == "batchflow":
         run_batchflow_jobs(
             job_configs=job_configs,
-            batchflow_client_config=_build_batchflow_client_config(cfg),
+            batchflow_client_config=_build_batchflow_torch_client_config(cfg),
             output_dir=reporter.workload_dir,
         )
 

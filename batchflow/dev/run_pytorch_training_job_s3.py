@@ -36,7 +36,6 @@ from batchflow.deployment.launch_batchflow import (
     setup_logging,
     stop_all,
 )
-from batchflow.integrations.pytorch.config import BatchFlowTorchConfig
 from batchflow.integrations.pytorch.iterable_dataset import BatchFlowIterableDataset
 
 
@@ -201,7 +200,7 @@ def make_torch_dataset(
     coordinator_address: str,
     job_index: int,
 ) -> BatchFlowIterableDataset:
-    config = BatchFlowTorchConfig(
+    return BatchFlowIterableDataset(
         coordinator_address=coordinator_address,
         dataset_id=args.dataset_id,
         job_id=f"torch-job-{job_index}",
@@ -209,6 +208,7 @@ def make_torch_dataset(
         lookahead_batches=args.lookahead_batches,
         request_poll_interval_seconds=args.request_poll_interval_seconds,
         fetch_timeout_seconds=args.fetch_timeout_seconds,
+        coordinator_timeout_seconds=None,
         max_ready_batches=args.max_ready_batches,
         parallel_fetch_workers=args.parallel_fetch_workers,
         ready_queue_timeout_seconds=args.ready_queue_timeout_seconds,
@@ -219,9 +219,6 @@ def make_torch_dataset(
         log_trainer_waits=True,
         log_pending_batch_every_n_polls=50,
     )
-
-    return BatchFlowIterableDataset(config)
-
 
 def run_training_job(
     *,

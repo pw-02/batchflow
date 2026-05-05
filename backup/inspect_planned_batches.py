@@ -16,8 +16,8 @@ from typing import Any
 
 from batchflow.coordinator.batch_coordinator import BatchCoordinator
 from batchflow.coordinator.dataset_builder import (
-    build_synthetic_manifest,
-    build_s3_imagefolder_manifest,
+    build_synthetic_json_dataset,
+    build_s3_imagefolder_dataset,
 )
 from batchflow.coordinator.scheduler import BatchflowScheduler, SchedulerConfig
 from batchflow.coordinator.grpc_service import CoordinatorService, OpenJobRequest
@@ -61,12 +61,12 @@ def _register_manifest(
     args: Any,
 ) -> None:
     if args.manifest_source == "synthetic":
-        manifest = build_synthetic_manifest(
+        manifest = build_synthetic_json_dataset(
             dataset_id=args.dataset_id,
             source_prefix="memory://synthetic",
         )
     elif args.manifest_source == "s3":
-        manifest = build_s3_imagefolder_manifest(
+        manifest = build_s3_imagefolder_dataset(
             dataset_id=args.dataset_id,
             prefix_uri=args.prefix_uri,
             split=args.split,

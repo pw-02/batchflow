@@ -9,29 +9,30 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from batchflow.trainer.pytorch_dataset import (
-    BatchFlowIterableDataset,
-    BatchFlowTorchConfig,
-)
+from batchflow.integrations.pytorch.iterable_dataset import BatchFlowIterableDataset
 from experiments.common.model_zoo import build_model
-from experiments.common.reporting import CsvStepWriter, steps_path_for_job
-from experiments.config.types import BatchflowClientConfig, JobConfig
+from experiments.common.reporting import (
+    PerStepMetricsWriter,
+    per_step_metrics_path_for_job,
+)
+from experiments.config.types import BatchFlowTorchClientConfig, JobConfig
 from experiments.runners.runner_core import (
     resolve_device_and_amp,
     run_training_loop,
     set_seed,
 )
 
+
 LOGGER = logging.getLogger("experiments.runners.batchflow_runner")
 
 
 def _infer_num_classes(job_config: JobConfig) -> int:
-    dataset_name = job_config.dataset_name.lower()
+    dataset_id = job_config.batchflow.dataset_id.lower()
 
-    if "cifar10" in dataset_name:
+    if "cifar10" in dataset_id:
         return 10
 
-    if "imagenet" in dataset_name:
+    if "imagenet" in dataset_id:
         return 1000
 
     return 1000
@@ -40,40 +41,38 @@ def _infer_num_classes(job_config: JobConfig) -> int:
 def build_batchflow_dataset(
     *,
     job_config: JobConfig,
-    client_config: BatchflowClientConfig,
-    job_index: int,
-    world_size: int,
+    client_config: BatchFlowTorchClientConfig,
 ) -> BatchFlowIterableDataset:
     return BatchFlowIterableDataset(
-        BatchFlowTorchConfig(
-            coordinator_address=client_config.coordinator_address,
-            job_id=job_config.name,
-            dataset_id=job_config.dataset_name,
-            epoch=0,
-            rank=job_index,
-            world_size=world_size,
-            batch_size=job_config.batch_size,
-            drop_last=job_config.drop_last,
-            shuffle=job_config.shuffle,
-            seed=job_config.seed,
-            lookahead_batches=client_config.prefetch_batches,
-            request_poll_interval_seconds=client_config.request_poll_interval_seconds,
-            fetch_timeout_seconds=client_config.fetch_timeout_seconds,
-            coordinator_timeout_seconds=client_config.coordinator_timeout_seconds,
-            prefetch_batches=client_config.prefetch_batches,
-            queue_get_timeout_seconds=client_config.queue_get_timeout_seconds,
-            pin_memory=client_config.pin_memory,
-        )
+        coordinator_address=client_config.coordinator_address,
+        dataset_id=job_config.batchflow.dataset_id,
+        job_id=job_config.name,
+        max_batches=job_config.warmup_steps + job_config.num_steps,
+        lookahead_batches=client_config.lookahead_batches,
+        request_poll_interval_seconds=(
+            client_config.request_poll_interval_seconds
+        ),
+        fetch_timeout_seconds=client_config.fetch_timeout_seconds,
+        coordinator_timeout_seconds=client_config.coordinator_timeout_seconds,
+        max_ready_batches=client_config.max_ready_batches,
+        parallel_fetch_workers=client_config.parallel_fetch_workers,
+        ready_queue_timeout_seconds=client_config.ready_queue_timeout_seconds,
+        pin_memory=client_config.pin_memory,
+        finish_job_on_close=client_config.finish_job_on_close,
+        log_interval_seconds=client_config.log_interval_seconds,
+        log_every_n_batches=client_config.log_every_n_batches,
+        log_trainer_waits=client_config.log_trainer_waits,
+        log_pending_batch_every_n_polls=(
+            client_config.log_pending_batch_every_n_polls
+        ),
     )
 
 
 def _run_batchflow_job(
     *,
     job_config: JobConfig,
-    client_config: BatchflowClientConfig,
-    steps_path: Path,
-    job_index: int,
-    world_size: int,
+    client_config: BatchFlowTorchClientConfig,
+    per_step_metrics_path: Path,
     pretrained: bool = False,
     show_progress: bool = False,
     flush_every_steps: int = 10,
@@ -88,8 +87,6 @@ def _run_batchflow_job(
     dataset = build_batchflow_dataset(
         job_config=job_config,
         client_config=client_config,
-        job_index=job_index,
-        world_size=world_size,
     )
 
     model = build_model(
@@ -104,8 +101,8 @@ def _run_batchflow_job(
     )
     criterion = nn.CrossEntropyLoss()
 
-    step_writer = CsvStepWriter(
-        path=steps_path,
+    metrics_writer = PerStepMetricsWriter(
+        path=per_step_metrics_path,
         flush_every_steps=flush_every_steps,
     )
 
@@ -123,20 +120,18 @@ def _run_batchflow_job(
             use_amp=use_amp,
             show_progress=show_progress,
             progress_desc=job_config.name,
-            on_step_end=step_writer.write_step,
+            on_step_end=metrics_writer.write_step,
         )
     finally:
-        step_writer.close()
+        metrics_writer.close()
 
 
 def _job_process_main(
     *,
     result_queue: mp.Queue,
     job_config: JobConfig,
-    client_config: BatchflowClientConfig,
-    steps_path: Path,
-    job_index: int,
-    world_size: int,
+    client_config: BatchFlowTorchClientConfig,
+    per_step_metrics_path: Path,
     pretrained: bool,
     flush_every_steps: int,
 ) -> None:
@@ -144,9 +139,7 @@ def _job_process_main(
         _run_batchflow_job(
             job_config=job_config,
             client_config=client_config,
-            steps_path=steps_path,
-            job_index=job_index,
-            world_size=world_size,
+            per_step_metrics_path=per_step_metrics_path,
             pretrained=pretrained,
             show_progress=False,
             flush_every_steps=flush_every_steps,
@@ -226,7 +219,7 @@ def _collect_process_results(
 def run_batchflow_jobs(
     *,
     job_configs: tuple[JobConfig, ...],
-    batchflow_client_config: BatchflowClientConfig,
+    batchflow_client_config: BatchFlowTorchClientConfig,
     output_dir: Path,
     pretrained: bool = False,
     flush_every_steps: int = 10,
@@ -235,7 +228,6 @@ def run_batchflow_jobs(
         return
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    world_size = len(job_configs)
 
     if len(job_configs) == 1:
         job_config = job_configs[0]
@@ -243,12 +235,10 @@ def run_batchflow_jobs(
         _run_batchflow_job(
             job_config=job_config,
             client_config=batchflow_client_config,
-            steps_path=steps_path_for_job(
+            per_step_metrics_path=per_step_metrics_path_for_job(
                 workload_dir=output_dir,
                 job_name=job_config.name,
             ),
-            job_index=0,
-            world_size=1,
             pretrained=pretrained,
             show_progress=True,
             flush_every_steps=flush_every_steps,
@@ -259,8 +249,8 @@ def run_batchflow_jobs(
     result_queue = ctx.Queue()
     processes: list[mp.Process] = []
 
-    for job_index, job_config in enumerate(job_configs):
-        steps_path = steps_path_for_job(
+    for job_config in job_configs:
+        per_step_metrics_path = per_step_metrics_path_for_job(
             workload_dir=output_dir,
             job_name=job_config.name,
         )
@@ -271,9 +261,7 @@ def run_batchflow_jobs(
                 "result_queue": result_queue,
                 "job_config": job_config,
                 "client_config": batchflow_client_config,
-                "steps_path": steps_path,
-                "job_index": job_index,
-                "world_size": world_size,
+                "per_step_metrics_path": per_step_metrics_path,
                 "pretrained": pretrained,
                 "flush_every_steps": flush_every_steps,
             },
