@@ -75,7 +75,7 @@ def main():
     # ------------------------------------------------------------
     # (A) Throughput vs. Data Loading Time
     # ------------------------------------------------------------
-    fig, ax = plt.subplots(figsize=(3.9, 2.5))
+    fig, ax = plt.subplots(figsize=(3.9, 2.7))
 
     ax.plot(
         load_times, np.array(throughput_18),
@@ -93,7 +93,7 @@ def main():
         color="#444444", label="Total"
     )
 
-    ax.set_xlabel("Data Stall Time per Batch (s)")
+    ax.set_xlabel("Data Stall Time / Batch (s)")
     ax.set_ylabel("Throughput (batches/sec)")
     ax.grid(True, linestyle=":", linewidth=0.8, alpha=0.5)
     ax.legend(frameon=True, loc="upper right", handlelength=1.8)

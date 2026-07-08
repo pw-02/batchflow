@@ -106,6 +106,8 @@ for i, wid in enumerate(workload_ids):
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
 
+    
+
 # --- Layout and save ---
 plt.tight_layout(rect=[0, 0, 1, 1])
 plt.savefig("fig_time_breakdown.pdf", bbox_inches="tight", pad_inches=0.01)
