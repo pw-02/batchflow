@@ -5,7 +5,7 @@ import csv
 
 # --- Custom style mapping ---
 visual_map_plot = {
-    "Baseline": {"color": "#e0e1e1", "hatch": ""},
+    "Colocated-Static": {"color": "#e0e1e1", "hatch": ""},
     "+ Disaggregation": {"color": "#A3B6CE", "hatch": ""},
     "+ Coordination": {"color": "#EB9B07", "hatch": ""},
     "+ Caching (full)": {"color": "#127A7A", "hatch": ""},

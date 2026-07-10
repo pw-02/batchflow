@@ -1,0 +1,13 @@
+workload_id,task,ablation,throughput_batches_per_s,speedup_vs_baseline
+W1,Image Classification (W1),Baseline,7.3267,1.0
+W1,Image Classification (W1),+ Disaggregation,9.5,1.2966274038789634
+W1,Image Classification (W1),+ Coordination,13,1.7743322368870025
+W1,Image Classification (W1),+ Caching (full),18.0325,2.4612035432049897
+W2,Vision Transformer (W2),Baseline,6.97019011465463,1.0
+W2,Vision Transformer (W2),+ Disaggregation,9.45,1.3557736366661848
+W2,Vision Transformer (W2),+ Coordination,13.89,1.9927720437347416
+W2,Vision Transformer (W2),+ Caching (full),18.6,2.6685068404223324
+W3,Multi-modal Retrieval (W3),Baseline,5.03,1.0
+W3,Multi-modal Retrieval (W3),+ Disaggregation,7.85,1.5606361829025843
+W3,Multi-modal Retrieval (W3),+ Coordination,10.64,2.1153081510934393
+W3,Multi-modal Retrieval (W3),+ Caching (full),12.76,2.536779324055666

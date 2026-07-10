@@ -13,7 +13,7 @@ visual_map_plot = {
 
 # Short display labels for a cleaner legend
 legend_label_map = {
-    "Baseline": "Baseline",
+    "Baseline": "Colocated-Static",
     "+ Disaggregation": "+ Disaggregation",
     "+ Coordination": "+ Coordination",
     "+ Caching (full)": "+ Caching",
@@ -120,7 +120,7 @@ fig.legend(
 
 # --- Layout + save plot ---
 plt.tight_layout(rect=[0, 0, 1, 0.88])
-plt.savefig("fig_ablation_throughput.pdf", bbox_inches="tight", pad_inches=0.01)
+plt.savefig("fig_ablation_throughput1.pdf", bbox_inches="tight", pad_inches=0.01)
 plt.show()
 
 # --- Save raw data to CSV ---
