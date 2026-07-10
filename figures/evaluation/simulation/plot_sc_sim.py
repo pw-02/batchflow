@@ -60,9 +60,7 @@ def main():
     # ------------------------------------------------------------
     # Throughput efficiency vs. concurrent jobs
     # ------------------------------------------------------------
-    fig, ax = plt.subplots(
-        figsize=(2.8, 2.0)
-    )
+    fig, ax = plt.subplots(figsize=(3.4, 2.4))
 
     ax.plot(
         job_counts,
@@ -136,15 +134,7 @@ def main():
         )
     )
 
-    # ------------------------------------------------------------
-    # Styling
-    # ------------------------------------------------------------
-    ax.grid(
-        axis="both",
-        linestyle=":",
-        linewidth=0.6,
-        alpha=0.6,
-    )
+   
 
     ax.set_axisbelow(
         True
@@ -167,13 +157,14 @@ def main():
     ].set_visible(
         False
     )
+    ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7, zorder=0)
 
     ax.legend(
         frameon=True,
         fancybox=False,
         framealpha=1.0,
-        edgecolor="#3C3B3B",
-        # loc="lower right",
+        # edgecolor="#3C3B3B",
+        loc="upper left",
         handlelength=1.6,
         handletextpad=0.45,
         borderpad=0.35,
