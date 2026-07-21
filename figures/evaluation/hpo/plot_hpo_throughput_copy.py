@@ -3,7 +3,7 @@ import numpy as np
 from data import hpo_results
 
 pytorch_label = "PyTorch"
-coordl_label = "CoordL"
+coordl_label = "CoorDL"
 batchflow_label = "BatchFlow"
 tensorsocket_label = "TensorSocket"
 ideal_label = "Ideal"
