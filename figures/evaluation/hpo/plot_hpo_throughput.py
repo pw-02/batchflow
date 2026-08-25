@@ -64,5 +64,5 @@ ax.grid(axis="y", linestyle="--", linewidth=0.4, alpha=0.7, zorder=0)
 ax.legend(frameon=True,  loc="upper right", ncol=3)
 
 plt.tight_layout(rect=[0, 0, 1, 0.93])
-plt.savefig("fig_throughput_hpo.pdf", bbox_inches="tight", pad_inches=0.05)
+plt.savefig("fig_throughput_hpo1.pdf", bbox_inches="tight", pad_inches=0.05)
 plt.show()

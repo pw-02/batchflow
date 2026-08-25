@@ -19,10 +19,10 @@ visual_map_plot = {
 
 # Shorter labels
 model_label_map = {
-    "MobileNetV3": "MobileNet",
+    "MobileNetV3": "MobileNet\nV3",
     "ResNet18": "RN18",
     "ResNet50": "RN50",
-    "ShuffleNetV2": "ShuffleNet",
+    "ShuffleNetV2": "ShuffleNet\nV2",
 }
 
 loaders = [coordl_label, tensorsocket_label, batchflow_label, ideal_label]

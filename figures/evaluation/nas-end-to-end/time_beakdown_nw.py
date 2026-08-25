@@ -151,5 +151,5 @@ for i, wid in enumerate(workload_ids):
 
 # --- Layout and save ---
 plt.tight_layout(rect=[0, 0, 1, 1])
-plt.savefig("fig_time_breakdown.pdf", bbox_inches="tight", pad_inches=0.02)
+plt.savefig("fig_time_breakdown_test.pdf", bbox_inches="tight", pad_inches=0.02)
 plt.show()

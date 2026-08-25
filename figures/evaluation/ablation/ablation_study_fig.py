@@ -14,7 +14,7 @@ visual_map_plot = {
 plt.rcParams.update({
     "font.size": 11,
     "font.family": "serif",
-    "font.serif": ["Linux Libertine", "Libertine", "Times"],
+    "font.serif": ["Linux Libertine", "Libertine", "Times New Roman", "Times"],
     "axes.linewidth": 1.2,
     "axes.labelsize": 11,
     "xtick.labelsize": 10,
@@ -104,7 +104,7 @@ fig.legend(
 
 # --- Layout + save plot ---
 plt.tight_layout(rect=[0, 0, 1, 0.97])
-plt.savefig("fig_ablation_throughput.pdf", bbox_inches="tight", pad_inches=0.03)
+plt.savefig("fig_ablation_throughput1.pdf", bbox_inches="tight", pad_inches=0.03)
 plt.show()
 
 # --- Save raw data to CSV ---
