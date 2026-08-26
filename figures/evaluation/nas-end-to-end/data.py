@@ -10,7 +10,7 @@ workloads = {
     "W1": {
         "workload_id": "W1",
         "dataset": "ImageNet-1K",
-        "task": "Image Classification (W1)",
+        "task": "ImageNet (W1)",
         "dataloader_systems": {
             "PyTorch": {
                 "aggregate_metrics": {
@@ -80,7 +80,7 @@ workloads = {
     "W2": {
         "workload_id": "W2",
         "dataset": "OpenImages",
-        "task": "Vision Transformer (W2)",
+        "task": "Open Images (W2)",
         "dataloader_systems": {
             "PyTorch": {
                 "aggregate_metrics": {
@@ -149,7 +149,7 @@ workloads = {
     "W3": {
         "workload_id": "W3",
         "dataset": "COCO",
-        "task": "Multi-modal Retrieval (W3)",
+        "task": "COCO (W3)",
         "dataloader_systems": {
             "PyTorch": {
                 "aggregate_metrics": {

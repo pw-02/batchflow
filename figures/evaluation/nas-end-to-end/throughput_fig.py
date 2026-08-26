@@ -37,7 +37,7 @@ visual_map_plot = {
 plt.rcParams.update({
     "font.size": 14,
     "font.family": "serif",
-    "font.serif": ["Linux Libertine", "Libertine", "Times"],
+    "font.serif": ["Linux Libertine", "Libertine", "Times New Roman", "Times"],
     "axes.labelsize": 12,
     "axes.titlesize": 12,
     "axes.linewidth": 1.25,
@@ -120,5 +120,5 @@ fig.legend(handles, labels,
 
 # --- Layout and save ---
 plt.tight_layout(rect=[0, 0, 1, 0.97])
-plt.savefig("fig_throughput.pdf", bbox_inches="tight", pad_inches=0.03)
+plt.savefig("fig_throughput_tnr.pdf", bbox_inches="tight", pad_inches=0.03)
 plt.show()
